@@ -18,15 +18,22 @@ public sealed class RenderPlan
     private sealed record PreparedTrack(Guid Id, PreparedClip[] Clips, IAudioProcessor[] Effects, EffectSpec[] Descriptions, float Left, float Right, bool Mono, float Volume);
     private long? _nextFrame;
     private readonly bool _builtInEffects;
+    private readonly bool _limitOutput;
+    private readonly IReadOnlySet<Guid>? _preparedClips;
+    private readonly bool _centerMonoOutput;
     private readonly Dictionary<(Guid Id, bool Track, int Slot), Analysis> _analyses = [];
     private sealed record Analysis(PreparedClip[] Clips, bool Mono, float Volume, EffectSpec[] Prefix, double Peak, long Duration);
     public int NormalizationAnalysisCount { get; private set; }
 
-    public RenderPlan(AudioProject project, Func<Guid, AudioBuffer> getBuffer, IAudioEffectFactory? effects = null, RenderPlan? previous = null)
+    public RenderPlan(AudioProject project, Func<Guid, AudioBuffer> getBuffer, IAudioEffectFactory? effects = null, RenderPlan? previous = null,
+        bool limitOutput = true, IReadOnlySet<Guid>? preparedClips = null, bool centerMonoOutput = true)
     {
         project.Validate();
         Format = new PcmFormat(project.SampleRate, 2);
         Duration = project.Duration;
+        _limitOutput = limitOutput;
+        _preparedClips = preparedClips;
+        _centerMonoOutput = centerMonoOutput;
         effects ??= new BuiltInEffectFactory();
         _builtInEffects = effects is BuiltInEffectFactory;
         _clipScratch = new float[QuantumFrames * Format.Channels];
@@ -111,7 +118,7 @@ public sealed class RenderPlan
                 MixClips(track.Clips, track.Mono, blockStart, trackSamples);
                 Scale(trackSamples, track.Volume);
                 Process(trackSamples, track.Effects);
-                if (track.Mono)
+                if (track.Mono && _centerMonoOutput)
                     for (var i = 0; i < trackSamples.Length; i += 2)
                         trackSamples[i] = trackSamples[i + 1] = trackSamples[i] * 0.5f + trackSamples[i + 1] * 0.5f;
                 for (var i = 0; i < block.Length; i++)
@@ -119,13 +126,14 @@ public sealed class RenderPlan
             }
             // A final safety ceiling is shared by live output and export.
             for (var i = 0; i < block.Length; i++)
-                block[i] = blockStart + i / Format.Channels >= Duration ? 0 : Math.Clamp(block[i], -1f, 1f);
+                block[i] = blockStart + i / Format.Channels >= Duration ? 0 : _limitOutput ? Math.Clamp(block[i], -1f, 1f) : block[i];
         }
         _nextFrame = start <= long.MaxValue - totalFrames ? start + totalFrames : null;
     }
 
     private void FillClip(AudioClip clip, AudioBuffer buffer, bool mono, long offset, Span<float> samples)
     {
+        mono &= _preparedClips?.Contains(clip.Id) != true;
         for (var i = 0; i < samples.Length; i++)
         {
             var frame = clip.SourceOffset + offset + i / Format.Channels;

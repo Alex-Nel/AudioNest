@@ -27,3 +27,20 @@ see its `Native/ffmpeg-codec` build definitions, plus
 
 Windows x64 codec round trips are tested locally; other operating systems and
 release packaging still require their own native-deployment and compliance review.
+
+## VST hosting
+
+- `PluginUI.Host` and `PluginUI.Host.Vst2` are pinned to **0.5.0**, MIT licensed,
+  and use direct native ABI calls compatible with .NET Native AOT.
+- Upstream: <https://github.com/asm8086/PluginUI>. The VST 2 package documents an
+  implementation from the publicly described interface without the VST 2 SDK;
+  the VST 3 host follows the MIT-licensed VST 3.8 interface. AudioNest does not
+  download, bundle, or redistribute the retired VST 2 SDK.
+- Build/publish includes both package license texts under `licenses/`. Installed
+  third-party plugins remain external and retain their own licenses/resources.
+  VST is a trademark of Steinberg Media Technologies GmbH.
+- The desktop executable disables CET shadow-stack compatibility following the
+  host's guidance for plugins using stack switching/copy protection.
+- Native integration tests build upstream MIT test fixtures at commit
+  `bc3041461bfbd65e32c8b8bc753f5de56968f1e0` outside the repository/publish tree.
+  The VST 3 fixture uses NPlug 0.7.0.381. Fixtures are not shipped with AudioNest.

@@ -33,6 +33,35 @@ public sealed class VisualPolishTests
         frame!.Save(Path.Combine(directory, name + ".png"));
     }
 
+    [AvaloniaTheory]
+    [InlineData(1100)]
+    [InlineData(1280)]
+    [InlineData(1920)]
+    public void DefaultInspectorDividerAlignsWithMetersWhileResizingRemainsIndependent(int width)
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var vm = Create(backend, directory);
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal, Width = width };
+        window.Show(); Layout();
+        var inspector = window.FindControl<Border>("Inspector")!;
+        var inspectorSplitter = window.FindControl<GridSplitter>("InspectorSplitter")!;
+        var meterSplitter = window.FindControl<GridSplitter>("MeterSplitter")!;
+        double X(Control control) => control.TranslatePoint(default, window)!.Value.X;
+        Assert.Equal(310, inspector.Bounds.Width);
+        Assert.Equal(X(meterSplitter), X(inspectorSplitter), 4);
+        Assert.Equal(meterSplitter.Bounds.Width, inspectorSplitter.Bounds.Width);
+        var meterX = X(meterSplitter);
+        var point = inspectorSplitter.TranslatePoint(new Point(2, 120), window)!.Value;
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseMove(point + new Vector(-40, 0));
+        window.MouseUp(point + new Vector(-40, 0), MouseButton.Left);
+        Layout();
+        Assert.InRange(inspector.Bounds.Width, 349, 351);
+        Assert.Equal(meterX, X(meterSplitter), 4);
+        window.Close(); Layout();
+    }
+
     [AvaloniaFact]
     public async Task CompactInspectorKeepsEdgeToEdgeDividersAndRightAlignedHeaderButtonsAtEveryWidth()
     {

@@ -55,6 +55,8 @@ public sealed class JsonProjectStore : IProjectStore
             await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
             {
                 await JsonSerializer.SerializeAsync(stream, portable, ProjectJsonContext.Default.AudioProject, cancellationToken);
+                if (stream.Position > 16 * 1024 * 1024)
+                    throw new InvalidDataException("Project metadata exceeds 16 MB. Reduce embedded plugin state.");
                 await stream.FlushAsync(cancellationToken);
                 stream.Flush(true);
             }
@@ -74,7 +76,7 @@ public sealed class JsonProjectStore : IProjectStore
         // V2 added track layout; V3 clip mix; V4 track volume/dynamics;
         // V5 adds noise reduction/amplifier; V6 adds reverb/echo/distortion controls. Older sources
         // retain their sound via defaults, and remain unchanged on disk until Save.
-        if (project.Version is 1 or 2 or 3 or 4 or 5) project = project with { Version = AudioProject.CurrentVersion };
+        if (project.Version is >= 1 and <= 6) project = project with { Version = AudioProject.CurrentVersion };
         project.Validate();
         var directory = Path.GetDirectoryName(path)!;
         var assets = ImmutableArray.CreateBuilder<AudioAsset>();

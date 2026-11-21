@@ -10,7 +10,7 @@
 | Noise reduction/amplifier | Implemented: manual-floor multiband downward expansion and dB gain; no learned-profile/AI denoising |
 | Reverb/echo/distortion | Implemented: bounded algorithmic reverb/feedback delay and soft saturation; clip/project edges truncate tails |
 | Independent pitch, tempo, speed | Not implemented |
-| VST 2.x / 3.x | Not implemented; ABI/licensing/isolation design still needed |
+| VST 2.x / 3.x | Registered mono/stereo effects; isolated scans, native/generic editors, saved state, latency-compensated prepared audio; Windows x64 verified |
 | Microphone recording | Default mono input, live waveform draft, finalized WAV imported as a clip |
 | Effects automatically applied while recording | Not implemented; raw capture preserved |
 | Save/open projects | Versioned JSON and portable sibling media folder |
@@ -39,8 +39,10 @@
 4. **Production recording**
    - Dry/wet recording policy, effects monitoring, overdub transport, latency calibration.
 5. **Plugins and formats**
-   - Separate VST3 scanner/host process with crash recovery; revisit VST2 only after
-     reviewing SDK availability and licensing.
+    - Live native processing with bounded retirement/reset, automation, and crash
+      recovery/isolation; asynchronous disk-backed plugin preparation and progress.
+    - Wider plugin/editor/platform acceptance, sidechains, MIDI/instruments, and
+      optional architecture bridges.
    - Codec quality/bitrate controls and per-platform codec acceptance; complete
      release-specific FFmpeg source/relink packaging and license review.
 6. **Distribution**

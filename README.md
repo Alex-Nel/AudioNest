@@ -250,11 +250,46 @@ is not yet implemented. No source audio is rewritten.
 - Missing/changed-length media or unsupported project versions fail with an error,
   without replacing the current session. Autosave/recovery UI and garbage
   collection are not implemented. Back up valuable recordings.
-- New saves use project format **v6**, including reverb/echo/distortion parameters.
-  V1/v2/v3/v4/v5 projects upgrade in memory, preserving existing
+- New saves use project format **v7**, including plugin identity and saved state.
+  V1/v2/v3/v4/v5/v6 projects upgrade in memory, preserving existing
   ordered Gain/Hard limiter effects and adding unity track volume; older clip/layout
   defaults remain neutral. Their files are not rewritten until Save. Older AudioNest
-  versions reject v6 rather than silently ignoring these audio semantics.
+  versions reject v7 rather than silently ignoring these audio semantics.
+
+## VST plugins
+
+- **Tools → Plugin manager…** registers installed VST 2/VST 3 effects. Add files,
+  select a plugin folder or `.vst3` bundle, or scan standard installation folders.
+  Plugins stay in place: copying their binaries can break resources and licensing.
+  Scanning is explicit, not a whole-disk search at startup.
+- Enable/disable or remove registrations in the manager. Removal never deletes
+  plugin files. Registrations are stored in `%LOCALAPPDATA%\AudioNest\Plugins\plugins.json`.
+  Failed scans, incompatible architectures, instruments, and unsupported channel
+  layouts are listed with a reason. Each module is scanned in a separate process.
+- Plugins must be standalone VST effects compatible with the app's platform and
+  architecture. Effects bundled with another host may require that host.
+  Plugin management works locally, without downloads or browser-launch actions.
+- Select a clip or track, then choose **Effects → Plugins → plugin name**.
+  This category sits above a separator and the built-in effects.
+  Each applied instance has independent settings and supports bypass, removal,
+  collapse, reordering, and undo/redo.
+- Click **Open plugin interface…** in the inspector. The plugin's editor opens in
+  a separate window; plugins without an editor get a parameter window.
+  **Apply** saves one undoable settings change; **Cancel** discards changes.
+  Playback continues with the previously applied settings until Apply.
+- Plugin-containing chains are **prepared into cached audio**, with reported
+  latency removed before mixing. Playback and export use the same prepared result.
+  Preparation runs on the control thread and can take time and extra RAM for long
+  tracks. This release does not provide live plugin-knob audition, automation,
+  MIDI instruments, external sidechains, or a 32-bit bridge.
+- Project format v7 embeds opaque plugin state and identity, not plugin binaries.
+  On another computer, install/register the same plugins. Missing or disabled
+  instances pass audio through while preserving their settings and chain position.
+  Plugin state is limited to 8 MB of base64 per instance and 16 MB total project
+  metadata. Failed saves preserve the previous project file.
+- Windows x64 is the verified platform. Other architectures/platforms and
+  third-party editor compatibility need acceptance testing. Scan crashes are
+  isolated; rendering and editor sessions load native code in the app process.
 
 ## Architecture
 
@@ -266,6 +301,7 @@ guidance, [docs/ROADMAP.md](docs/ROADMAP.md) for feature status, and
 |---|---|
 | Hardware abstraction | `AudioNest.Hardware`, `AudioNest.Hardware.SoundFlow` |
 | Real-time audio engine | `AudioNest.Audio` |
+| Plugin registration / native hosting / preparation | `AudioNest.Plugins` |
 | Project / domain | `AudioNest.Domain`, `AudioNest.Application`, `AudioNest.Persistence` |
 | Presentation | `AudioNest.Desktop` |
 
@@ -284,8 +320,7 @@ dotnet publish src/AudioNest.Desktop -c Release -r win-x64 -p:PublishAot=true -o
 ```
 
 Windows x64 AOT compilation has been verified locally. AOT on another OS must be
-published/tested on that OS; future plugin/native integrations need separate AOT
-review. Publish directories contain native dependency files: distribute the
+published/tested on that OS. Publish directories contain native dependency files: distribute the
 **whole directory**, not only the executable.
 
 Tests cover edits/history, source bounds, effects/mixing, cached peaks,
@@ -293,6 +328,8 @@ allocation-free rendering, device-frame transport, export/cancellation, portable
 JSON persistence, SoundFlow WAV decoding/resampling, and headless desktop flows.
 Automated tests do **not** capture a real microphone or play through speakers.
 See [docs/TESTING.md](docs/TESTING.md) for hardware acceptance checks.
+`scripts/Test-NativePlugins.ps1` builds pinned native VST fixtures, runs the full
+suite including plugin ABI tests, and runs a Native AOT editor-window smoke test.
 
 ## Current limits
 
@@ -311,7 +348,7 @@ See [docs/TESTING.md](docs/TESTING.md) for hardware acceptance checks.
   but no monitoring, overdub playback, device-settings UI, or recording-time effects.
   The envelope retains at most ten minutes; longer takes still exceed the import cap.
 - Pitch/tempo/speed processing, learned-profile/AI denoising, convolution reverb,
-  oversampled distortion, and VST hosting are
+  and oversampled distortion are
   **not implemented**. Extension contracts are not claims of those capabilities.
 - Undo/redo retains 200 metadata edits and is not persisted across sessions.
 - Working media is intentionally retained; clean it manually only after saving

@@ -49,11 +49,12 @@ public sealed class TrackInspectorTests
         var inspector = window.GetVisualDescendants().OfType<ClipInspectorView>().Single();
         var title = inspector.FindControl<TextBlock>("InspectorTitle")!;
         var menu = window.FindControl<Menu>("EditorMenuBar")!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Effects"));
-        var actions = menu.Items.OfType<MenuItem>().ToArray();
+        var actions = menu.Items.OfType<MenuItem>().Where(i => i.Command is not null).ToArray();
         Assert.Equal(new[] { "Add Gain", "Add Compressor", "Add Limiter", "Add Normalizer", "Add Noise Reduction", "Add Amplifier",
             "Add Reverb", "Add Echo", "Add Distortion" },
             actions.Select(i => (string)i.Header!));
-        Assert.DoesNotContain(menu.Items, item => item is Separator);
+        Assert.Equal("Plugins", ((MenuItem)menu.Items[0]!).Header);
+        Assert.IsType<Separator>(menu.Items[1]);
         Assert.Null(vm.FocusedTarget);
         Assert.Equal("Clip Inspector", title.Text);
         var project = vm.Project;

@@ -69,7 +69,7 @@
         </Grid>
       </Grid>
     </Border>
-    <Grid x:Name="EditorBody" Grid.Row="2" ColumnDefinitions="*,5,280">
+    <Grid x:Name="EditorBody" Grid.Row="2" ColumnDefinitions="*,5,310">
       <Grid x:Name="TimelineArea" RowDefinitions="32,*,Auto" MinWidth="0">
         <Grid ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
           <Border BorderBrush="{DynamicResource EditorBorder}" BorderThickness="0,0,1,1">

@@ -7,6 +7,10 @@ public partial class MainWindow
 {
     private readonly List<UiCommand> _menuCommands = [];
     private readonly List<(MenuItem Item, NativeMenuItem Native, Func<bool> Checked)> _menuChecks = [];
+    private readonly List<UiCommand> _pluginMenuCommands = [];
+    private MenuItem? _pluginMenu;
+    private NativeMenu? _nativePluginMenu;
+    private string? _pluginMenuStamp;
 
     // The same command objects and enabled/check state drive both menu implementations.
     private void BuildMenus()
@@ -82,10 +86,17 @@ public partial class MainWindow
         AsyncItem(edit, "Project sample rate…", ChangeSampleRateAsync, Editable);
 
         var effects = Section("Effects");
+        _pluginMenu = new MenuItem { Header = "Plugins" };
+        _nativePluginMenu = new NativeMenu();
+        effects.Item.Items.Add(_pluginMenu);
+        effects.Native.Items.Add(new NativeMenuItem { Header = "Plugins", Menu = _nativePluginMenu });
+        Separate(effects);
         foreach (var kind in Domain.BuiltInEffects.Available)
             Item(effects, $"Add {Domain.BuiltInEffects.Name(kind)}", () => _vm.AddEffect(kind), () => _vm.HasEffectTarget);
 
         var tools = Section("Tools");
+        AsyncItem(tools, "Plugin Manager", () => new PluginManagerWindow(_vm.Plugins).ShowDialog(this), Editable);
+        Separate(tools);
         Item(tools, "Selection tool", () => _vm.SetTool(TimelineTool.Selection), Editable, "V", () => _vm.IsSelectionTool);
         Item(tools, "Razor tool", () => _vm.SetTool(TimelineTool.Razor), Editable, "C", () => _vm.IsRazorTool);
         Separate(tools);
@@ -101,7 +112,7 @@ public partial class MainWindow
             "Space — Play / pause\nHome / End — Go to start / end\nV / C — Selection / Razor tool\nS — Split selected clip at playhead\nDelete — Delete selected clip\nCtrl/Cmd+C / X / V — Copy / Cut / Paste clip\nCtrl/Cmd+Z — Undo\nCtrl/Cmd+Shift+Z or Ctrl/Cmd+Y — Redo\nCtrl/Cmd+N / O / S — New / Open / Save\nCtrl/Cmd+Shift+S — Save as\nCtrl/Cmd+I — Import audio\n\nLeft Alt + wheel — Zoom under mouse pointer\nToolbar magnifiers — Zoom around playhead\nLeft Shift + ruler drag — Snap to clip boundaries\nSelection tool: drag clip edges to trim, middle to move.\nRight-click clips/tracks for contextual editing.\nRight-click empty track-header space to add tracks.\nDrag the inspector or meter divider to resize it."));
         Separate(help);
         AsyncItem(help, "About AudioNest", () => ShowInformationAsync("About AudioNest",
-            "AudioNest\nNon-destructive multitrack recording and editing.\n\nBuilt with .NET, Avalonia, and SoundFlow / MiniAudio.\nGain, compressor, limiter, peak normalizer, multiband noise reduction, amplifier, reverb, echo, and distortion are included.\nVST hosting is not yet implemented."));
+            "AudioNest\nNon-destructive multitrack recording and editing.\n\nBuilt with .NET, Avalonia, SoundFlow / MiniAudio, and PluginUI.Host.\nGain, compressor, limiter, peak normalizer, multiband noise reduction, amplifier, reverb, echo, and distortion are included.\nVST 2 / VST 3 mono/stereo audio effects use latency-compensated prepared audio. Register installed plugins in Tools → Plugin manager."));
 
         if (OperatingSystem.IsMacOS()) NativeMenu.SetMenu(this, native);
         RefreshMenus();
@@ -111,8 +122,34 @@ public partial class MainWindow
 
     private void RefreshMenus()
     {
+        RefreshPluginMenu();
         foreach (var command in _menuCommands) command.Refresh();
+        foreach (var command in _pluginMenuCommands) command.Refresh();
         foreach (var (item, native, check) in _menuChecks) item.IsChecked = native.IsChecked = check();
+    }
+    private void RefreshPluginMenu()
+    {
+        if (_pluginMenu is null || _nativePluginMenu is null) return;
+        var plugins = _vm.Plugins.EnabledEffects.ToArray();
+        var stamp = $"{_vm.Plugins.Revision}:" + string.Join("|", plugins.Select(p => p.Key));
+        if (_pluginMenuStamp == stamp) return;
+        _pluginMenuStamp = stamp;
+        _pluginMenu.Items.Clear();
+        _nativePluginMenu.Items.Clear();
+        _pluginMenuCommands.Clear();
+        foreach (var plugin in plugins)
+        {
+            var command = new UiCommand(() => _vm.AddPlugin(plugin), () => _vm.HasEffectTarget && plugin.Available);
+            _pluginMenuCommands.Add(command);
+            var name = $"{plugin.Description.Name} ({plugin.Description.Format})";
+            _pluginMenu.Items.Add(new MenuItem { Header = name, Command = command });
+            _nativePluginMenu.Items.Add(new NativeMenuItem { Header = name, Command = command });
+        }
+        if (plugins.Length == 0)
+        {
+            _pluginMenu.Items.Add(new MenuItem { Header = "No enabled plugins", IsEnabled = false });
+            _nativePluginMenu.Items.Add(new NativeMenuItem { Header = "No enabled plugins", IsEnabled = false });
+        }
     }
     private async void RunMenuAsync(Func<Task> action)
     {

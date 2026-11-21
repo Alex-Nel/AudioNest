@@ -19,6 +19,60 @@ dotnet test AudioNest.sln -c Release --filter "Category!=NativeCodec"
 Use the filter only for environments that cannot load native dependencies; it
 does **not** verify SoundFlow deployment.
 
+### Native VST fixtures (Windows x64)
+
+```powershell
+.\scripts\Test-NativePlugins.ps1
+# To exercise the published application's scan helper:
+.\scripts\Test-NativePlugins.ps1 -Scanner .\artifacts\aot\win-x64\AudioNest.Desktop.exe
+```
+
+The script checks out the pinned upstream PluginUI test-fixture sources into a
+dedicated temporary workspace, publishes real VST 2 and VST 3 native modules,
+sets `AUDIONEST_VST_FIXTURES`, and runs the full suite. Without that variable,
+three `NativePlugins` tests are explicitly skipped. No plugins are registered
+in the user's AudioNest installation.
+
+The tests cover isolated scans including invalid binaries, filtering a MIDI-only
+class, actual VST3 latency compensation including the last input sample, native
+state/chunk restoration and instance independence, repeated native lifetimes,
+and VST2 editor creation/release. The upstream VST2 fixture reports a 32-sample
+latency without actually delaying its audio; its test explicitly accounts for
+that fixture behavior rather than asserting false alignment.
+
+The script also publishes `tests/AudioNest.PluginSmoke` with Native AOT and runs
+real desktop windows: VST2 native-host attachment, VST3 generic parameter UI,
+Cancel/Apply, restored settings, processing, and deterministic editor/session
+teardown. It never opens an audio device. These controlled fixtures are not a
+substitute for vendor-plugin acceptance.
+
+Managed/headless tests cover manager persistence/filtering, Plugins menu position
+and target guards, inspector availability, clip/track processing order, cache
+reuse, normalizer prefixes, mono conversion order, raw pre-plugin headroom,
+tail bounds, no-allocation playback, save/open/export/rate history, state
+validation, failed-preparation/history isolation, and missing-plugin retention.
+
+### Third-party plugin acceptance
+
+Managed diagnostics tests cover generic guidance for failed scans, preserving
+original scanner details, replacing previously embedded presentation guidance,
+and avoiding vendor/name/path-based rejection of successful plugins.
+The app's plugin manager has no download or browser-launch actions.
+
+- Add a file, a VST3 bundle, a folder and standard folders. Rescan, disable,
+  restart, re-enable and remove; confirm no installed files are copied/deleted.
+  Inspect failed, missing and wrong-architecture rows, and cancellation.
+- Insert multiple independent instances on clips and tracks; open their editors,
+  change presets/settings, Apply/Cancel, reorder, bypass, undo/redo, save/reopen.
+  Confirm the last applied settings play until Apply and missing plugins retain
+  their state through saves. Repeat with nontrivial plugin chunks/resources.
+- Check native editor sizing, plugin-requested resize, keyboard focus, high DPI,
+  alternate monitors, native close, and repeated open/close on each target OS.
+- Compare playback/export using mono/stereo, latency-reporting EQ/limiters and
+  reverbs. Check clip-edge/project-end tail limits, rate changes, and long-session
+  preparation time/RAM. Live automation/instruments/sidechain routing and 32-bit
+  bridging are outside this implementation.
+
 ## Manual hardware acceptance
 
 Use disposable test material first:
@@ -161,7 +215,7 @@ Use disposable test material first:
   edits. Normalizer preparation must not run in the callback; test longer/dense
   material for acceptable control-thread preparation time and cached target edits.
 - Open v1/v2/v3/v4/v5 projects and verify unchanged sound, neutral defaults, preserved
-  legacy gain/clipping, v6 saving, and parameter round trips.
+  legacy gain/clipping, v7 saving, and parameter round trips.
 - Verify dark startup and checked Tools → Dark mode, then toggle to light and back
   without dirtying the project. Check dark styling in owned dialogs as well.
 - Test Noise Reduction with quiet hiss/hum, voice/music over noise, asymmetric

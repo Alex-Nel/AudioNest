@@ -6,7 +6,7 @@ namespace AudioNest.Domain;
 // Times are integer sample frames in the project clock, never UI pixels or wall time.
 public sealed record AudioProject
 {
-    public const int CurrentVersion = 6;
+    public const int CurrentVersion = 7;
     public int Version { get; init; } = CurrentVersion;
     public string Name { get; init; } = "Untitled";
     public int SampleRate { get; init; } = 48000;
@@ -77,6 +77,7 @@ public sealed record AudioProject
                     EffectKind.Reverb => effect.Value is < 0.2f or > 10,
                     EffectKind.Echo => effect.Value is < 10 or > 2000,
                     EffectKind.Distortion => effect.Value is < 0 or > 36,
+                    EffectKind.Plugin => effect.Plugin is null || !effect.Plugin.IsValid,
                     _ => true
                 })
                 throw new InvalidDataException("Unsupported effect or invalid effect parameter.");
@@ -129,9 +130,24 @@ public sealed record AudioClip
     public long End => checked(Start + Length);
 }
 
-public enum EffectKind { Gain, HardLimiter, Compressor, Limiter, Normalizer, NoiseReduction, Amplifier, Reverb, Echo, Distortion }
+public enum EffectKind { Gain, HardLimiter, Compressor, Limiter, Normalizer, NoiseReduction, Amplifier, Reverb, Echo, Distortion, Plugin }
 
 // Ordered, serializable descriptions, not live DSP instances or third-party plugin objects.
 public sealed record EffectSpec(EffectKind Kind, float Value, bool Bypassed = false,
     float Ratio = 4, float AttackMs = 10, float ReleaseMs = 100, float MakeupDb = 0, float ReductionDb = 12,
-    float Mix = 0.25f, float Feedback = 0.35f, float Damping = 0.5f, float OutputDb = -6);
+    float Mix = 0.25f, float Feedback = 0.35f, float Damping = 0.5f, float OutputDb = -6, PluginSpec? Plugin = null);
+
+public enum PluginTechnology { Vst2, Vst3 }
+
+// No executable path in a project: only explicitly registered plugins can load.
+// Immutable base64 snapshots keep applied instances and history independent.
+public sealed record PluginSpec(PluginTechnology Technology, string ClassId, string Name, string Vendor, string State = "")
+{
+    [JsonIgnore]
+    public string Key => $"{Technology}:{ClassId}";
+    [JsonIgnore]
+    public bool IsValid => Enum.IsDefined(Technology) && !string.IsNullOrWhiteSpace(ClassId) &&
+        ClassId.Length <= 128 && !string.IsNullOrWhiteSpace(Name) && Name.Length <= 512 &&
+        Vendor is { Length: <= 512 } && State is { Length: <= 8 * 1024 * 1024 } && ValidState(State);
+    private static bool ValidState(string state) => System.Buffers.Text.Base64.IsValid(state);
+}
