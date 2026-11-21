@@ -1,0 +1,415 @@
+using System.Collections.Immutable;
+using System.Text.Json.Nodes;
+using AudioNest.Application;
+using AudioNest.Audio;
+using AudioNest.Desktop;
+using AudioNest.Domain;
+using AudioNest.Hardware;
+using AudioNest.Persistence;
+using AudioNest.Plugins;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using PluginUI.Host;
+using PluginUI.Host.Catalog;
+using Xunit;
+
+namespace AudioNest.Tests;
+
+public sealed class PluginTests
+{
+    private static EffectSpec Plugin(float gain = 2) => new(EffectKind.Plugin, 0,
+        Plugin: new PluginSpec(PluginTechnology.Vst3, "test-gain", "Test Gain", "Tests", Convert.ToBase64String(BitConverter.GetBytes(gain))));
+    private sealed class GainRenderer : IPluginAudioRenderer
+    {
+        public int Calls;
+        public bool Fail;
+        public bool LeftOnly;
+        public float[] Render(PluginSpec specification, float[] input, int sampleRate)
+        {
+            Calls++;
+            if (Fail) throw new InvalidDataException("Test plugin failed");
+            var gain = BitConverter.ToSingle(Convert.FromBase64String(specification.State));
+            return input.Select((s, i) => LeftOnly && i % 2 == 1 ? 0 : s * gain).ToArray();
+        }
+    }
+    private static AudioProject Chain(AudioProject project, bool track, params EffectSpec[] effects) => project with
+    {
+        Tracks = [project.Tracks[0] with
+        {
+            Effects = track ? effects.ToImmutableArray() : [],
+            Clips = [project.Tracks[0].Clips[0] with { Effects = track ? [] : effects.ToImmutableArray() }]
+        }]
+    };
+    private static float[] Render(RenderPlan plan, int frames, long at = 0)
+    {
+        var output = new float[frames * 2];
+        plan.Render(at, output);
+        return output;
+    }
+    private static PluginDescription Registration(string path, string id = "test-gain") => new()
+    {
+        Path = path,
+        ClassId = id,
+        Name = "Test Gain",
+        Vendor = "Tests",
+        Format = PluginFormat.Vst3,
+        Category = "Effect",
+        InputChannels = 2,
+        OutputChannels = 2
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrderedChainsCachePreparedAudioWithoutModifyingSourcesAndSeekDeterministically(bool track)
+    {
+        var renderer = new GainRenderer();
+        var cache = new PluginRenderCache(renderer);
+        var source = TestProjects.Buffer(100, 0.4f);
+        var project = Chain(TestProjects.Create(100), track, Plugin(), new EffectSpec(EffectKind.HardLimiter, 0.5f));
+        var plan = cache.Prepare(project, _ => source);
+        Assert.All(Render(plan, 100), s => Assert.Equal(0.5f, s));
+        Assert.All(Render(plan, 7, 10), s => Assert.Equal(0.5f, s));
+        Assert.Equal(1, renderer.Calls);
+        cache.Prepare(project, _ => source);
+        Assert.Equal(1, renderer.Calls);
+        var reversed = Chain(project, track, new EffectSpec(EffectKind.HardLimiter, 0.5f), Plugin());
+        Assert.All(Render(cache.Prepare(reversed, _ => source), 100), s => Assert.Equal(0.8f, s));
+        Assert.Equal(0.4f, source.Sample(0, 0));
+        Assert.Equal(EffectKind.Plugin, (track ? project.Tracks[0].Effects : project.Tracks[0].Clips[0].Effects)[0].Kind);
+        var scratch = new float[128];
+        plan.Render(0, scratch);
+        var bytes = GC.GetAllocatedBytesForCurrentThread();
+        plan.Render(0, scratch);
+        Assert.Equal(bytes, GC.GetAllocatedBytesForCurrentThread());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NormalizerAnalyzesPluginOutputAndBypassSkipsNativePreparation(bool track)
+    {
+        var renderer = new GainRenderer();
+        var cache = new PluginRenderCache(renderer);
+        var source = TestProjects.Buffer(20);
+        var project = Chain(TestProjects.Create(20), track, Plugin(3), new EffectSpec(EffectKind.Normalizer, 0.6f));
+        Assert.All(Render(cache.Prepare(project, _ => source), 20), s => Assert.Equal(0.6f, s, 5));
+        project = Chain(project, track, Plugin(3) with { Bypassed = true });
+        Assert.All(Render(cache.Prepare(project, _ => source), 20), s => Assert.Equal(0.25f, s));
+        Assert.Equal(1, renderer.Calls);
+    }
+
+    [Fact]
+    public void ClipVolumePanAndTrackVolumeAreAppliedExactlyOnceBeforeTheCorrectChain()
+    {
+        var renderer = new GainRenderer();
+        var project = Chain(TestProjects.Create(20, 10), false, Plugin(2));
+        var clip = project.Tracks[0].Clips[0] with { Volume = 0.5f, Pan = 0.5f };
+        project = project with { Tracks = [project.Tracks[0] with { Clips = [clip], Volume = 2, Pan = -0.5f, Effects = [Plugin(0.5f)] }] };
+        var plan = new PluginRenderCache(renderer).Prepare(project, _ => TestProjects.Buffer(20, 0.4f));
+        var audio = Render(plan, 40);
+        Assert.All(audio.Take(20), s => Assert.Equal(0, s));
+        Assert.All(audio.Skip(20).Take(40), s => Assert.Equal(0.2f, s, 6));
+        Assert.All(audio.Skip(60), s => Assert.Equal(0, s));
+        Assert.Equal(30, plan.Duration);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MonoCentersBeforeClipEffectsAndAfterTrackEffectsWithoutPrematureAveraging(bool trackPlugin)
+    {
+        var renderer = new GainRenderer { LeftOnly = true };
+        var project = Chain(TestProjects.Create(20), false, Plugin(4));
+        project = project with
+        {
+            Tracks = [project.Tracks[0] with
+            {
+                Layout = TrackChannelLayout.Mono,
+                Effects = trackPlugin ? [Plugin(1)] : [new EffectSpec(EffectKind.HardLimiter, 0.3f)]
+            }]
+        };
+        var plan = new PluginRenderCache(renderer).Prepare(project, _ => TestProjects.Buffer(20, 0.2f));
+        Assert.All(Render(plan, 20), s => Assert.Equal(trackPlugin ? 0.4f : 0.15f, s, 6));
+    }
+
+    [Fact]
+    public void PreparedTrackInputIsNotClippedBeforePlugins()
+    {
+        var project = Chain(TestProjects.Create(20), true, Plugin(0.1f));
+        project = project with { Tracks = [project.Tracks[0] with { Volume = 8 }] };
+        var plan = new PluginRenderCache(new GainRenderer()).Prepare(project, _ => TestProjects.Buffer(20, 0.5f));
+        Assert.All(Render(plan, 20), s => Assert.Equal(0.4f, s, 6));
+    }
+
+    [Fact]
+    public void PluginsCanBeInsertedBeforeImportingAudioIntoAnEmptyTrack()
+    {
+        var renderer = new GainRenderer();
+        var cache = new PluginRenderCache(renderer);
+        var empty = new AudioProject { Tracks = [new AudioTrack { Effects = [Plugin()] }] };
+        var plan = cache.Prepare(empty, _ => throw new InvalidOperationException("No source expected"));
+        Assert.Equal(0, plan.Duration);
+        Assert.Equal(0, renderer.Calls);
+        Assert.All(Render(plan, 20), s => Assert.Equal(0, s));
+        var imported = TestProjects.Create(20);
+        imported = imported with { Tracks = [empty.Tracks[0] with { Clips = imported.Tracks[0].Clips }] };
+        Assert.All(Render(cache.Prepare(imported, _ => TestProjects.Buffer(20)), 20), s => Assert.Equal(0.5f, s));
+        Assert.Equal(1, renderer.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PluginChainsPreserveClipEdgeAndProjectEndTailBounds(bool track)
+    {
+        var project = TestProjects.Create(200) with { SampleRate = 8000 };
+        var first = project.Tracks[0].Clips[0] with { Length = 40 };
+        var anchor = first with { Id = Guid.NewGuid(), Muted = true, Start = 160 };
+        var effects = ImmutableArray.Create(Plugin(1), new EffectSpec(EffectKind.Echo, 10, Mix: 1, Feedback: 0));
+        project = project with
+        {
+            Tracks = [project.Tracks[0] with
+            {
+                Effects = track ? effects : [],
+                Clips = [first with { Effects = track ? [] : effects }, anchor]
+            }]
+        };
+        var plan = new PluginRenderCache(new GainRenderer()).Prepare(project, _ => TestProjects.Buffer(200, sampleRate: 8000));
+        var output = Render(plan, 240);
+        for (var frame = 0; frame < 240; frame++)
+            Assert.Equal(track && frame is >= 80 and < 120 ? 0.25f : 0, output[frame * 2]);
+        Assert.Equal(200, plan.Duration);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PlaybackExportSaveOpenAndSampleRateHistorySharePluginAudio(bool track)
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend
+        {
+            DecodeAudio = (_, format) => new DecodedAudio(format, Enumerable.Repeat(0.25f, format.SampleRate / 100 * 2).ToArray())
+        };
+        using var vm = new MainViewModel(new ProjectSession(), new AudioLibrary(backend), new AudioTransport(backend),
+            backend, new JsonProjectStore(), Path.Combine(directory.Path, "workspace"), pluginRenderer: new GainRenderer());
+        await vm.ImportAsync(TestProjects.WriteWave(directory.Path, 480));
+        vm.Select(vm.Project.Tracks[0].Id, track ? null : vm.Project.Tracks[0].Clips[0].Id);
+        vm.Edit("Plugin chain", p => Chain(p, track, Plugin(2)));
+        vm.StartPlayback();
+        Assert.All(backend.Output!.Pull(100), s => Assert.Equal(0.5f, s));
+        var wave = Path.Combine(directory.Path, "plugins.wav");
+        await vm.ExportAsync(wave);
+        var bytes = File.ReadAllBytes(wave);
+        for (var i = 44; i < bytes.Length; i += 2)
+            Assert.InRange(Math.Abs(BitConverter.ToInt16(bytes, i) / 32768f - 0.5f), 0, 0.00004);
+        await vm.ChangeSampleRateAsync(24000);
+        Assert.Equal(24000, vm.Project.SampleRate);
+        Assert.Equal(240, vm.Project.Duration);
+        vm.Undo(); Assert.Equal(48000, vm.Project.SampleRate);
+        vm.Redo(); Assert.Equal(24000, vm.Project.SampleRate);
+        var path = Path.Combine(directory.Path, "plugins.audionest");
+        await vm.SaveAsync(path);
+        vm.New();
+        await vm.OpenAsync(path);
+        Assert.Equal(24000, vm.Project.SampleRate);
+        vm.StartPlayback();
+        Assert.All(backend.Output!.Pull(100), s => Assert.Equal(0.5f, s));
+        Assert.Equal(Plugin().Plugin, (track ? vm.Project.Tracks[0].Effects : vm.Project.Tracks[0].Clips[0].Effects).Single().Plugin);
+    }
+
+    [Fact]
+    public void MissingPluginsPassThroughWithoutLosingTheirStateOrChainPosition()
+    {
+        using var directory = new TempDirectory();
+        var registry = new PluginRegistry(directory.Path);
+        var spec = Plugin();
+        var project = Chain(TestProjects.Create(20), false, spec, new EffectSpec(EffectKind.Gain, 2));
+        var plan = new PluginRenderCache(new PluginAudioRenderer(registry)).Prepare(project, _ => TestProjects.Buffer(20));
+        Assert.All(Render(plan, 20), s => Assert.Equal(0.5f, s));
+        Assert.Same(spec, project.Tracks[0].Clips[0].Effects[0]);
+        Assert.Contains("Not registered", registry.Status(spec.Plugin!));
+    }
+
+    [Fact]
+    public void RegistryDeduplicatesPreservesDisableAndDoesNotDeleteInstalledFiles()
+    {
+        using var directory = new TempDirectory();
+        var path = Path.Combine(directory.Path, "gain.vst3");
+        File.WriteAllText(path, "registration only");
+        var registry = new PluginRegistry(directory.Path);
+        registry.Merge([Registration(path), Registration(path)]);
+        Assert.Single(registry.EnabledEffects);
+        registry.SetEnabled(registry.Entries[0], false);
+        registry.Merge([Registration(path)]);
+        registry = new PluginRegistry(directory.Path);
+        Assert.Null(registry.LoadError);
+        Assert.Single(registry.Entries);
+        Assert.Empty(registry.EnabledEffects);
+        registry.Merge([new PluginDescription { Path = path, Status = PluginStatus.Failed, Error = "Crash" }]);
+        Assert.Equal("test-gain", registry.Entries.Single().Description.ClassId);
+        Assert.Contains("Scanner detail: Crash", registry.Entries[0].Status);
+        registry.Merge([Registration(path)]);
+        Assert.False(registry.Entries.Single().Enabled);
+        registry.SetEnabled(registry.Entries[0], true);
+        Assert.Single(registry.EnabledEffects);
+        registry.Remove(registry.Entries[0]);
+        Assert.True(File.Exists(path));
+        Assert.Empty(new PluginRegistry(directory.Path).Entries);
+    }
+
+    [Fact]
+    public void RegistryRejectsInstrumentsAndUnsupportedLayoutsFromEffectsMenu()
+    {
+        using var directory = new TempDirectory();
+        var path = Path.Combine(directory.Path, "suite.vst3");
+        File.WriteAllText(path, "");
+        var synth = Registration(path, "synth"); synth.Category = "Instrument";
+        var surround = Registration(path, "surround"); surround.OutputChannels = 6;
+        var registry = new PluginRegistry(directory.Path);
+        registry.Merge([synth, surround]);
+        Assert.Equal(2, registry.Entries.Count);
+        Assert.Empty(registry.EnabledEffects);
+        registry.SetEnabled(registry.Entries[0], true);
+        Assert.Empty(registry.EnabledEffects);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StateEditsReorderingAndFailedPreparationAreAtomicAndUndoable(bool track)
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend { DecodedFrames = 1024 };
+        var renderer = new GainRenderer();
+        using var vm = new MainViewModel(new ProjectSession(), new AudioLibrary(backend), new AudioTransport(backend),
+            backend, new JsonProjectStore(), Path.Combine(directory.Path, "workspace"), pluginRenderer: renderer);
+        await vm.ImportAsync(TestProjects.WriteWave(directory.Path));
+        vm.Select(vm.Project.Tracks[0].Id, track ? null : vm.Project.Tracks[0].Clips[0].Id);
+        vm.Edit("Add test plugin", p => Chain(p, track, Plugin(1), new EffectSpec(EffectKind.HardLimiter, 0.2f)));
+        var editor = Assert.IsType<PluginEffectEditorViewModel>(vm.Inspector.Effects[0]);
+        Assert.Empty(editor.Parameters);
+        editor.IsExpanded = false;
+        var original = vm.Project;
+        var spec = (track ? vm.SelectedTrack!.Effects : vm.SelectedClip!.Effects)[0];
+        editor.ApplyState(spec, Plugin(2).Plugin!.State);
+        Assert.NotSame(original, vm.Project);
+        vm.Undo(); Assert.Same(original, vm.Project);
+        vm.Redo(); Assert.Equal(Plugin(2).Plugin!.State, editor.Plugin.State);
+        vm.StartPlayback();
+        var opens = backend.OutputOpens;
+        var stops = backend.Output!.Stops;
+        editor.MoveTo(1);
+        Assert.Same(editor, vm.Inspector.Effects[1]);
+        Assert.False(editor.IsExpanded);
+        Assert.True(vm.CanPause);
+        Assert.Equal(opens, backend.OutputOpens);
+        Assert.Equal(stops, backend.Output.Stops);
+        var before = vm.Project;
+        renderer.Fail = true;
+        var current = (track ? vm.SelectedTrack!.Effects : vm.SelectedClip!.Effects)[1];
+        editor.ApplyState(current, Plugin(3).Plugin!.State);
+        Assert.Same(before, vm.Project);
+        Assert.StartsWith("Error:", vm.Status);
+        vm.Undo(); // preparation also fails before history is moved
+        Assert.Same(before, vm.Project);
+        renderer.Fail = false;
+        vm.Undo();
+        Assert.Same(editor, vm.Inspector.Effects[0]);
+    }
+
+    [Fact]
+    public async Task PluginSnapshotsRoundTripAndVersionSixMigrates()
+    {
+        using var directory = new TempDirectory();
+        var project = Chain(TestProjects.Create(20), false, Plugin());
+        project = project with { Assets = [project.Assets[0] with { Path = TestProjects.WriteWave(directory.Path, 20) }] };
+        var path = Path.Combine(directory.Path, "plugins.audionest");
+        var store = new JsonProjectStore();
+        await store.SaveAsync(project, path);
+        var restored = await store.LoadAsync(path);
+        Assert.Equal(project.Tracks[0].Clips[0].Effects.ToArray(), restored.Tracks[0].Clips[0].Effects.ToArray());
+        Assert.DoesNotContain("registration only", File.ReadAllText(path));
+        var json = JsonNode.Parse(File.ReadAllText(path))!;
+        json["version"] = 6;
+        json["tracks"]![0]!["clips"]![0]!["effects"] = new JsonArray();
+        File.WriteAllText(path, json.ToJsonString());
+        Assert.Equal(7, (await store.LoadAsync(path)).Version);
+        Assert.Throws<InvalidDataException>(() => Chain(project, false, Plugin() with { Plugin = Plugin().Plugin! with { State = "invalid base64!" } }).Validate());
+    }
+
+    [Fact]
+    public async Task OpeningAValidProjectRecoversFromFailedRegistryRepreparation()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        var renderer = new GainRenderer();
+        using var vm = new MainViewModel(new ProjectSession(), new AudioLibrary(backend), new AudioTransport(backend),
+            backend, new JsonProjectStore(), Path.Combine(directory.Path, "workspace"), pluginRenderer: renderer);
+        await vm.ImportAsync(TestProjects.WriteWave(directory.Path));
+        var path = Path.Combine(directory.Path, "clean.audionest");
+        await vm.SaveAsync(path);
+        vm.Edit("Plugin", p => Chain(p, false, Plugin()));
+        renderer.Fail = true;
+        vm.Plugins.Merge([]);
+        Assert.False(vm.CanPlay);
+        Assert.Contains("Test plugin failed", vm.Status);
+        await vm.OpenAsync(path);
+        Assert.True(vm.CanPlay);
+        vm.StartPlayback();
+        Assert.True(vm.CanPause);
+    }
+
+    [AvaloniaFact]
+    public async Task PluginsSubmenuAndInspectorReflectRegistrationAndTargetState()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        var registry = new PluginRegistry(Path.Combine(directory.Path, "registry"));
+        using var vm = new MainViewModel(new ProjectSession(), new AudioLibrary(backend), new AudioTransport(backend),
+            backend, new JsonProjectStore(), Path.Combine(directory.Path, "workspace"), registry, new GainRenderer());
+        await vm.ImportAsync(TestProjects.WriteWave(directory.Path));
+        vm.Select(vm.Project.Tracks[0].Id, vm.Project.Tracks[0].Clips[0].Id);
+        vm.Edit("Add missing plugin", p => Chain(p, false, Plugin()));
+        var window = new MainWindow(vm);
+        window.Show();
+        void Layout() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); }
+        Layout();
+        var effects = window.FindControl<Menu>("EditorMenuBar")!.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Effects"));
+        var submenu = Assert.IsType<MenuItem>(effects.Items[0]);
+        Assert.Equal("Plugins", submenu.Header);
+        Assert.IsType<Separator>(effects.Items[1]);
+        Assert.False(Assert.IsType<MenuItem>(submenu.Items[0]).IsEnabled);
+        var editor = Assert.IsType<PluginEffectEditorViewModel>(vm.Inspector.Effects.Single());
+        Assert.False(editor.OpenInterface.CanExecute(null));
+        var file = Path.Combine(directory.Path, "gain.vst3"); File.WriteAllText(file, "");
+        registry.Merge([Registration(file)]);
+        Layout();
+        var add = Assert.IsType<MenuItem>(submenu.Items[0]);
+        Assert.True(add.Command!.CanExecute(null));
+        Assert.True(editor.OpenInterface.CanExecute(null));
+        Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "Open plugin interface…"));
+        var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
+        Directory.CreateDirectory(artifacts);
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, "plugin-inspector.png"));
+        var manager = new PluginManagerWindow(registry);
+        manager.Show(window); Layout();
+        Assert.Equal(new[] { "Add files…", "Add folder / bundle…", "Scan standard folders", "Rescan registered" },
+            manager.GetVisualDescendants().OfType<WrapPanel>().Single().Children.OfType<Button>().Select(b => b.Content?.ToString()).ToArray());
+        manager.GetVisualDescendants().OfType<ListBox>().Single().SelectedIndex = 0; Layout();
+        using (var frame = manager.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, "plugin-manager.png"));
+        manager.Close(); Layout();
+        vm.ClearSelection();
+        Assert.False(add.Command.CanExecute(null));
+        registry.SetEnabled(registry.Entries[0], false);
+        Layout();
+        Assert.Equal("No enabled plugins", Assert.IsType<MenuItem>(submenu.Items[0]).Header);
+        vm.Select(vm.Project.Tracks[0].Id, vm.Project.Tracks[0].Clips[0].Id);
+        Assert.Contains("Disabled", editor.PluginStatus);
+        vm.New(); window.Close(); Layout();
+    }
+}

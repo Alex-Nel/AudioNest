@@ -16,7 +16,8 @@ public partial class MainWindow : Window
     private bool _allowClose;
     private bool _confirmingClose;
     private bool _synchronizingScroll;
-    private double _inspectorWidth = 280;
+    // Align the default divider with the 300px meters plus 10px toolbar right padding.
+    private double _inspectorWidth = 310;
     private double _meterWidth = 300;
     private bool _altZoomUsed;
     private bool _spacePressed;
@@ -33,6 +34,7 @@ public partial class MainWindow : Window
             if (e.Property == NativeMenu.IsNativeMenuExportedProperty) UpdateMenuExport();
         };
         _vm.PropertyChanged += OnViewModelChanged;
+        _vm.PluginEditorRequested += OnPluginEditorRequested;
         ApplyTheme();
         SizeChanged += (_, _) => UpdateResponsiveLayout();
         InspectorSplitter.DragCompleted += (_, _) => _inspectorWidth = EditorBody.ColumnDefinitions[2].ActualWidth;
@@ -100,8 +102,21 @@ public partial class MainWindow : Window
         AddHandler(KeyUpEvent, OnKeyUp, RoutingStrategies.Tunnel, true);
         Deactivated += (_, _) => { _vm.IsLeftAltDown = _vm.IsLeftShiftDown = false; _altZoomUsed = _spacePressed = false; };
         Closing += OnClosing;
-        Closed += (_, _) => { _timer.Stop(); _vm.PropertyChanged -= OnViewModelChanged; };
+        Closed += (_, _) =>
+        {
+            _timer.Stop();
+            _vm.PropertyChanged -= OnViewModelChanged;
+            _vm.PluginEditorRequested -= OnPluginEditorRequested;
+        };
     }
+    private void OnPluginEditorRequested(PluginEffectEditorViewModel editor) => RunMenuAsync(async () =>
+    {
+        if (!editor.CanOpen || _vm.Plugins.Find(editor.Plugin) is not { } registration) return;
+        var expected = editor.Description;
+        using var session = new AudioNest.Plugins.PluginSession(registration, editor.Plugin);
+        using var dialog = new PluginEditorWindow(session, _vm.Project.SampleRate);
+        if (await dialog.ShowDialog<string?>(this) is { } state) editor.ApplyState(expected, state);
+    });
 
     private async Task RenameTrackAsync(Guid id)
     {

@@ -876,3 +876,151 @@ Further implementation and verification entries are appended below.
   listening, non-Windows interaction, and OS scaling remain manual; the native
   smoke check verifies startup/normal close, not full inspector interaction.
 - `TODO.txt` was not changed. No commits or pushes were created.
+
+## 2026-11-21 — VST 2 / VST 3 effects and plugin manager
+
+- Started from a clean working tree. Chose registration in installed locations,
+  with explicit standard-folder scans and manual file/folder/bundle selection.
+  Plugins are not copied into the app folder; removal only unregisters them.
+- Added `AudioNest.Plugins`, using MIT-licensed PluginUI.Host and
+  PluginUI.Host.Vst2 0.5.0. Native ABI calls are AOT compatible; no retired
+  Steinberg VST 2 SDK is downloaded or bundled. Publish copies package licenses.
+- Added Tools → Plugin manager with add/scan/rescan, enable/disable, removal,
+  persisted registration metadata, and failed/missing/incompatible status.
+  Scans run through a separate desktop `scan-module` process per module.
+  Disable preferences survive rescans, including failed scans and relocation.
+- Added the Plugins category at the top of both Effects menu implementations,
+  above a separator. Only enabled, available mono/stereo audio effects appear;
+  commands capture the current clip/track target and guard stale/disabled use.
+- Added plugin inspector sections with Open plugin interface and existing
+  bypass/collapse/reorder/removal behavior. Native editors attach to an Avalonia
+  child window; editor-less plugins use a separate generic parameter window.
+  Apply commits one guarded, undoable state snapshot; Cancel/close discards it.
+  Editor/controller idle and silent processing flush changes before capture.
+  Editor disposal precedes plugin/module disposal.
+- Used latency-compensated prepared audio for plugin-containing chains. Native
+  processing is outside the device callback; immutable cached buffers serve
+  playback and export. Original media stays untouched. Clip/track mix ordering,
+  mono conversion, pre-plugin headroom, normalizer prefixes, bounded tails,
+  sample-rate changes, graph publication and history are covered.
+  Empty tracks accept effects before import. Cache publication is transactional.
+- Native preparation is staged before edits, undo/redo, or Open publish a new
+  project. Registry-repreparation failures pause/disable stale playback until a
+  valid graph is prepared; opening a valid project recovers normally.
+- Bumped project format to v7, with v1–v6 migration. Plugin records store
+  identity/display data and immutable opaque base64 state, never executable
+  paths. Missing/disabled registrations pass through while retaining state and
+  order. Applied instances, clipboard copies and history remain independent.
+  State is bounded to 8 MB base64 per plugin; save/load enforce 16 MB metadata.
+- Added the Windows compatibility manifest needed by Avalonia native child
+  windows, discovered by running the real-window smoke test. Disabled CET
+  shadow-stack compatibility following the hosting library's plugin guidance.
+- Updated README, architecture, dependencies, roadmap, About and testing docs.
+  Effect Packages remain a subsequent feature.
+
+### Verification
+
+- `scripts/Test-NativePlugins.ps1 -Scanner artifacts/aot/win-x64/AudioNest.Desktop.exe`:
+  **299 passed, 0 failed, 0 skipped**, with no build warnings/errors.
+- Added 24 cases, including 3 native-fixture tests. Without the fixture environment
+  variable, those 3 tests explicitly skip; the script builds pinned upstream
+  fixtures outside the repository and includes them in the full run.
+- Real VST2 and VST3 modules were scanned through runtime and Native AOT helper
+  executables. Invalid binaries were reported without preventing subsequent
+  modules from scanning. Verified actual VST3 latency alignment, last-sample
+  draining, state/chunk restoration, independent instances and repeated teardown.
+- A separate Native AOT smoke executable opened real desktop windows, attached
+  the VST2 fixture editor, used the VST3 fixture's generic editor, exercised
+  Cancel/Apply, restored state, processed audio and disposed native objects.
+  The controlled VST2 fixture exposes the editor protocol/rectangle, not a
+  vendor's complete UI. Third-party VST3 editor compatibility is still manual.
+- Windows x64 desktop Native AOT publish passed without warnings; main-window
+  startup and normal close passed with exit code 0.
+- Solution and standalone smoke-project formatting verification passed.
+  Whitespace/diff checks passed. Inspected the plugin manager and inspector
+  headless captures under ignored `ui-artifacts/`.
+- This release prepares plugin audio synchronously into RAM and applies editor
+  changes on Apply; it does not provide live knob audition/automation, instruments,
+  external sidechains, or 32-bit bridging. Native rendering/editor sessions are
+  in process; only scanning is crash-isolated. Long-session preparation budgets,
+  vendor editors, physical listening and non-Windows acceptance remain manual.
+- No physical playback/capture was started. `TODO.txt` was not changed.
+  No commits or pushes were created.
+
+## 2026-11-21 — Diagnose REAPER-bundled DLLs and verify standalone ReaPlugs
+
+- Investigated the reported "did not create its plug-in" errors without changing
+  the user's registry. The registrations point at
+  `C:\Program Files\REAPER (x64)\Plugins\FX`, not the standalone ReaPlugs package.
+  Reproduced the failure with that installation's `reaeq.dll` through the AOT
+  scanner. These effects require REAPER; their DLL extension does not make them
+  standalone VST effects for other hosts.
+- Downloaded the official 64-bit ReaPlugs 2.36 installer from Cockos and extracted
+  it into the approved temporary workspace with 7-Zip. Did not run its installer,
+  modify REAPER, install system-wide plugins, or register test files in the user's
+  AudioNest installation. Standalone ReaPlugs successfully scan with the existing
+  host; no VST ABI workaround or host-identity spoofing was necessary.
+- Added actionable diagnostics for failed REAPER/Plugins/FX/rea*.dll scans,
+  including the separate ReaPlugs package, matching architecture, example
+  standalone filename, official download URL and original scanner detail.
+  Existing failed entries show the guidance without needing another scan.
+  The path heuristic diagnoses failures only and never rejects a successful scan.
+- Failed rows now use a short label; the selected row shows the full wrapped
+  diagnosis. Added a ReaPlugs download button to the manager and clarified the
+  distinction in README/testing documentation. Internal REAPER effects remain
+  disabled; users must install/register the separate standalone versions.
+- Added nine managed diagnostic cases and two optional official-ReaPlugs tests
+  (`AUDIONEST_REAPLUGS`); extended the native-window smoke harness to open real
+  ReaEQ/ReaComp/ReaFIR editors when that folder is supplied.
+
+### Verification
+
+- Full Release suite with native fixtures and official ReaPlugs supplied:
+  **310 passed, 0 failed, 0 skipped**, no build warnings/errors. Official modules
+  were scanned using the published Windows x64 Native AOT helper. Verified
+  stereo/aux-input metadata, all package DLLs scanning, supported effect
+  availability, ReaEQ default transparency, ReaComp/ReaFIR finite audible PCM,
+  reproducible processing after saved-state restoration and native lifetimes.
+- Native AOT real-window smoke passed for fixture VST2/VST3 and official
+  ReaEQ/ReaComp/ReaFIR: actual native editor attachment, Cancel/Apply, state
+  restore, audio processing and disposal. No output/capture device was opened.
+- Windows x64 desktop Native AOT publish succeeded. Its first copy needed
+  retries because the existing executable was running; no user process was killed.
+- Solution and smoke-project formatting checks and diff whitespace checks passed.
+  The combined fixture script exceeded its tool timeout during AOT compilation
+  after the complete passing test run; the smoke publish and execution were
+  subsequently run separately and passed.
+- Did not bundle ReaPlugs binaries or alter `TODO.txt`. No commits/pushes created.
+
+## 2026-11-21 — Remove vendor-specific plugin handling and browser launch
+
+- Removed the plugin manager's download button and URI/browser-launch action.
+  App-owned runtime source has no HTTP client, socket, download, or browser-launch
+  calls. Plugin registration/scanning remains local. This is not an OS network
+  sandbox for third-party native plugins.
+- Replaced vendor/path-specific diagnostics with uniform standalone-VST,
+  platform/architecture and original-host guidance, preserving the technical
+  scanner error. New scans store only that error. Previously saved presentation
+  guidance is stripped when displaying details, without rewriting registrations.
+- Removed vendor-specific tests, optional smoke-harness branches and user-facing
+  documentation. Kept generic native fixture tests and replaced the diagnostic
+  tests with plugin-agnostic cases. Earlier audit entries remain historical records.
+- Full Release suite with native fixtures: **307 passed, 0 failed, 0 skipped**.
+  Plugin-manager UI regression verifies only local add/scan/rescan actions remain.
+- Windows x64 Native AOT publish passed without warnings; published scan helper
+  passed all three native tests; startup/normal close passed with exit code 0.
+- Solution/smoke-project formatting and diff whitespace checks passed.
+  No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
+  no commits or pushes created.
+
+## 2026-11-21 — Align default inspector and meter dividers
+
+- Changed the default inspector width from 280 to 310 logical pixels in XAML
+  and its remembered startup width. This matches the 300-pixel meter column
+  plus the toolbar's 10-pixel right padding, aligning the two 5-pixel dividers.
+  Both remain independently resizable; responsive hiding/width restoration is unchanged.
+- Added layout regression cases at 1100, 1280 and 1920 pixels, checking exact
+  divider alignment and independent inspector resizing.
+- Full Release suite with native fixtures: **310 passed, 0 failed, 0 skipped**.
+  Formatting and diff whitespace checks passed. `TODO.txt` unchanged;
+  no commits or pushes created.

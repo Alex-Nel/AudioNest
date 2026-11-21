@@ -65,8 +65,10 @@ for unchanged immutable effect records on the same track/clip. Only the audio
 thread reads/copies that mutable state, after the old callback has completed.
 New, edited, bypassed/unbypassed effects start fresh. Pause/seek/stop quiesce the
 device before reset; discontinuous direct renders also reset. There are no
-parameter crossfades/pre-roll or native processors to dispose. General tail/state
-migration and deferred native retirement remain prerequisites for future plugins.
+parameter crossfades/pre-roll or native processors to dispose in the live graph.
+Plugin-containing chains use the prepared-audio path described below. General
+tail/state migration and deferred native retirement remain prerequisites for
+future live native processing.
 
 The render callback performs no file access, UI calls, locks, LINQ, or managed
 allocation. It is a managed soft-real-time implementation, **not** a hard-real-time
@@ -257,7 +259,7 @@ process by sample frame, preserve stereo balance, and do not depend on block siz
 
 For additional built-ins, extend the effect description, validation, source-generated
 serialization if needed, factory, tests, and inspector. Persistent descriptions must
-remain separate from runtime DSP. V6 `EffectSpec` stores the primary value plus
+remain separate from runtime DSP. `EffectSpec` stores the primary value plus
 ratio/attack/release/makeup/reduction depth/mix/feedback/damping/wet output trim
 with explicit optional constructor defaults. Validation
 rejects non-finite/out-of-range parameters, including bypassed descriptions.
@@ -325,7 +327,7 @@ Distortion uses symmetric `tanh(input * drive)` with dB-based drive, wet-only ou
 trim, and dry/wet interpolation. It has no state, oversampling, or amp/cabinet model;
 high drive can alias. Zero wet mix is exactly transparent for all three new effects.
 
-Before adding buffering pitch/tempo processors or plugins, extend:
+Before adding buffering pitch/tempo processors or live native plugins, extend:
 
 1. Tail expansion after clip/project end and processor drain bounds as needed.
 2. Latency reporting/compensation and seek pre-roll.
@@ -381,13 +383,13 @@ an effect into the only surviving source.
 
 ## Persistence and AOT
 
-Version 6 is source-generated JSON plus a sibling media directory. V1/V2/V3/V4/V5 upgrade
+Version 7 is source-generated JSON plus a sibling media directory. V1–V6 upgrade
 in memory with neutral defaults and preserved legacy effect
 order; older clip/layout defaults remain neutral.
 Optional JSON constructor parameters explicitly default missing clip/track volume to
 unity (source-generated init-only assignment would otherwise use zero).
 The original file is unchanged until Save. The version bump prevents older readers
-from ignoring new effect identities/mix/feedback/damping/output-trim semantics.
+from ignoring plugin identities and opaque saved state.
 Save copies
 SHA-256-addressed media first and replaces a temporary metadata file last. Export
 uses the same temporary-file publication pattern. These protect the old file on
@@ -404,12 +406,61 @@ Avalonia uses compiled bindings. AudioNest introduces no dynamic assembly scanni
 or runtime code generation. Windows native AOT is checked; OS-specific native
 libraries and future VST bridges must still be packaged and tested per RID.
 
-## VST strategy (future)
+## VST 2 / VST 3 preparation and editors
 
-Keep plugin scanning, native ABI binding, GUI embedding, and crash isolation in a
-dedicated adapter/helper process, not the domain or Avalonia view models. Store
-plugin identifiers, parameters, and versioned opaque state in the project. Prefer
-VST3 first; VST2 SDK availability/distribution rights must be reviewed separately.
-Do not assume a C#-only host can implement native VST ABI and cross-platform editor
-embedding without native glue. Out-of-process hosting also avoids forcing runtime
-managed assembly loading into the AOT desktop process.
+`AudioNest.Plugins` isolates PluginUI.Host / PluginUI.Host.Vst2 0.5.0 from the
+domain and live audio engine. These MIT packages implement native ABI calls with
+function pointers and AOT-safe host callbacks. There is no dynamic managed plugin
+assembly loading or requirement for a locally installed Steinberg SDK.
+
+The registry holds explicitly added/scanned module paths, class IDs, format,
+description, availability and enable choices. Scans use the desktop executable's
+`scan-module` entry point in a helper process, before Avalonia/device startup,
+with a 30-second inactivity timeout. Standard-folder scanning and file/folder/
+bundle selection leave plugin installations untouched. Registration JSON is
+source-generated and atomically replaced. Successful rescans preserve disable
+choices and can relocate a plugin by format/class identity. Failed rescans retain
+identity and enable preference while preventing loading. Instruments, unsupported
+layouts, and incompatible architectures stay visible but cannot be enabled.
+
+V7 `EffectSpec.Plugin` holds format, class ID, display metadata and an immutable
+base64 state snapshot. Project files contain no executable path: only enabled,
+registered identities resolve. Missing/disabled effects pass through and retain
+their saved bytes and position. Each applied effect's snapshots are independent;
+clipboard/history can safely share immutable descriptions. State validation bounds
+base64 snapshots to 8 MB; both save and load enforce the 16 MB project metadata cap.
+
+`PluginRenderCache` prepares only chains containing plugins. Clip volume and mono
+input conversion precede the clip chain; track summing and volume precede its
+chain; pan, final mono centering, and the master ceiling retain their normal order.
+Raw track rendering suppresses the final ceiling/centering until after its chain.
+Prepared clip IDs prevent a second mono-input conversion of processed audio.
+Built-in normalizers in these chains measure their actual prepared prefix.
+Native effects use planar preallocated blocks, mono/stereo adaptation, silent
+auxiliary inputs, and zero-input draining to remove reported latency before the
+next effect/mixing. A changing or invalid latency aborts preparation.
+Clip tails end at the clip edge; track tails render through gaps up to project end.
+
+Prepared buffers are keyed by target description, source buffer identity, format,
+mono layout and duration. Registry/availability changes invalidate the cache.
+Native sessions/modules are disposed before publishing a graph, and mutable DSP
+objects never enter the playback callback. Playback/export share cached sample
+data, not mutable processors. Seeks into baked chains read already prepared
+history. Built-in-only chains retain the live processor/reset path. Preparation
+and history restoration complete before publishing metadata; failures retain the
+previous project. Native preparation during Open is staged before clearing media.
+
+The inspector presents Open plugin interface plus the usual section bypass/header.
+A modal `PluginEditorWindow` owns a separate instance, Avalonia native child host,
+and UI idle timer. The native editor is detached/disposed before its instance;
+plugins without native editors get a separate generic parameter window. Silent
+editor processing flushes queued controller edits before state capture. Apply
+commits one guarded, undoable snapshot and rebuilds affected audio; Cancel/close
+discards it. Playing audio retains the last applied settings until Apply.
+
+This is a prepared-effects host, not a low-latency live plugin rack: long tracks
+require additional RAM and synchronous control-thread preparation; no live knob
+audition, automation, MIDI instruments, external sidechain routing, architecture
+bridge, or post-project tail extension is supplied. Only scans are crash-isolated;
+native editor/preparation faults can terminate the app. Windows x64 has native
+fixture coverage; other platforms and vendor editors still need acceptance.

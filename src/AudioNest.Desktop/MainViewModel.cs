@@ -5,6 +5,7 @@ using AudioNest.Application;
 using AudioNest.Audio;
 using AudioNest.Domain;
 using AudioNest.Hardware;
+using AudioNest.Plugins;
 
 namespace AudioNest.Desktop;
 
@@ -39,9 +40,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private RenderPlan? _preparedPlan;
     private RenderPlan? _pendingEditPlan;
     private int _clockRate = 48000;
+    private readonly PluginRenderCache _pluginAudio;
+    private string _pluginAvailability = "";
+    private bool _pluginPreparationFailed;
 
     public MainViewModel(ProjectSession session, AudioLibrary library, AudioTransport transport,
-        IAudioBackend backend, IProjectStore store, string? workspace = null)
+        IAudioBackend backend, IProjectStore store, string? workspace = null, PluginRegistry? plugins = null,
+        IPluginAudioRenderer? pluginRenderer = null)
     {
         _session = session;
         _library = library;
@@ -50,6 +55,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _store = store;
         _workspace = workspace ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest", "Media");
+        Plugins = plugins ?? new PluginRegistry(Path.Combine(Path.GetDirectoryName(_workspace)!, "Plugins"));
+        _pluginAudio = new PluginRenderCache(pluginRenderer ?? new PluginAudioRenderer(Plugins));
+        Plugins.Changed += OnPluginsChanged;
         Inspector = new ClipInspectorViewModel(this);
         SelectionTool = new UiCommand(() => SetTool(TimelineTool.Selection), () => CanEdit);
         RazorTool = new UiCommand(() => SetTool(TimelineTool.Razor), () => CanEdit);
@@ -60,6 +68,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? TimelineChanged;
     public event Action? ClockChanged;
+    public event Action<PluginEffectEditorViewModel>? PluginEditorRequested;
+    public PluginRegistry Plugins { get; }
     public ObservableCollection<TrackHeaderViewModel> TrackHeaders { get; } = [];
     public ClipInspectorViewModel Inspector { get; }
     public UiCommand SelectionTool { get; }
@@ -86,7 +96,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool CanEdit => !IsBusy && !IsRecording;
     public bool CanUndo => CanEdit && _session.CanUndo;
     public bool CanRedo => CanEdit && _session.CanRedo;
-    public bool CanPlay => CanEdit && !_transport.IsPlaying && Project.Duration > 0;
+    public bool CanPlay => CanEdit && !_transport.IsPlaying && !_pluginPreparationFailed && Project.Duration > 0;
     public bool CanPause => CanEdit && _transport.IsPlaying;
     public bool HasSelectedClip => CanEdit && SelectedClip is not null;
     public bool HasSelectedTrack => CanEdit && SelectedTrack is not null && FocusedTarget is not null;
@@ -185,11 +195,42 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public AudioBuffer Buffer(Guid asset) => _library[asset, Format];
     private RenderPlan PreparePlan(AudioProject project)
     {
-        var next = new RenderPlan(project, id => _library[id, new PcmFormat(project.SampleRate, 2)], previous: _preparedPlan);
+        RefreshPluginAvailability();
+        var next = _pluginAudio.Prepare(project, id => _library[id, new PcmFormat(project.SampleRate, 2)], _preparedPlan);
         _preparedPlan = next;
+        _pluginPreparationFailed = false;
         return next;
     }
     private PcmFormat Format => new(Project.SampleRate, 2);
+
+    private void RefreshPluginAvailability()
+    {
+        var stamp = $"{Plugins.Revision}:" + string.Join("|", Plugins.Entries.Select(e => $"{e.Key}:{e.Available}"));
+        if (stamp == _pluginAvailability) return;
+        _pluginAvailability = stamp;
+        _pluginAudio.Clear();
+    }
+    private void OnPluginsChanged()
+    {
+        try { _transport.UpdatePlan(PreparePlan(Project)); Notify(); }
+        catch (Exception ex) { _transport.Pause(); _pluginPreparationFailed = true; ReportError(ex); }
+    }
+    public void AddPlugin(PluginRegistration registration)
+    {
+        if (!HasEffectTarget || FocusedTarget is not { } target || !registration.Available) return;
+        try
+        {
+            using var session = new PluginSession(registration, registration.Specification);
+            var spec = registration.Specification with { State = session.CaptureState() };
+            Edit($"Add {spec.Name}", p => UpdateEffects(p, target, chain => chain.Add(new EffectSpec(EffectKind.Plugin, 0, Plugin: spec))),
+                keepPlaying: true);
+        }
+        catch (Exception ex) { ReportError(ex); }
+    }
+    public void RequestPluginEditor(PluginEffectEditorViewModel editor)
+    {
+        if (editor.CanOpen) PluginEditorRequested?.Invoke(editor);
+    }
 
     private void Notify()
     {
@@ -213,6 +254,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (SelectedClipId is { } selected) SelectedTrackId = ProjectEdits.FindTrack(Project, selected).Id;
         SyncTrackHeaders();
         var plan = _pendingEditPlan ?? PreparePlan(Project);
+        _pluginPreparationFailed = false;
         if (_keepPlayingEdit) _transport.UpdatePlan(plan);
         else _transport.SetPlan(plan);
         if (rateChanged)
@@ -564,8 +606,20 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             Edit("Toggle clip hard limiter", p => ProjectEdits.UpdateClip(p, cid, c => c with { Effects = Change(c.Effects) }));
     }
 
-    public void Undo() { if (CanUndo) { _transport.Pause(); _session.Undo(); } }
-    public void Redo() { if (CanRedo) { _transport.Pause(); _session.Redo(); } }
+    public void Undo() => RestoreHistory(false);
+    public void Redo() => RestoreHistory(true);
+    private void RestoreHistory(bool redo)
+    {
+        if (!CanEdit || (redo ? _session.RedoProject : _session.UndoProject) is not { } project) return;
+        try
+        {
+            _transport.Pause();
+            _pendingEditPlan = PreparePlan(project);
+            if (redo) _session.Redo(); else _session.Undo();
+        }
+        catch (Exception ex) { ReportError(ex); }
+        finally { _pendingEditPlan = null; }
+    }
     public async Task ChangeSampleRateAsync(int rate)
     {
         if (!CanEdit || rate == Project.SampleRate) return;
@@ -586,7 +640,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             var next = ProjectSampleRate.Change(Project, rate, staged.ToDictionary(p => p.Key, p => p.Value.FrameCount));
             // Stage decoding, validation, and normalization before publishing either
             // metadata or cache variants. Failure leaves the old session playable.
-            var plan = await Task.Run(() => new RenderPlan(next, id => staged[id]));
+            RefreshPluginAvailability();
+            var plan = _pluginAudio.Prepare(next, id => staged[id]);
             foreach (var (id, buffer) in staged) _library.Add(id, buffer);
             _pendingEditPlan = _preparedPlan = plan;
             try { _session.Apply("Change project sample rate", _ => next); }
@@ -596,7 +651,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
     public void Play()
     {
-        if (!CanEdit) return;
+        if (!CanEdit || (!_transport.IsPlaying && _pluginPreparationFailed)) return;
         try { if (_transport.IsPlaying) _transport.Pause(); else _transport.Play(); Notify(); }
         catch (Exception ex) { ReportError(ex); }
     }
@@ -695,12 +750,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 if (buffer.FrameCount != asset.FrameCount) throw new InvalidDataException("Project media length has changed.");
                 staged.Add((asset, buffer));
             }
+            RefreshPluginAvailability();
+            var prepared = _pluginAudio.Prepare(project, id => staged.First(s => s.Asset.Id == id).Buffer);
             _transport.Stop();
             Inspector.Reset();
             _library.Clear();
             foreach (var item in staged) _library.Add(item.Asset.Id, item.Buffer);
             _projectPath = path;
-            _session.Open(project);
+            _pendingEditPlan = _preparedPlan = prepared;
+            try { _session.Open(project); }
+            finally { _pendingEditPlan = null; }
             _status = "Project opened.";
         });
     }
@@ -725,7 +784,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (!CanEdit) return;
         await RunAsync(async () =>
         {
-            var plan = new RenderPlan(Project, id => _library[id, Format], previous: _preparedPlan);
+            RefreshPluginAvailability();
+            var plan = _pluginAudio.Prepare(Project, id => _library[id, Format], _preparedPlan);
             await Task.Run(() => AudioExporter.Export(plan, path, fileFormat, _backend));
             _status = $"{AudioFileType.For(fileFormat).Name} exported.";
         });
@@ -763,6 +823,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         _session.Changed -= OnProjectChanged;
+        Plugins.Changed -= OnPluginsChanged;
+        _pluginAudio.Clear();
         _recording?.Dispose();
         _recording = null;
         _transport.Dispose();

@@ -1,9 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <!-- Third-party native plugins may use stack switching/copy protection. -->
+    <CETCompat>false</CETCompat>
     <!-- Windows are constructed by DI; runtime XAML activation is intentionally unused. -->
     <NoWarn>$(NoWarn);AVLN3001</NoWarn>
   </PropertyGroup>
@@ -12,6 +15,7 @@
     <ProjectReference Include="../AudioNest.Audio/AudioNest.Audio.csproj" />
     <ProjectReference Include="../AudioNest.Hardware.SoundFlow/AudioNest.Hardware.SoundFlow.csproj" />
     <ProjectReference Include="../AudioNest.Persistence/AudioNest.Persistence.csproj" />
+    <ProjectReference Include="../AudioNest.Plugins/AudioNest.Plugins.csproj" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />

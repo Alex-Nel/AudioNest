@@ -1,0 +1,92 @@
+using AudioNest.Desktop;
+using AudioNest.Plugins;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
+using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using PluginUI.Host;
+using PluginUI.Host.Catalog;
+
+namespace AudioNest.PluginSmoke;
+
+internal static class Program
+{
+    [STAThread]
+    public static int Main(string[] args) => AppBuilder.Configure<SmokeApplication>().UsePlatformDetect()
+        .StartWithClassicDesktopLifetime(args);
+}
+
+public sealed class SmokeApplication : Avalonia.Application
+{
+    public override void Initialize() => Styles.Add(new FluentTheme());
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
+        {
+            var shell = new Window { Title = "AudioNest native plugin smoke", Width = 360, Height = 180 };
+            lifetime.MainWindow = shell;
+            shell.Opened += async (_, _) =>
+            {
+                var directory = Path.Combine(lifetime.Args![0], "smoke-registry-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    var registry = new PluginRegistry(directory);
+                    foreach (var (module, format) in new[]
+                    {
+                        ("vst2/TestVst2.dll", PluginFormat.Vst2),
+                        ("vst3/TestGain.vst3", PluginFormat.Vst3)
+                    })
+                    {
+                        registry.Merge(new InProcessModuleScanner().Scan(Path.Combine(lifetime.Args[0], module), format, TimeSpan.FromSeconds(30)));
+                        var registration = registry.EnabledEffects.Single(p => p.Description.Format == format);
+                        var saved = registration.Specification;
+                        foreach (var apply in new[] { false, true })
+                        {
+                            using var session = new PluginSession(registration, saved);
+                            using var editor = new PluginEditorWindow(session, 48000);
+                            var result = editor.ShowDialog<string?>(shell);
+                            await Task.Delay(400);
+                            if (editor.TryGetPlatformHandle()?.Handle is not { } handle || handle == 0)
+                                throw new InvalidOperationException("Editor has no native window.");
+                            if (editor.GetVisualDescendants().OfType<NativeControlHost>().FirstOrDefault() is { } native)
+                            {
+                                if (!native.TryUpdateNativeControlPosition()) throw new InvalidOperationException("Native editor did not attach.");
+                            }
+                            else
+                            {
+                                var slider = editor.GetVisualDescendants().OfType<Slider>().First();
+                                slider.Value = 0.625;
+                            }
+                            var parameter = session.Instance.FindParameter("Gain")!;
+                            session.Instance.SetParameter(parameter.Id, 0.625);
+                            var button = editor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, apply ? "Apply" : "Cancel"));
+                            if (!button.IsEnabled) throw new InvalidOperationException("Plugin editor reported an error.");
+                            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                            var state = await result;
+                            if (apply)
+                            {
+                                if (string.IsNullOrEmpty(state)) throw new InvalidOperationException("Apply did not capture plugin state.");
+                                saved = saved with { State = state };
+                            }
+                            else if (state is not null) throw new InvalidOperationException("Cancel returned modified state.");
+                        }
+                        using (var restored = new PluginSession(registration, saved))
+                            if (Math.Abs(restored.Instance.GetParameter(restored.Instance.FindParameter("Gain")!.Id) - 0.625) > 0.0001)
+                                throw new InvalidOperationException("Editor state did not restore.");
+                        var output = new PluginAudioRenderer(registry).Render(saved, Enumerable.Repeat(0.1f, 4096).ToArray(), 48000);
+                        if (output.Any(s => !float.IsFinite(s)) || output.Max() <= 0.1f)
+                            throw new InvalidOperationException("Native processing did not apply the edited gain.");
+                        Console.WriteLine($"{format}: native window, {(format == PluginFormat.Vst2 ? "attached editor" : "generic editor")}, Cancel/Apply, state restore, processing, disposal passed.");
+                    }
+                    lifetime.Shutdown(0);
+                }
+                catch (Exception ex) { Console.Error.WriteLine(ex); Dispatcher.UIThread.Post(() => lifetime.Shutdown(1)); }
+                finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+            };
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+}

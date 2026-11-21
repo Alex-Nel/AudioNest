@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../AudioNest.Audio/AudioNest.Audio.csproj" />
+    <PackageReference Include="PluginUI.Host" />
+    <PackageReference Include="PluginUI.Host.Vst2" />
+    <Content Include="$(NuGetPackageRoot)pluginui.host/0.5.0/LICENSE"
+             Link="licenses/PluginUI.Host-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(NuGetPackageRoot)pluginui.host.vst2/0.5.0/LICENSE"
+             Link="licenses/PluginUI.Host.Vst2-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

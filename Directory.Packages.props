@@ -10,6 +10,8 @@
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
     <PackageVersion Include="SoundFlow" Version="1.4.2" />
     <PackageVersion Include="SoundFlow.Codecs.FFMpeg" Version="1.4.2" />
+    <PackageVersion Include="PluginUI.Host" Version="0.5.0" />
+    <PackageVersion Include="PluginUI.Host.Vst2" Version="0.5.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageVersion Include="xunit" Version="2.9.3" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />

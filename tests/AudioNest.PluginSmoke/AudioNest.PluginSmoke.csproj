@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <CETCompat>false</CETCompat>
+    <ApplicationManifest>../../src/AudioNest.Desktop/app.manifest</ApplicationManifest>
+    <IsPackable>false</IsPackable>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/AudioNest.Desktop/AudioNest.Desktop.csproj" />
+  </ItemGroup>
+</Project>

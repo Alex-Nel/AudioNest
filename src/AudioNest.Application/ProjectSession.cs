@@ -20,6 +20,8 @@ public sealed class ProjectSession
     public bool IsDirty => !ReferenceEquals(Project, _saved);
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
+    public AudioProject? UndoProject => CanUndo ? _undo[^1].Project : null;
+    public AudioProject? RedoProject => _redo.TryPeek(out var item) ? item.Project : null;
     public event Action? Changed;
 
     public void Apply(string label, Func<AudioProject, AudioProject> edit)

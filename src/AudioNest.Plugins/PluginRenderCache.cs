@@ -1,0 +1,139 @@
+using System.Collections.Immutable;
+using AudioNest.Audio;
+using AudioNest.Audio.Effects;
+using AudioNest.Domain;
+using AudioNest.Hardware;
+
+namespace AudioNest.Plugins;
+
+/// <summary>
+/// Bakes only chains containing plugins, preserving source media/domain records.
+/// Latency is removed per plugin before mixing. Native lifetimes end here.
+/// Playback, seek, live graph replacement, and export use ordinary managed buffers.
+/// </summary>
+public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
+{
+    private sealed record Cached(object Description, int Rate, bool Mono, long Duration, AudioBuffer[] Sources, Guid Asset, AudioBuffer Buffer);
+    private readonly Dictionary<Guid, Cached> _cache = [];
+    public void Clear() => _cache.Clear();
+
+    public RenderPlan Prepare(AudioProject project, Func<Guid, AudioBuffer> getBuffer, RenderPlan? previous = null)
+    {
+        project.Validate();
+        var format = new PcmFormat(project.SampleRate, 2);
+        var assets = project.Assets.ToBuilder();
+        var buffers = new Dictionary<Guid, AudioBuffer>();
+        var staged = new Dictionary<Guid, Cached>();
+        var preparedClips = new HashSet<Guid>();
+        AudioBuffer Resolve(Guid id) => buffers.TryGetValue(id, out var buffer) ? buffer : getBuffer(id);
+        static bool HasPlugins(ImmutableArray<EffectSpec> chain) => chain.Any(e => e.Kind == EffectKind.Plugin);
+        Cached PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Func<float[]> render)
+        {
+            if (!_cache.TryGetValue(id, out var cached) || !Equals(cached.Description, description) ||
+                cached.Rate != project.SampleRate || cached.Mono != mono || cached.Duration != duration ||
+                !cached.Sources.AsSpan().SequenceEqual(sources))
+            {
+                var audio = new AudioBuffer(new DecodedAudio(format, render()));
+                cached = new(description, project.SampleRate, mono, duration, sources, Guid.NewGuid(), audio);
+            }
+            staged.Add(id, cached);
+            assets.Add(new AudioAsset(cached.Asset, "prepared-plugin-audio", cached.Buffer.FrameCount));
+            buffers.Add(cached.Asset, cached.Buffer);
+            return cached;
+        }
+        var tracks = ImmutableArray.CreateBuilder<AudioTrack>();
+        foreach (var track in project.Tracks)
+        {
+            var mono = track.Layout == TrackChannelLayout.Mono;
+            var clips = ImmutableArray.CreateBuilder<AudioClip>();
+            foreach (var clip in track.Clips)
+            {
+                if (!HasPlugins(clip.Effects) || clip.Muted) { clips.Add(clip); continue; }
+                var source = getBuffer(clip.AssetId);
+                if (source.Format != format) throw new InvalidDataException("Plugin source format differs from project.");
+                var cached = PrepareBuffer(clip.Id, clip, mono, clip.Length, [source], () =>
+                {
+                    var samples = Allocate(clip.Length);
+                    for (long i = 0; i < clip.Length; i++)
+                    {
+                        var left = source.Sample(clip.SourceOffset + i, 0);
+                        var right = source.Sample(clip.SourceOffset + i, 1);
+                        samples[(int)i * 2] = (mono ? left * 0.5f + right * 0.5f : left) * clip.Volume;
+                        samples[(int)i * 2 + 1] = (mono ? left * 0.5f + right * 0.5f : right) * clip.Volume;
+                    }
+                    return Process(samples, clip.Effects, format);
+                });
+                clips.Add(clip with { AssetId = cached.Asset, SourceOffset = 0, Volume = 1, Effects = [] });
+                preparedClips.Add(clip.Id);
+            }
+            var prepared = track with { Clips = clips.ToImmutable() };
+            // Effects can be inserted on an empty track before any media exists.
+            // Keep their descriptions in the domain, but no native/built-in chain
+            // should be instantiated for a zero-duration prepared project.
+            if (HasPlugins(track.Effects) && project.Duration == 0)
+                prepared = prepared with { Effects = [] };
+            if (HasPlugins(track.Effects) && project.Duration > 0)
+            {
+                var cached = PrepareBuffer(track.Id, track, mono, project.Duration, prepared.Clips.Select(c => Resolve(c.AssetId)).ToArray(), () =>
+                {
+                    // Raw track mix: final output ceiling belongs after all track processing.
+                    var sourceProject = project with
+                    {
+                        Assets = assets.ToImmutable(),
+                        Tracks = [prepared with { Muted = false, Solo = false, Pan = 0, Effects = [] }]
+                    };
+                    var sourcePlan = new RenderPlan(sourceProject, Resolve, limitOutput: false, preparedClips: preparedClips, centerMonoOutput: false);
+                    var samples = Allocate(project.Duration);
+                    sourcePlan.Render(0, samples);
+                    return Process(samples, track.Effects, format);
+                });
+                prepared = prepared with
+                {
+                    Volume = 1,
+                    Effects = [],
+                    Clips = [new AudioClip { Id = Guid.NewGuid(), AssetId = cached.Asset, Length = project.Duration, Name = track.Name }]
+                };
+            }
+            tracks.Add(prepared);
+        }
+        var plan = new RenderPlan(project with { Assets = assets.ToImmutable(), Tracks = tracks.ToImmutable() }, Resolve,
+            previous: previous, preparedClips: preparedClips);
+        // Publish the cache only after the entire graph succeeds; failed native
+        // preparation must not retain partial buffers or evict the working ones.
+        _cache.Clear();
+        foreach (var entry in staged) _cache.Add(entry.Key, entry.Value);
+        return plan;
+    }
+
+    private float[] Process(float[] samples, ImmutableArray<EffectSpec> chain, PcmFormat format)
+    {
+        var builtins = new BuiltInEffectFactory();
+        foreach (var spec in chain)
+        {
+            if (spec.Bypassed) continue;
+            if (spec.Kind == EffectKind.Plugin)
+            {
+                samples = renderer.Render(spec.Plugin!, samples, format.SampleRate);
+                continue;
+            }
+            var effect = builtins.Create(spec, format);
+            if (effect is IPeakNormalizer normalizer)
+            {
+                double peak = 0;
+                foreach (var sample in samples) peak = Math.Max(peak, Math.Abs((double)sample));
+                normalizer.SetInputPeak(peak);
+            }
+            for (var at = 0; at < samples.Length; at += 2048)
+                effect.Process(samples.AsSpan(at, Math.Min(2048, samples.Length - at)));
+            foreach (var sample in samples)
+                if (!float.IsFinite(sample)) throw new InvalidDataException("Effect chain produced non-finite audio.");
+        }
+        return samples;
+    }
+
+    private static float[] Allocate(long frames)
+    {
+        if (frames > Array.MaxLength / 2) throw new InvalidDataException("This plugin chain is too long to prepare in memory.");
+        return new float[checked((int)frames * 2)];
+    }
+}

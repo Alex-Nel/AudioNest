@@ -96,6 +96,13 @@
     <DataTemplate DataType="{x:Type local:CompressorEffectEditorViewModel}" x:DataType="local:CompressorEffectEditorViewModel">
       <ItemsControl ItemsSource="{Binding Parameters}" />
     </DataTemplate>
+    <DataTemplate DataType="{x:Type local:PluginEffectEditorViewModel}" x:DataType="local:PluginEffectEditorViewModel">
+      <StackPanel Spacing="6">
+        <Button Content="Open plugin interface…" Command="{Binding OpenInterface}" HorizontalAlignment="Stretch"
+                a:AutomationProperties.Name="Open plugin interface" />
+        <TextBlock Text="{Binding PluginStatus}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
+      </StackPanel>
+    </DataTemplate>
     <DataTemplate DataType="{x:Type local:NormalizerEffectEditorViewModel}" x:DataType="local:NormalizerEffectEditorViewModel">
       <StackPanel Spacing="6">
         <Grid ColumnDefinitions="*,Auto">
