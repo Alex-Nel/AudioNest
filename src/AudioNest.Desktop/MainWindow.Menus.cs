@@ -93,6 +93,14 @@ public partial class MainWindow
         Separate(effects);
         foreach (var kind in Domain.BuiltInEffects.Available)
             Item(effects, $"Add {Domain.BuiltInEffects.Name(kind)}", () => _vm.AddEffect(kind), () => _vm.HasEffectTarget);
+        Separate(effects);
+        _packageMenu = new MenuItem { Header = "Add Effect Package" };
+        _nativePackageMenu = new NativeMenu();
+        effects.Item.Items.Add(_packageMenu);
+        effects.Native.Items.Add(new NativeMenuItem { Header = "Add Effect Package", Menu = _nativePackageMenu });
+        AsyncItem(effects, "Save current effects as package…", SaveCurrentPackageAsync,
+            () => _vm.HasEffectTarget && !_vm.FocusedEffects.IsEmpty);
+        AsyncItem(effects, "Manage effect packages…", () => new EffectPackageManagerWindow(_vm).ShowDialog(this), Editable);
 
         var tools = Section("Tools");
         AsyncItem(tools, "Plugin Manager", () => new PluginManagerWindow(_vm.Plugins).ShowDialog(this), Editable);
@@ -123,6 +131,7 @@ public partial class MainWindow
     private void RefreshMenus()
     {
         RefreshPluginMenu();
+        RefreshPackageMenu();
         foreach (var command in _menuCommands) command.Refresh();
         foreach (var command in _pluginMenuCommands) command.Refresh();
         foreach (var (item, native, check) in _menuChecks) item.IsChecked = native.IsChecked = check();

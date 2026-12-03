@@ -338,7 +338,7 @@ public sealed class PluginTests
         json["version"] = 6;
         json["tracks"]![0]!["clips"]![0]!["effects"] = new JsonArray();
         File.WriteAllText(path, json.ToJsonString());
-        Assert.Equal(7, (await store.LoadAsync(path)).Version);
+        Assert.Equal(AudioProject.CurrentVersion, (await store.LoadAsync(path)).Version);
         Assert.Throws<InvalidDataException>(() => Chain(project, false, Plugin() with { Plugin = Plugin().Plugin! with { State = "invalid base64!" } }).Validate());
     }
 

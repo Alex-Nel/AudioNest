@@ -26,7 +26,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
         var staged = new Dictionary<Guid, Cached>();
         var preparedClips = new HashSet<Guid>();
         AudioBuffer Resolve(Guid id) => buffers.TryGetValue(id, out var buffer) ? buffer : getBuffer(id);
-        static bool HasPlugins(ImmutableArray<EffectSpec> chain) => chain.Any(e => e.Kind == EffectKind.Plugin);
+        static bool HasPlugins(ImmutableArray<EffectSpec> chain) => EffectPackages.Active(chain).Any(e => e.Kind == EffectKind.Plugin);
         Cached PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Func<float[]> render)
         {
             if (!_cache.TryGetValue(id, out var cached) || !Equals(cached.Description, description) ||
@@ -108,7 +108,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
     private float[] Process(float[] samples, ImmutableArray<EffectSpec> chain, PcmFormat format)
     {
         var builtins = new BuiltInEffectFactory();
-        foreach (var spec in chain)
+        foreach (var spec in EffectPackages.Active(chain))
         {
             if (spec.Bypassed) continue;
             if (spec.Kind == EffectKind.Plugin)

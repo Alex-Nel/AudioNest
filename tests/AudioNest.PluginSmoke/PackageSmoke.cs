@@ -1,0 +1,99 @@
+using AudioNest.Application;
+using AudioNest.Audio;
+using AudioNest.Desktop;
+using AudioNest.Domain;
+using AudioNest.Hardware;
+using AudioNest.Persistence;
+using AudioNest.Plugins;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
+using PluginUI.Host;
+
+namespace AudioNest.PluginSmoke;
+
+internal static class PackageSmoke
+{
+    public static async Task RunAsync(Window owner, string directory, PluginRegistry registry)
+    {
+        using var backend = new PreparationBackend();
+        using var vm = new MainViewModel(new ProjectSession(), new AudioLibrary(backend), new AudioTransport(backend),
+            backend, new JsonProjectStore(), Path.Combine(directory, "media"), registry);
+        var plugin = registry.EnabledEffects.Single(p => p.Description.Format == PluginFormat.Vst3);
+        var spec = plugin.Specification;
+        using (var native = new PluginSession(plugin, spec)) spec = spec with { State = native.CaptureState() };
+        var definition = new EffectPackageDefinition(Guid.NewGuid(), "Native package smoke", "Built-in and native state",
+            [new EffectSpec(EffectKind.Gain, 2), new EffectSpec(EffectKind.Plugin, 0, Plugin: spec), new EffectSpec(EffectKind.HardLimiter, 0.2f)]);
+        vm.Packages.Save(definition);
+        var file = Path.Combine(directory, "package.audionest-effects");
+        vm.Packages.Export(definition.Id, file);
+        vm.Packages.Import(file);
+        if (vm.Packages.Packages.Count != 2) throw new InvalidOperationException("Package import failed.");
+        var input = Path.Combine(directory, "source.wav");
+        File.WriteAllText(input, "Smoke backend supplies controlled PCM.");
+        await vm.ImportAsync(input);
+        vm.Select(vm.Project.Tracks[0].Id, vm.Project.Tracks[0].Clips[0].Id);
+        vm.AddPackage(definition);
+        var group = (PackageEffectEditorViewModel)vm.Inspector.Effects.Single();
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal, Height = 1000 };
+        window.Show(owner);
+        await Task.Delay(150);
+        if (!window.GetVisualDescendants().OfType<Button>().Any(b => Equals(b.Content, "Open plugin interface…")))
+            throw new InvalidOperationException("Grouped native editor button was not created.");
+        ((GainEffectEditorViewModel)group.Effects[0]).Value = 3;
+        if (!group.IsModified) throw new InvalidOperationException("Package modified state missing.");
+        using (var edit = new EffectPackageEditorWindow(vm, definition))
+        {
+            var pending = edit.ShowDialog<EffectPackageDefinition?>(window);
+            await Task.Delay(150);
+            var inspector = edit.GetVisualDescendants().OfType<ClipInspectorView>().Single();
+            var draft = (ClipInspectorViewModel)inspector.DataContext!;
+            ((GainEffectEditorViewModel)draft.Effects[0]).Value = 4;
+            edit.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Save package"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (await pending is not { } edited || edited.Effects[0].Value != 4)
+                throw new InvalidOperationException("Package draft editor failed.");
+            vm.Packages.Save(edited);
+        }
+        if (group.Package.Effects[0].Value != 3) throw new InvalidOperationException("Library save changed an applied copy.");
+        var manager = new EffectPackageManagerWindow(vm);
+        manager.Show(window);
+        await Task.Delay(150);
+        if (manager.GetVisualDescendants().OfType<ListBox>().Single().Items.Count != 2)
+            throw new InvalidOperationException("Package manager could not display the library.");
+        manager.Close();
+        var projectPath = Path.Combine(directory, "packages.audionest");
+        await vm.SaveAsync(projectPath);
+        if (vm.ProjectPath != projectPath) throw new InvalidOperationException(vm.Status);
+        vm.New();
+        await vm.OpenAsync(projectPath);
+        vm.Select(vm.Project.Tracks[0].Id, vm.Project.Tracks[0].Clips[0].Id);
+        group = (PackageEffectEditorViewModel)vm.Inspector.Effects.Single();
+        if (group.Package.Effects[0].Value != 3 || group.Package.Effects[1].Plugin?.State != spec.State)
+            throw new InvalidOperationException("Applied package did not round-trip with native state.");
+        vm.Packages.Delete(definition.Id);
+        group.ResetToSaved();
+        if (group.Package.Effects[0].Value != 2) throw new InvalidOperationException("Embedded package baseline did not reset.");
+        group.Ungroup();
+        if (vm.Inspector.Effects.Count != 3) throw new InvalidOperationException("Package ungroup failed.");
+        vm.Undo();
+        if (vm.Inspector.Effects.Count != 1) throw new InvalidOperationException("Package undo failed.");
+        vm.New(); window.Close();
+        Console.WriteLine("Effect packages: Native AOT library import/export, project/native state, grouped controls, detached editor, manager, reset, ungroup and undo passed.");
+    }
+
+    private sealed class PreparationBackend : IAudioBackend
+    {
+        public IReadOnlyList<AudioDevice> GetOutputDevices() => [];
+        public IReadOnlyList<AudioDevice> GetInputDevices() => [];
+        public DecodedAudio Decode(string path, PcmFormat targetFormat, CancellationToken cancellationToken = default) =>
+            new(targetFormat, Enumerable.Range(0, 1024).Select(i => 0.1f * MathF.Sin(i / 2 * 0.04f)).ToArray());
+        public IAudioOutput OpenOutput(PcmFormat format, RenderAudio render, string? deviceId = null) =>
+            throw new InvalidOperationException("Native package smoke must not open an audio device.");
+        public IAudioRecording StartRecording(PcmFormat format, string path, string? deviceId = null) =>
+            throw new InvalidOperationException("Native package smoke must not start recording.");
+        public IAudioFileEncoder OpenEncoder(string path, PcmFormat format, AudioFileFormat fileFormat) =>
+            throw new NotSupportedException();
+        public void Dispose() { }
+    }
+}

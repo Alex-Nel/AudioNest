@@ -28,10 +28,15 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
     public EffectTarget Target { get; }
     public int Index { get; internal set; }
     internal EffectSpec Description => Spec;
-    internal bool Matches(EffectSpec spec) => _versions.Contains(spec);
+    internal bool Matches(EffectSpec spec) => _versions.Contains(spec) ||
+        Spec.Package is { } package && spec.Package?.InstanceId == package.InstanceId;
+    public Guid? ParentPackageId { get; internal set; }
+    public bool IsPackageChild => ParentPackageId is not null;
+    public bool IsPackage => Kind == EffectKind.Package;
+    public string HeaderSummary => this is PackageEffectEditorViewModel package ? package.Summary : "";
     public EffectKind Kind => Spec.Kind;
     public abstract string Name { get; }
-    public bool CanEdit => Owner.HasEffectTarget && Owner.FocusedTarget == Target && Owner.Inspector.Effects.Contains(this);
+    public bool CanEdit => Owner.HasEffectTarget && Owner.FocusedTarget == Target && Owner.Inspector.Contains(this);
     public IReadOnlyList<EffectParameterViewModel> Parameters { get; protected set; } = [];
     public bool Enabled
     {
@@ -59,7 +64,7 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
     }
     public void MoveTo(int index)
     {
-        if (CanEdit) Owner.ReorderEffect(Target, Index, Spec, index);
+        if (CanEdit) Owner.ReorderEffect(Target, Index, Spec, index, ParentPackageId);
     }
     public event PropertyChangedEventHandler? PropertyChanged;
     protected void Changed()
@@ -69,7 +74,7 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
     }
     protected void Commit(EffectSpec? replacement)
     {
-        if (CanEdit) Owner.ChangeEffect(Target, Index, Spec, replacement);
+        if (CanEdit) Owner.ChangeEffect(Target, Index, Spec, replacement, ParentPackageId);
     }
     internal double Read(Func<EffectSpec, float> read) => read(Current);
     internal void Set(Func<EffectSpec, float, EffectSpec> change, float value)
@@ -80,13 +85,13 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
         if (_preview is not null)
         {
             _preview = next;
-            Owner.PreviewEffect(Target, Index, Spec, next);
+            Owner.PreviewEffect(Target, Index, Spec, next, ParentPackageId);
             Changed();
         }
         else Commit(next);
     }
     public void BeginAdjustment() { if (CanEdit) _preview = Spec; }
-    public void CancelAdjustment()
+    public virtual void CancelAdjustment()
     {
         if (_preview is null) return;
         _preview = null;
@@ -170,6 +175,7 @@ public static class ClipEffectEditorFactory
         EffectKind.Echo => new EchoEffectEditorViewModel(owner, clip, index, spec, isTrack),
         EffectKind.Distortion => new DistortionEffectEditorViewModel(owner, clip, index, spec, isTrack),
         EffectKind.Plugin => new PluginEffectEditorViewModel(owner, clip, index, spec, isTrack),
+        EffectKind.Package => new PackageEffectEditorViewModel(owner, clip, index, spec, isTrack),
         _ => throw new NotSupportedException($"No clip editor registered for {spec.Kind}.")
     };
 }

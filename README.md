@@ -250,11 +250,45 @@ is not yet implemented. No source audio is rewritten.
 - Missing/changed-length media or unsupported project versions fail with an error,
   without replacing the current session. Autosave/recovery UI and garbage
   collection are not implemented. Back up valuable recordings.
-- New saves use project format **v7**, including plugin identity and saved state.
-  V1/v2/v3/v4/v5/v6 projects upgrade in memory, preserving existing
+- New saves use project format **v8**, including embedded applied effect packages.
+  V1/v2/v3/v4/v5/v6/v7 projects upgrade in memory, preserving existing
   ordered Gain/Hard limiter effects and adding unity track volume; older clip/layout
   defaults remain neutral. Their files are not rewritten until Save. Older AudioNest
-  versions reject v7 rather than silently ignoring these audio semantics.
+  versions reject v8 rather than silently ignoring these audio semantics.
+
+## Effect Packages
+
+- **Effects → Add Effect Package** appends a saved chain to the focused clip or
+  track as a named group. Applying it again creates another independent copy.
+  Existing effects are never replaced.
+- A package starts expanded. Its header shows its name, effect count, and
+  **Modified** when its child settings/order/membership differ from the saved
+  configuration. Collapse is UI-only. Group **Enabled** bypasses all its effects
+  without changing their individual bypass checkboxes or marking the group modified.
+- Existing effect controls and plugin-interface buttons work inside packages.
+  Use the child header's **↑ / ↓** buttons for order inside a group; drag the
+  package header to reorder the whole group with ordinary effects.
+- The package's **⋯** menu offers Add effect, Reset to saved configuration,
+  Save as new, Update saved, Ungroup, and Remove. Reset and library replacement
+  require confirmation. Ungroup preserves processing order and effective bypass.
+  Insertion/removal/reorder/ungroup/reset and child edits are undoable project edits.
+- **Save current effects as package…** lets you name/describe a chain and select
+  the included effects, in processing order. It creates only a library entry:
+  saving does not restructure the current project. Existing groups are flattened
+  when saving a larger chain; nested packages are not supported.
+- **Manage effect packages…** provides search, New/Edit with the existing effect
+  controls, Duplicate, Delete, Import and Export (`.audionest-effects`).
+  Its library undo/redo is separate from project history (100 in-session changes).
+  Imports create new identities rather than silently overwriting existing packages.
+- The local library is `%LOCALAPPDATA%\AudioNest\EffectPackages\effect-packages.json`
+  on Windows. Library changes never rewrite applied copies. Projects embed the
+  applied configuration and an original saved baseline; deleting a library entry
+  does not break the project. Reset uses the current library definition when
+  present, otherwise the embedded baseline.
+- Plugin references and saved settings are supported inside packages. Missing or
+  disabled plugins retain their position/state and pass audio through.
+  Package files contain metadata/state only, never plugin binaries. Library and
+  project metadata each have a 16 MB limit. All package operations are local.
 
 ## VST plugins
 
@@ -282,7 +316,7 @@ is not yet implemented. No source audio is rewritten.
   Preparation runs on the control thread and can take time and extra RAM for long
   tracks. This release does not provide live plugin-knob audition, automation,
   MIDI instruments, external sidechains, or a 32-bit bridge.
-- Project format v7 embeds opaque plugin state and identity, not plugin binaries.
+- Project format v8 embeds opaque plugin state and identity, not plugin binaries.
   On another computer, install/register the same plugins. Missing or disabled
   instances pass audio through while preserving their settings and chain position.
   Plugin state is limited to 8 MB of base64 per instance and 16 MB total project

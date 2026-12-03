@@ -9,6 +9,36 @@
     <x:Double x:Key="SliderHorizontalHeight">28</x:Double>
     <GridLength x:Key="SliderPreContentMargin">8</GridLength>
     <GridLength x:Key="SliderPostContentMargin">8</GridLength>
+    <DataTemplate x:Key="EffectSectionTemplate" x:DataType="local:ClipEffectEditorViewModel">
+      <StackPanel Classes="effectSection" Margin="0,0,0,12">
+        <Border Classes="effectHeader" Classes.dragging="{Binding IsReordering}" Margin="8,0" Padding="4"
+                CornerRadius="2" IsEnabled="{Binding CanEdit}" Cursor="SizeAll" ToolTip.Tip="Drag top-level headers to reorder; use arrows inside packages">
+          <Grid Classes="effectHeading" ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
+            <ToggleButton Classes="effectExpand" Content="{Binding ExpansionGlyph}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                          ToolTip.Tip="{Binding ExpansionHint}" a:AutomationProperties.Name="{Binding ExpansionHint}" />
+            <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="effectName" FontWeight="SemiBold" Margin="4,0"
+                       VerticalAlignment="Center" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding HeaderSummary}" IsVisible="{Binding IsPackage}"
+                       FontSize="10" TextWrapping="Wrap" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Content="↑" Classes="track" IsVisible="{Binding IsPackageChild}" Click="MoveEffectUp"
+                      ToolTip.Tip="Move effect up in package" a:AutomationProperties.Name="Move effect up in package" />
+              <Button Content="↓" Classes="track" IsVisible="{Binding IsPackageChild}" Click="MoveEffectDown"
+                      ToolTip.Tip="Move effect down in package" a:AutomationProperties.Name="Move effect down in package" />
+              <Button Content="⋯" Classes="track" IsVisible="{Binding IsPackage}" Click="PackageActionsClick"
+                      ToolTip.Tip="Package actions" a:AutomationProperties.Name="Package actions" />
+            </StackPanel>
+            <Button Grid.Column="3" Content="×" Classes="track removeEffect" Command="{Binding Remove}" IsVisible="{Binding !IsPackage}" Cursor="Arrow"
+                    ToolTip.Tip="{Binding RemoveHint}" a:AutomationProperties.Name="{Binding RemoveHint}" />
+          </Grid>
+        </Border>
+        <StackPanel Classes="effectBody" Spacing="8" IsEnabled="{Binding CanEdit}" IsVisible="{Binding IsExpanded}" Margin="12,8,12,0">
+          <CheckBox Content="Enabled" IsChecked="{Binding Enabled}" />
+          <ContentControl Content="{Binding}" HorizontalContentAlignment="Stretch" />
+        </StackPanel>
+        <Border Classes="inspectorDivider" Margin="0,12,0,0" />
+      </StackPanel>
+    </DataTemplate>
   </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="Border.inspectorDivider">
@@ -56,6 +86,13 @@
     </Style>
   </UserControl.Styles>
   <UserControl.DataTemplates>
+    <DataTemplate DataType="{x:Type local:PackageEffectEditorViewModel}" x:DataType="local:PackageEffectEditorViewModel">
+      <StackPanel Spacing="8">
+        <TextBlock Text="{Binding DescriptionText}" FontSize="11" TextWrapping="Wrap" />
+        <ItemsControl ItemsSource="{Binding Effects}" ItemTemplate="{StaticResource EffectSectionTemplate}" />
+        <Button Content="Add effect to package…" Click="PackageActionsClick" HorizontalAlignment="Stretch" />
+      </StackPanel>
+    </DataTemplate>
     <!-- Each effect owns its editor template; multi-parameter effects can supply
          dedicated views without changing the inspector's section container. -->
     <DataTemplate DataType="{x:Type local:GainEffectEditorViewModel}" x:DataType="local:GainEffectEditorViewModel">
@@ -160,10 +197,10 @@
   <Grid>
   <ScrollViewer x:Name="InspectorScroll" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Spacing="12" Margin="0,12">
-      <TextBlock x:Name="InspectorTitle" Text="{Binding Title}" Classes="section" FontSize="12" Margin="12,0" />
+      <TextBlock x:Name="InspectorTitle" Text="{Binding Title}" Classes="section" FontSize="12" Margin="12,0" IsVisible="{Binding ShowProperties}" />
       <!-- Permanent, non-removable global section. Duration/source bounds remain
            read-only; timeline trimming owns source-region edits. -->
-      <StackPanel Spacing="6" Margin="12,0">
+      <StackPanel Spacing="6" Margin="12,0" IsVisible="{Binding ShowProperties}">
         <TextBlock Text="Global properties" FontWeight="SemiBold" FontSize="12" />
         <StackPanel DataContext="{Binding Properties}" x:DataType="local:ClipPropertiesViewModel" Spacing="5">
           <TextBlock Text="Name" FontSize="11" />
@@ -195,34 +232,11 @@
         </StackPanel>
         <TextBlock Text="{Binding SelectionText}" TextWrapping="Wrap" LineHeight="18" FontSize="11" />
       </StackPanel>
-      <Border Classes="inspectorDivider" />
+      <Border Classes="inspectorDivider" IsVisible="{Binding ShowProperties}" />
       <TextBlock Text="No effects. Use the Effects menu to add an effect."
                  IsVisible="{Binding !HasEffects}" TextWrapping="Wrap"
                  Foreground="{DynamicResource EditorMuted}" FontSize="12" Margin="12,0" />
-      <ItemsControl x:Name="EffectSections" ItemsSource="{Binding Effects}">
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="local:ClipEffectEditorViewModel">
-            <StackPanel Classes="effectSection" Margin="0,0,0,12">
-              <Border Classes="effectHeader" Classes.dragging="{Binding IsReordering}" Margin="8,0" Padding="4"
-                      CornerRadius="2" IsEnabled="{Binding CanEdit}" Cursor="SizeAll" ToolTip.Tip="Drag this header to reorder effects">
-                <Grid Classes="effectHeading" ColumnDefinitions="Auto,*,Auto">
-                  <ToggleButton Classes="effectExpand" Content="{Binding ExpansionGlyph}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
-                                ToolTip.Tip="{Binding ExpansionHint}" a:AutomationProperties.Name="{Binding ExpansionHint}" />
-                  <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="effectName" FontWeight="SemiBold" Margin="4,0"
-                             VerticalAlignment="Center" TextWrapping="Wrap" />
-                  <Button Grid.Column="2" Content="×" Classes="track removeEffect" Command="{Binding Remove}" Cursor="Arrow"
-                          ToolTip.Tip="{Binding RemoveHint}" a:AutomationProperties.Name="{Binding RemoveHint}" />
-                </Grid>
-              </Border>
-              <StackPanel Classes="effectBody" Spacing="8" IsEnabled="{Binding CanEdit}" IsVisible="{Binding IsExpanded}" Margin="12,8,12,0">
-                <CheckBox Content="Enabled" IsChecked="{Binding Enabled}" />
-                <ContentControl Content="{Binding}" HorizontalContentAlignment="Stretch" />
-              </StackPanel>
-              <Border Classes="inspectorDivider" Margin="0,12,0,0" />
-            </StackPanel>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
+      <ItemsControl x:Name="EffectSections" ItemsSource="{Binding Effects}" ItemTemplate="{StaticResource EffectSectionTemplate}" />
     </StackPanel>
   </ScrollViewer>
   <Border x:Name="EffectDropIndicator" Height="3" Background="{DynamicResource EditorAccent}" IsVisible="False"

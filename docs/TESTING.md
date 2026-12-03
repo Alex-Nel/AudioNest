@@ -1,5 +1,36 @@
 # Testing
 
+## Effect Package acceptance
+
+- Save a focused clip/track's chain, deselect some effects, cancel/save, and verify
+  the target's existing structure and dirty state do not change. Save a chain
+  containing packages and verify its exported definition is flat, not nested.
+- Apply the same package twice after an existing effect. Edit/reorder/remove a
+  child in one copy and verify the library/other copy are unchanged. Move the
+  whole package by its header; use arrows for child order.
+- Toggle group bypass without changing child bypass states or the Modified badge.
+  Collapse the group and children, change focus, remove/undo, and reopen a project.
+  New/Open resets expansion; collapse creates no history/dirty state.
+- Check all package actions: add built-in/plugin, Reset (Cancel/confirm), Save as
+  new, Update saved (Cancel/confirm), Ungroup, Remove. Undo/redo whole-group edits.
+  Disabled-group ungrouping must remain silent/bypassed in the same order.
+- Manage packages: search name/description, New/Edit using the existing controls,
+  duplicate, delete, import/export, and separate library undo/redo. Cancel a draft.
+  No library operation may rewrite the project's applied configurations.
+- Delete/rename a saved definition and reopen a project with its applied copies.
+  Confirm embedded settings survive; reset without the library uses the embedded
+  baseline. Missing plugins retain their settings/position and report unavailable.
+- Compare order-sensitive grouped/ungrouped audio, normalizer prefixes crossing
+  package boundaries, delay tails, mono behavior, playback/export parity, sample
+  rate history, clipboard/split independence, and no-allocation live processing.
+- Corrupt/oversized/unsupported/nested package files must fail without partial
+  library updates; failed graph preparation cannot publish project/history changes.
+  Verify Windows Native AOT save/load/import/export and package windows; check
+  other platforms, DPI, narrow inspectors and native plugin editors manually.
+
+`EffectPackageTests` covers the principal domain, library, DSP, persistence,
+interaction, draft/confirmation, playback/history and failure-isolation flows.
+
 ## Automated checks
 
 ```sh
@@ -43,7 +74,9 @@ that fixture behavior rather than asserting false alignment.
 The script also publishes `tests/AudioNest.PluginSmoke` with Native AOT and runs
 real desktop windows: VST2 native-host attachment, VST3 generic parameter UI,
 Cancel/Apply, restored settings, processing, and deterministic editor/session
-teardown. It never opens an audio device. These controlled fixtures are not a
+teardown. It also verifies package library import/export, embedded project/plugin
+state, grouped controls, the detached package editor and manager, reset, ungroup
+and undo. It never opens an audio device. These controlled fixtures are not a
 substitute for vendor-plugin acceptance.
 
 Managed/headless tests cover manager persistence/filtering, Plugins menu position
@@ -215,7 +248,7 @@ Use disposable test material first:
   edits. Normalizer preparation must not run in the callback; test longer/dense
   material for acceptable control-thread preparation time and cached target edits.
 - Open v1/v2/v3/v4/v5 projects and verify unchanged sound, neutral defaults, preserved
-  legacy gain/clipping, v7 saving, and parameter round trips.
+  legacy gain/clipping, v8 saving, and parameter round trips.
 - Verify dark startup and checked Tools → Dark mode, then toggle to light and back
   without dirtying the project. Check dark styling in owned dialogs as well.
 - Test Noise Reduction with quiet hiss/hum, voice/music over noise, asymmetric

@@ -1013,6 +1013,68 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-02 — Effect Packages
+
+- Implemented the specification in `TODO.txt` without changing that file. Started
+  from a clean working tree; no additional third-party runtime dependencies.
+- Added Effects-menu package application, selective Save current effects, and a
+  local package manager with search, New/Edit, duplicate, delete, import/export
+  and independent session-local library undo/redo. Saving a chain never silently
+  restructures its clip/track. Imports assign new IDs rather than replacing entries.
+- Added named, expanded-by-default grouped inspector sections containing the
+  existing typed built-in/plugin editors. Group bypass preserves child flags;
+  child arrows reorder inside a group, header dragging reorders the whole group.
+  Counts/Modified remain visible while collapsed. Existing collapse, live-preview
+  cancellation, removal and undo/redo semantics are preserved.
+- Added explicit reset/save-as-new/update-saved/ungroup/remove actions. Reset and
+  saved replacement require confirmation. Library changes do not rewrite applied
+  configurations; duplicate applications and clipboard/split copies edit independently.
+  Ungroup preserves effective bypass and processing order.
+- V8 projects embed each applied package's metadata, saved baseline and current
+  leaves. Older v1–v7 files migrate in memory. Packages retain missing-plugin
+  settings/position; library deletion does not break applied copies. Reset uses
+  the current library definition if present or the embedded baseline otherwise.
+  Nested packages and invalid/duplicate scoped wrapper identities are rejected.
+- Flatten enabled groups only while preparing graphs, preserving leaf references,
+  normalizer prefix analysis and live processor-state handoff. Plugin-containing
+  packages reuse the latency-compensated preparation cache. No package allocations,
+  library I/O, UI work or extra locks enter the audio callback.
+- Added source-generated, versioned package JSON and atomic write-before-publication
+  for library state/history and exports. Corrupt libraries are reported and not
+  overwritten; invalid imports/failed writes leave definitions/history intact.
+  Package/project metadata remains capped at 16 MB. Export includes plugin
+  references/state only, not executable paths or plugin binaries.
+- Library editing uses an isolated draft with existing inspector templates;
+  Cancel discards it, and no audio device is opened for package editing.
+  All app package operations are local, with no network/browser capability.
+- Updated README, architecture, roadmap and acceptance documentation.
+
+### Verification
+
+- Full Release suite with actual native VST fixtures and the published AOT scan
+  helper: **348 passed, 0 failed, 0 skipped**, no build warnings/errors.
+- Added 38 package cases covering domain validation/order/group bypass, independent
+  instances, child/root history and real pointer dragging, stable child UI state,
+  stale/removed commands, confirmation/draft/manager/save-selection flows, library
+  history/import/export/failure isolation, missing plugins/state round trips,
+  v1/v6/v7 migration, normalizer prefixes, callback allocation/state handoff,
+  live publication, rate history, clipboard/split and WAV parity.
+- Windows x64 Native AOT desktop publish passed without warnings; startup and
+  normal close passed with exit code 0.
+- Extended the Native AOT real-window smoke test: package library import/export,
+  embedded project/native state, grouped controls, detached editor and manager,
+  reset without a library entry, ungroup and undo all passed. Existing native
+  VST2/VST3 editor/state/processing smoke checks also passed.
+- Solution and standalone smoke-project formatting checks and whitespace checks
+  passed. Inspected grouped clip/track sections in dark/light themes and the
+  management window captures under ignored test `ui-artifacts/`.
+- The machine had SDKs 9 and 11 but no compatible .NET 10 SDK. Installed SDK
+  10.0.404 into the approved temporary workspace for verification; did not change
+  `global.json`, the target framework, or system SDK installation.
+- No physical playback/capture was started. Vendor-specific plugin/high-DPI and
+  non-Windows acceptance remains manual. No nested packages in this release.
+  `TODO.txt` unchanged; no commits or pushes created.
+
 ## 2026-11-21 — Align default inspector and meter dividers
 
 - Changed the default inspector width from 280 to 310 logical pixels in XAML
