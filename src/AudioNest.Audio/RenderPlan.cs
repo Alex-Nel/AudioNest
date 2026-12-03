@@ -67,7 +67,7 @@ public sealed class RenderPlan
         (IAudioProcessor[] Processors, EffectSpec[] Descriptions) Prepare(IEnumerable<EffectSpec> chain, Func<IAudioProcessor[], EffectSpec[], double> analyze)
         {
             var processors = new List<IAudioProcessor>();
-            var descriptions = chain.Where(e => !e.Bypassed).ToArray();
+            var descriptions = EffectPackages.Active(chain).ToArray();
             foreach (var description in descriptions)
             {
                 var processor = effects.Create(description, Format);

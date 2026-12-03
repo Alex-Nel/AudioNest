@@ -4,11 +4,54 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Avalonia.Interactivity;
+using AudioNest.Domain;
 
 namespace AudioNest.Desktop;
 
 public partial class ClipInspectorView : UserControl
 {
+    private void MoveEffectUp(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: ClipEffectEditorViewModel editor }) editor.MoveTo(editor.Index - 1);
+    }
+    private void MoveEffectDown(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: ClipEffectEditorViewModel editor }) editor.MoveTo(editor.Index + 1);
+    }
+    private void PackageActionsClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: PackageEffectEditorViewModel package } button || !package.CanEdit) return;
+        var menu = new ContextMenu();
+        var add = new MenuItem { Header = "Add effect to package" };
+        foreach (var kind in BuiltInEffects.Available)
+            add.Items.Add(new MenuItem { Header = BuiltInEffects.Name(kind), Command = new UiCommand(() => package.AddEffect(kind)) });
+        if (_vm is not null)
+        {
+            var plugins = new MenuItem { Header = "Plugins" };
+            foreach (var plugin in _vm.Owner.Plugins.EnabledEffects)
+                plugins.Items.Add(new MenuItem { Header = plugin.Description.Name, Command = new UiCommand(() => package.AddPlugin(plugin)) });
+            add.Items.Add(new Separator());
+            add.Items.Add(plugins);
+        }
+        menu.Items.Add(add);
+        menu.Items.Add(new Separator());
+        void Action(string name, PackageAction action, bool enabled = true) => menu.Items.Add(new MenuItem
+        {
+            Header = name,
+            IsEnabled = enabled,
+            Command = new UiCommand(() => package.Request(action))
+        });
+        Action("Reset to saved configuration…", PackageAction.Reset);
+        Action("Save as new package…", PackageAction.SaveAsNew);
+        Action("Update saved package…", PackageAction.UpdateSaved, package.HasLibraryEntry);
+        menu.Items.Add(new Separator());
+        Action("Ungroup effects", PackageAction.Ungroup);
+        Action("Remove package", PackageAction.Remove);
+        button.ContextMenu = menu;
+        menu.Open(button);
+        e.Handled = true;
+    }
     private ClipInspectorViewModel? _vm;
     private ClipEffectEditorViewModel? _dragged;
     private ClipEffectEditorViewModel[] _chain = [];
@@ -58,6 +101,7 @@ public partial class ClipInspectorView : UserControl
         if (ancestors.OfType<Button>().Any()) return;
         var header = ancestors.OfType<Border>().FirstOrDefault(b => b.Classes.Contains("effectHeader"));
         if (header?.DataContext is not ClipEffectEditorViewModel { CanEdit: true } editor) return;
+        if (editor.IsPackageChild) return;
         CancelDrag();
         Focus();
         _dragged = editor;
@@ -87,7 +131,7 @@ public partial class ClipInspectorView : UserControl
     private void UpdateDestination()
     {
         var sections = EffectSections.GetVisualDescendants().OfType<StackPanel>()
-            .Where(p => p.Classes.Contains("effectSection") && p.DataContext is ClipEffectEditorViewModel editor && editor != _dragged)
+            .Where(p => p.Classes.Contains("effectSection") && p.DataContext is ClipEffectEditorViewModel editor && !editor.IsPackageChild && editor != _dragged)
             .OrderBy(p => ((ClipEffectEditorViewModel)p.DataContext!).Index).ToArray();
         _destination = sections.Length;
         double guide = 0;

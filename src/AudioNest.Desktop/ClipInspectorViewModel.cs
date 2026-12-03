@@ -9,6 +9,7 @@ namespace AudioNest.Desktop;
 public sealed class ClipInspectorViewModel : INotifyPropertyChanged
 {
     private readonly MainViewModel _owner;
+    internal MainViewModel Owner => _owner;
     private EffectTarget? _target;
     private readonly Dictionary<EffectTarget, List<ClipEffectEditorViewModel>> _editors = [];
     public ClipInspectorViewModel(MainViewModel owner)
@@ -27,6 +28,10 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
     public bool HasClip => _owner.HasSelectedClip;
     public ObservableCollection<ClipEffectEditorViewModel> Effects { get; } = [];
     public bool HasEffects => Effects.Count > 0;
+    public bool ShowProperties { get; set; } = true;
+    public IEnumerable<ClipEffectEditorViewModel> AllEditors => Effects.SelectMany(e => e is PackageEffectEditorViewModel package
+        ? new[] { e }.Concat(package.Effects) : new[] { e });
+    public bool Contains(ClipEffectEditorViewModel editor) => AllEditors.Contains(editor);
     public event PropertyChangedEventHandler? PropertyChanged;
     public void Reset()
     {
@@ -59,7 +64,8 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
             for (var i = 0; i < effects.Length; i++)
             {
                 if (next[i] is not null) continue;
-                var editor = _target == target && i < previous.Length && previous[i].Kind == effects[i].Kind && !used.Contains(previous[i])
+                var editor = _target == target && i < previous.Length && previous[i].Kind == effects[i].Kind &&
+                    effects[i].Kind != EffectKind.Package && !used.Contains(previous[i])
                     ? previous[i] : ClipEffectEditorFactory.Create(_owner, selected.Id, i, effects[i], selected.IsTrack);
                 if (!pool.Contains(editor)) pool.Add(editor);
                 next[i] = editor;

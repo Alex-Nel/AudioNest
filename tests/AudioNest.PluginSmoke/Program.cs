@@ -81,6 +81,7 @@ public sealed class SmokeApplication : Avalonia.Application
                             throw new InvalidOperationException("Native processing did not apply the edited gain.");
                         Console.WriteLine($"{format}: native window, {(format == PluginFormat.Vst2 ? "attached editor" : "generic editor")}, Cancel/Apply, state restore, processing, disposal passed.");
                     }
+                    await PackageSmoke.RunAsync(shell, directory, registry);
                     lifetime.Shutdown(0);
                 }
                 catch (Exception ex) { Console.Error.WriteLine(ex); Dispatcher.UIThread.Post(() => lifetime.Shutdown(1)); }

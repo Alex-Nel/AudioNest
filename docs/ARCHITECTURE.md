@@ -383,7 +383,7 @@ an effect into the only surviving source.
 
 ## Persistence and AOT
 
-Version 7 is source-generated JSON plus a sibling media directory. V1–V6 upgrade
+Version 8 is source-generated JSON plus a sibling media directory. V1–V7 upgrade
 in memory with neutral defaults and preserved legacy effect
 order; older clip/layout defaults remain neutral.
 Optional JSON constructor parameters explicitly default missing clip/track volume to
@@ -423,7 +423,7 @@ choices and can relocate a plugin by format/class identity. Failed rescans retai
 identity and enable preference while preventing loading. Instruments, unsupported
 layouts, and incompatible architectures stay visible but cannot be enabled.
 
-V7 `EffectSpec.Plugin` holds format, class ID, display metadata and an immutable
+`EffectSpec.Plugin` holds format, class ID, display metadata and an immutable
 base64 state snapshot. Project files contain no executable path: only enabled,
 registered identities resolve. Missing/disabled effects pass through and retain
 their saved bytes and position. Each applied effect's snapshots are independent;
@@ -464,3 +464,52 @@ audition, automation, MIDI instruments, external sidechain routing, architecture
 bridge, or post-project tail extension is supplied. Only scans are crash-isolated;
 native editor/preparation faults can terminate the app. Windows x64 has native
 fixture coverage; other platforms and vendor editors still need acceptance.
+
+## Effect Packages
+
+V8 adds `EffectKind.Package` / `AppliedEffectPackage` at clip/track chain slots.
+Each applied wrapper holds a chain-scoped instance ID, an embedded saved
+`EffectPackageDefinition` (library ID/name/description/baseline) and its independent
+ordered child effects. Children and baselines are immutable, leaf-only descriptions;
+validation rejects nested packages, duplicate wrapper IDs in one chain, invalid
+metadata and oversized/default chains. Explicit application copies leaf descriptions
+and assigns a fresh wrapper identity; immutable clipboard/split sharing remains safe
+because edits replace only the selected target's wrapper/child.
+
+`EffectPackages.Active` flattens enabled groups during graph preparation, never in
+the audio callback. Child record references are retained for DSP-state handoff and
+normalizer prefix analysis. Group bypass removes its children from processing but
+does not change their stored flags. The plugin-preparation cache uses this same
+active-leaf order, so plugins within packages use the existing latency-compensated
+path. No package processor or extra runtime lock/allocation is introduced.
+
+The inspector uses a common section template for roots and package children.
+`PackageEffectEditorViewModel` reconciles a separate child-editor pool, preserving
+duplicate-kind identity, index, expansion and typed controls through edits/order/
+undo. Child commands capture target, parent wrapper ID, current child index and
+expected leaf record; outer commands also guard wrapper identity. Header dragging
+only reorders top-level slots; child arrows reorder inside a group. Active previews
+are cancelled before any reorder. Collapse is session-only and resets on New/Open.
+
+Modified compares the current children to the saved library definition when it
+exists, otherwise the embedded baseline. Library renaming/deletion never changes
+the applied name/configuration or project history. Reset explicitly adopts the
+current saved definition (or embedded baseline) in one guarded project edit.
+Ungroup propagates a disabled wrapper's effective bypass to its leaves before
+removing the wrapper, preserving sound and order.
+
+`EffectPackageLibrary` owns separate source-generated, versioned local JSON and
+session-local library history (100 changes). Save/update/delete/import/duplicate,
+undo and redo write/flush a unique temporary file before publishing metadata and
+events; failed validation/I/O leaves live definitions/history unchanged. Imports
+always get new library IDs. Corrupt libraries are reported and never overwritten.
+Exports contain leaf descriptions/plugin snapshots, not executable paths/binaries.
+Library/import/export metadata is capped at 16 MB, as is project metadata.
+
+Save-current presents leaf selection in processing order without changing a target.
+Management uses a detached `MainViewModel` draft and the same inspector/editor
+templates, with the properties section hidden. Drafts have no media/output device;
+editing/cancelling never mutates the project/library until explicit save. Native
+plugin editor sessions retain the existing private-instance ownership. Library
+updates and package resets have explicit confirmation; library history is separate
+from project undo/redo. No network/download/browser actions are involved.

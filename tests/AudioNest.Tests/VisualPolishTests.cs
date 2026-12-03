@@ -106,7 +106,7 @@ public sealed class VisualPolishTests
                     Assert.True(inspector.FindControl<CheckBox>(name)!.Bounds.Height >= 32);
                 foreach (var heading in inspector.GetVisualDescendants().OfType<Grid>().Where(g => g.Classes.Contains("effectHeading")))
                 {
-                    var name = heading.Children.OfType<TextBlock>().Single();
+                    var name = heading.Children.OfType<TextBlock>().Single(b => b.Classes.Contains("effectName"));
                     var remove = heading.Children.OfType<Button>().Single(b => b.Classes.Contains("removeEffect"));
                     var gap = remove.TranslatePoint(default, heading)!.Value.X - name.Bounds.Right;
                     Assert.InRange(gap, 0, 8);

@@ -35,6 +35,7 @@ public partial class MainWindow : Window
         };
         _vm.PropertyChanged += OnViewModelChanged;
         _vm.PluginEditorRequested += OnPluginEditorRequested;
+        _vm.PackageActionRequested += OnPackageActionRequested;
         ApplyTheme();
         SizeChanged += (_, _) => UpdateResponsiveLayout();
         InspectorSplitter.DragCompleted += (_, _) => _inspectorWidth = EditorBody.ColumnDefinitions[2].ActualWidth;
@@ -107,6 +108,7 @@ public partial class MainWindow : Window
             _timer.Stop();
             _vm.PropertyChanged -= OnViewModelChanged;
             _vm.PluginEditorRequested -= OnPluginEditorRequested;
+            _vm.PackageActionRequested -= OnPackageActionRequested;
         };
     }
     private void OnPluginEditorRequested(PluginEffectEditorViewModel editor) => RunMenuAsync(async () =>

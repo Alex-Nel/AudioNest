@@ -6,6 +6,7 @@ using AudioNest.Audio;
 using AudioNest.Domain;
 using AudioNest.Hardware;
 using AudioNest.Plugins;
+using AudioNest.Persistence;
 
 namespace AudioNest.Desktop;
 
@@ -46,7 +47,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public MainViewModel(ProjectSession session, AudioLibrary library, AudioTransport transport,
         IAudioBackend backend, IProjectStore store, string? workspace = null, PluginRegistry? plugins = null,
-        IPluginAudioRenderer? pluginRenderer = null)
+        IPluginAudioRenderer? pluginRenderer = null, EffectPackageLibrary? packages = null)
     {
         _session = session;
         _library = library;
@@ -58,6 +59,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         Plugins = plugins ?? new PluginRegistry(Path.Combine(Path.GetDirectoryName(_workspace)!, "Plugins"));
         _pluginAudio = new PluginRenderCache(pluginRenderer ?? new PluginAudioRenderer(Plugins));
         Plugins.Changed += OnPluginsChanged;
+        Packages = packages ?? new EffectPackageLibrary(Path.Combine(Path.GetDirectoryName(_workspace)!, "EffectPackages"));
+        Packages.Changed += OnPackagesChanged;
         Inspector = new ClipInspectorViewModel(this);
         SelectionTool = new UiCommand(() => SetTool(TimelineTool.Selection), () => CanEdit);
         RazorTool = new UiCommand(() => SetTool(TimelineTool.Razor), () => CanEdit);
@@ -70,6 +73,41 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public event Action? ClockChanged;
     public event Action<PluginEffectEditorViewModel>? PluginEditorRequested;
     public PluginRegistry Plugins { get; }
+    public EffectPackageLibrary Packages { get; }
+    public event Action<PackageEffectEditorViewModel, PackageAction>? PackageActionRequested;
+    private void OnPackagesChanged() => Notify();
+    public void RequestPackageAction(PackageEffectEditorViewModel editor, PackageAction action)
+    {
+        if (editor.CanEdit) PackageActionRequested?.Invoke(editor, action);
+    }
+    public ImmutableArray<EffectSpec> FocusedEffects => IsTrackFocused ? SelectedTrack!.Effects : SelectedClip?.Effects ?? [];
+    public void AddPackage(EffectPackageDefinition definition)
+    {
+        if (!HasEffectTarget || FocusedTarget is not { } target) return;
+        var current = Packages.Find(definition.Id);
+        if (current is null) return;
+        var applied = EffectPackages.Apply(current);
+        Edit($"Add package {current.Name}", p => UpdateEffects(p, target, chain => chain.Add(applied)), keepPlaying: true);
+    }
+    public void UngroupPackage(PackageEffectEditorViewModel editor)
+    {
+        if (!editor.CanEdit) return;
+        var expected = editor.Description;
+        Edit("Ungroup effects", p => UpdateEffects(p, editor.Target, chain =>
+            editor.Index >= chain.Length || !ReferenceEquals(chain[editor.Index], expected) ? chain :
+            chain.RemoveAt(editor.Index).InsertRange(editor.Index, EffectPackages.Ungroup(expected))), keepPlaying: true);
+    }
+    public MainViewModel CreatePackageDraft(ImmutableArray<EffectSpec> effects)
+    {
+        AudioProject.ValidateEffects(effects, allowPackages: false);
+        var session = new ProjectSession();
+        var draft = new MainViewModel(session, new AudioLibrary(_backend), new AudioTransport(_backend),
+            _backend, _store, _workspace, Plugins, packages: Packages);
+        session.Open(new AudioProject { SampleRate = Project.SampleRate, Tracks = [new AudioTrack { Effects = EffectPackages.Copy(effects) }] });
+        draft.Select(draft.Project.Tracks[0].Id, null);
+        draft.Inspector.ShowProperties = false;
+        return draft;
+    }
     public ObservableCollection<TrackHeaderViewModel> TrackHeaders { get; } = [];
     public ClipInspectorViewModel Inspector { get; }
     public UiCommand SelectionTool { get; }
@@ -215,14 +253,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         try { _transport.UpdatePlan(PreparePlan(Project)); Notify(); }
         catch (Exception ex) { _transport.Pause(); _pluginPreparationFailed = true; ReportError(ex); }
     }
-    public void AddPlugin(PluginRegistration registration)
+    public void AddPlugin(PluginRegistration registration, Guid? packageId = null)
     {
         if (!HasEffectTarget || FocusedTarget is not { } target || !registration.Available) return;
         try
         {
             using var session = new PluginSession(registration, registration.Specification);
             var spec = registration.Specification with { State = session.CaptureState() };
-            Edit($"Add {spec.Name}", p => UpdateEffects(p, target, chain => chain.Add(new EffectSpec(EffectKind.Plugin, 0, Plugin: spec))),
+            Edit($"Add {spec.Name}", p => UpdateEffects(p, target, chain => chain.Add(new EffectSpec(EffectKind.Plugin, 0, Plugin: spec)), packageId),
                 keepPlaying: true);
         }
         catch (Exception ex) { ReportError(ex); }
@@ -498,43 +536,57 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         var effect = BuiltInEffects.Create(kind);
         Edit("Add clip effect", p => ProjectEdits.UpdateClip(p, clip, c => c with { Effects = c.Effects.Add(effect) }), keepPlaying: true);
     }
-    public void AddEffect(EffectKind kind)
+    public void AddEffect(EffectKind kind, Guid? packageId = null)
     {
         if (!HasEffectTarget || FocusedTarget is not { } target) return;
         var effect = BuiltInEffects.Create(kind);
-        Edit($"Add {BuiltInEffects.Name(kind)}", p => UpdateEffects(p, target, chain => chain.Add(effect)), keepPlaying: true);
+        Edit($"Add {BuiltInEffects.Name(kind)}", p => UpdateEffects(p, target, chain => chain.Add(effect), packageId), keepPlaying: true);
     }
-    private static AudioProject UpdateEffects(AudioProject project, EffectTarget target, Func<ImmutableArray<EffectSpec>, ImmutableArray<EffectSpec>> change) =>
-        target.IsTrack ? ProjectEdits.UpdateTrack(project, target.Id, t =>
+    private static AudioProject UpdateEffects(AudioProject project, EffectTarget target, Func<ImmutableArray<EffectSpec>, ImmutableArray<EffectSpec>> change,
+        Guid? packageId = null)
+    {
+        ImmutableArray<EffectSpec> Scoped(ImmutableArray<EffectSpec> chain)
         {
-            var next = change(t.Effects);
+            if (packageId is null) return change(chain);
+            for (var i = 0; i < chain.Length; i++)
+                if (chain[i].Package is { } package && package.InstanceId == packageId)
+                {
+                    var next = change(package.Effects);
+                    return next == package.Effects ? chain : chain.SetItem(i, chain[i] with { Package = package with { Effects = next } });
+                }
+            return chain;
+        }
+        return target.IsTrack ? ProjectEdits.UpdateTrack(project, target.Id, t =>
+        {
+            var next = Scoped(t.Effects);
             return next == t.Effects ? t : t with { Effects = next };
         }) : ProjectEdits.UpdateClip(project, target.Id, c =>
         {
-            var next = change(c.Effects);
+            var next = Scoped(c.Effects);
             return next == c.Effects ? c : c with { Effects = next };
         });
-    public void ChangeEffect(EffectTarget target, int index, EffectSpec expected, EffectSpec? replacement)
+    }
+    public void ChangeEffect(EffectTarget target, int index, EffectSpec expected, EffectSpec? replacement, Guid? packageId = null)
     {
         if (!HasEffectTarget || FocusedTarget != target) return;
         Edit(replacement is null ? "Remove effect" : "Change effect", p => UpdateEffects(p, target, chain =>
             index < 0 || index >= chain.Length || !ReferenceEquals(chain[index], expected) || replacement == expected ? chain :
-                replacement is null ? chain.RemoveAt(index) : chain.SetItem(index, replacement)), keepPlaying: true);
+                replacement is null ? chain.RemoveAt(index) : chain.SetItem(index, replacement), packageId), keepPlaying: true);
     }
-    public void PreviewEffect(EffectTarget target, int index, EffectSpec expected, EffectSpec replacement)
+    public void PreviewEffect(EffectTarget target, int index, EffectSpec expected, EffectSpec replacement, Guid? packageId = null)
     {
         if (!HasEffectTarget || FocusedTarget != target) return;
         var preview = UpdateEffects(Project, target, chain =>
-            index < 0 || index >= chain.Length || !ReferenceEquals(chain[index], expected) ? chain : chain.SetItem(index, replacement));
+            index < 0 || index >= chain.Length || !ReferenceEquals(chain[index], expected) ? chain : chain.SetItem(index, replacement), packageId);
         _transport.UpdatePlan(PreparePlan(preview));
     }
-    public void ReorderEffect(EffectTarget target, int from, EffectSpec expected, int to)
+    public void ReorderEffect(EffectTarget target, int from, EffectSpec expected, int to, Guid? packageId = null)
     {
         if (!HasEffectTarget || FocusedTarget != target || from == to) return;
-        foreach (var editor in Inspector.Effects) editor.CancelAdjustment();
+        foreach (var editor in Inspector.AllEditors) editor.CancelAdjustment();
         Edit("Reorder effects", p => UpdateEffects(p, target, chain =>
             from < 0 || from >= chain.Length || to < 0 || to >= chain.Length || !ReferenceEquals(chain[from], expected)
-                ? chain : chain.RemoveAt(from).Insert(to, expected)), keepPlaying: true);
+                ? chain : chain.RemoveAt(from).Insert(to, expected), packageId), keepPlaying: true);
     }
     public void SetTrackName(Guid id, string name) => Edit("Track name",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Name = name }), keepPlaying: true);
@@ -824,6 +876,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         _session.Changed -= OnProjectChanged;
         Plugins.Changed -= OnPluginsChanged;
+        Packages.Changed -= OnPackagesChanged;
         _pluginAudio.Clear();
         _recording?.Dispose();
         _recording = null;

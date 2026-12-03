@@ -6,7 +6,7 @@ namespace AudioNest.Domain;
 // Times are integer sample frames in the project clock, never UI pixels or wall time.
 public sealed record AudioProject
 {
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
     public int Version { get; init; } = CurrentVersion;
     public string Name { get; init; } = "Untitled";
     public int SampleRate { get; init; } = 48000;
@@ -53,12 +53,24 @@ public sealed record AudioProject
         }
     }
 
-    private static void ValidateEffects(ImmutableArray<EffectSpec> effects)
+    public static void ValidateEffects(ImmutableArray<EffectSpec> effects, bool allowPackages = true)
     {
-        if (effects.IsDefault) throw new InvalidDataException("Missing effect chain.");
+        if (effects.IsDefault || effects.Length > 1024) throw new InvalidDataException("Missing or oversized effect chain.");
+        var packages = new HashSet<Guid>();
         foreach (var effect in effects)
         {
+            if (effect?.Kind == EffectKind.Package)
+            {
+                if (!allowPackages || effect.Package is not { } package || package.InstanceId == Guid.Empty ||
+                    !packages.Add(package.InstanceId) || effect.Plugin is not null)
+                    throw new InvalidDataException("Invalid, duplicate, or nested effect package.");
+                if (package.Saved is null) throw new InvalidDataException("Missing saved package configuration.");
+                package.Saved.Validate();
+                ValidateEffects(package.Effects, allowPackages: false);
+                continue;
+            }
             if (effect is null || !float.IsFinite(effect.Value) ||
+                effect.Package is not null ||
                 !float.IsFinite(effect.Ratio) || effect.Ratio is < 1 or > 20 ||
                 !float.IsFinite(effect.AttackMs) || effect.AttackMs is < 0.1f or > 200 ||
                 !float.IsFinite(effect.ReleaseMs) || effect.ReleaseMs is < 1 or > 2000 ||
@@ -130,12 +142,13 @@ public sealed record AudioClip
     public long End => checked(Start + Length);
 }
 
-public enum EffectKind { Gain, HardLimiter, Compressor, Limiter, Normalizer, NoiseReduction, Amplifier, Reverb, Echo, Distortion, Plugin }
+public enum EffectKind { Gain, HardLimiter, Compressor, Limiter, Normalizer, NoiseReduction, Amplifier, Reverb, Echo, Distortion, Plugin, Package }
 
 // Ordered, serializable descriptions, not live DSP instances or third-party plugin objects.
 public sealed record EffectSpec(EffectKind Kind, float Value, bool Bypassed = false,
     float Ratio = 4, float AttackMs = 10, float ReleaseMs = 100, float MakeupDb = 0, float ReductionDb = 12,
-    float Mix = 0.25f, float Feedback = 0.35f, float Damping = 0.5f, float OutputDb = -6, PluginSpec? Plugin = null);
+    float Mix = 0.25f, float Feedback = 0.35f, float Damping = 0.5f, float OutputDb = -6, PluginSpec? Plugin = null,
+    AppliedEffectPackage? Package = null);
 
 public enum PluginTechnology { Vst2, Vst3 }
 
