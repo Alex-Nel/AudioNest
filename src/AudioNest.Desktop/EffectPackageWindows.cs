@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using AudioNest.Domain;
+using AudioNest.Persistence;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -150,7 +151,8 @@ public sealed class EffectPackageManagerWindow : Window
     private readonly TextBox _search = new() { Watermark = "Search packages…" };
     private readonly TextBlock _details = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
-    private static readonly FilePickerFileType PackageType = new("Effect package") { Patterns = ["*.audionest-effects", "*.json"] };
+    private static readonly FilePickerFileType PackageType = new("Audio package") { Patterns = ["*" + EffectPackageLibrary.FileExtension] };
+    private static readonly FilePickerFileType LegacyPackageType = new("Legacy effect package") { Patterns = ["*.audionest-effects", "*.json"] };
     public EffectPackageManagerWindow(MainViewModel main)
     {
         _main = main;
@@ -169,7 +171,7 @@ public sealed class EffectPackageManagerWindow : Window
         }
         Button("Import…", async () =>
         {
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import effect packages", FileTypeFilter = [PackageType] });
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import audio packages", FileTypeFilter = [PackageType, LegacyPackageType] });
             if (files.FirstOrDefault()?.TryGetLocalPath() is { } path) _main.Packages.Import(path);
         });
         Button("New…", () => EditAsync(null));
@@ -184,9 +186,9 @@ public sealed class EffectPackageManagerWindow : Window
             if (_list.SelectedItem is not EffectPackageDefinition selected) return;
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Export effect package",
-                SuggestedFileName = "package.audionest-effects",
-                DefaultExtension = "audionest-effects",
+                Title = "Export audio package",
+                SuggestedFileName = "package" + EffectPackageLibrary.FileExtension,
+                DefaultExtension = EffectPackageLibrary.FileExtension[1..],
                 FileTypeChoices = [PackageType],
                 ShowOverwritePrompt = true
             });

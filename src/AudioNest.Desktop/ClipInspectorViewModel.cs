@@ -46,46 +46,71 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
         var track = _owner.IsTrackFocused ? _owner.SelectedTrack : null;
         var target = _owner.FocusedTarget;
         var effects = track?.Effects ?? clip?.Effects ?? [];
-        var previous = Effects.ToArray();
+        var previous = AllEditors.ToArray();
         if (_target != target)
             foreach (var editor in previous) editor.CancelAdjustment();
-        var next = new ClipEffectEditorViewModel?[effects.Length];
+        var nodes = new List<EditorNode>();
+        for (var i = 0; i < effects.Length; i++)
+        {
+            nodes.Add(new(effects[i], null, i));
+            if (effects[i].Package is { } package)
+                for (var child = 0; child < package.Effects.Length; child++)
+                    nodes.Add(new(package.Effects[child], package.InstanceId, child));
+        }
         var used = new HashSet<ClipEffectEditorViewModel>();
         if (target is { } selected)
         {
             if (!_editors.TryGetValue(selected, out var pool)) _editors[selected] = pool = [];
-            // Match immutable record identities first, so reordering duplicate
-            // kinds does not swap their editors or collapse states.
-            for (var i = 0; i < effects.Length; i++)
+            // Reserve identities throughout the whole tree before same-slot
+            // revision fallback. Reparenting must retain the exact leaf editor.
+            foreach (var node in nodes)
             {
-                next[i] = pool.FirstOrDefault(e => !used.Contains(e) && e.Matches(effects[i]));
-                if (next[i] is { } match) used.Add(match);
+                node.Editor = pool.FirstOrDefault(e => !used.Contains(e) && e.Matches(node.Spec));
+                if (node.Editor is { } match) used.Add(match);
             }
-            for (var i = 0; i < effects.Length; i++)
+            foreach (var node in nodes)
             {
-                if (next[i] is not null) continue;
-                var editor = _target == target && i < previous.Length && previous[i].Kind == effects[i].Kind &&
-                    effects[i].Kind != EffectKind.Package && !used.Contains(previous[i])
-                    ? previous[i] : ClipEffectEditorFactory.Create(_owner, selected.Id, i, effects[i], selected.IsTrack);
+                if (node.Editor is not null) continue;
+                var editor = _target == target && node.Spec.Kind != EffectKind.Package
+                    ? previous.FirstOrDefault(e => e.ParentPackageId == node.Parent && e.Index == node.Index &&
+                        e.Kind == node.Spec.Kind && !used.Contains(e)) : null;
+                editor ??= ClipEffectEditorFactory.Create(_owner, selected.Id, node.Index, node.Spec, selected.IsTrack);
                 if (!pool.Contains(editor)) pool.Add(editor);
-                next[i] = editor;
+                node.Editor = editor;
                 used.Add(editor);
             }
         }
         foreach (var editor in previous)
             if (!used.Contains(editor)) editor.CancelAdjustment();
-        for (var i = 0; i < next.Length; i++)
+        foreach (var node in nodes)
         {
-            var editor = next[i]!;
-            editor.Index = i;
-            var oldIndex = Effects.IndexOf(editor);
-            if (oldIndex < 0) Effects.Insert(i, editor);
-            else if (oldIndex != i) Effects.Move(oldIndex, i);
+            node.Editor!.Index = node.Index;
+            node.Editor.ParentPackageId = node.Parent;
         }
-        while (Effects.Count > next.Length) Effects.RemoveAt(Effects.Count - 1);
+        Reconcile(Effects, nodes.Where(n => n.Parent is null).Select(n => n.Editor!).ToArray());
+        foreach (var node in nodes.Where(n => n.Spec.Package is not null))
+            Reconcile(((PackageEffectEditorViewModel)node.Editor!).Effects,
+                nodes.Where(n => n.Parent == node.Spec.Package!.InstanceId).Select(n => n.Editor!).ToArray());
         _target = target;
-        for (var i = 0; i < Effects.Count; i++) Effects[i].Refresh(effects[i]);
+        foreach (var node in nodes) node.Editor!.Refresh(node.Spec);
         Properties.Refresh(clip, track);
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    }
+    private sealed class EditorNode(EffectSpec spec, Guid? parent, int index)
+    {
+        public EffectSpec Spec { get; } = spec;
+        public Guid? Parent { get; } = parent;
+        public int Index { get; } = index;
+        public ClipEffectEditorViewModel? Editor { get; set; }
+    }
+    private static void Reconcile(ObservableCollection<ClipEffectEditorViewModel> collection, ClipEffectEditorViewModel[] next)
+    {
+        for (var i = 0; i < next.Length; i++)
+        {
+            var old = collection.IndexOf(next[i]);
+            if (old < 0) collection.Insert(i, next[i]);
+            else if (old != i) collection.Move(old, i);
+        }
+        while (collection.Count > next.Length) collection.RemoveAt(collection.Count - 1);
     }
 }

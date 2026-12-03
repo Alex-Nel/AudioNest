@@ -149,8 +149,9 @@ theme-aware high-contrast 5 px dividers with no enclosing boxes. Content padding
 belongs to the section bodies, not the scroll container, so separators stay full
 width as the inspector resizes/scrolls. Global fields are 26 px tall; checkboxes
 size automatically to the theme's indicator row (normally 32 px) to avoid clipping.
-Each effect has a persistent shaded header: arrow/name on the left, remove on the
-right. Expanded-by-default bodies include Enabled and the typed parameter editor.
+Each effect has a persistent shaded header: collapse arrow, enable/bypass checkbox
+and name on the left, remove on the right. Expanded-by-default bodies contain the
+typed parameter editor; packages also retain their actions menu and description strip.
 The add-only Effects menu has
 one item per available effect and dispatches to the current focused target;
 no-focus commands are disabled and guarded in the view model.
@@ -483,13 +484,27 @@ does not change their stored flags. The plugin-preparation cache uses this same
 active-leaf order, so plugins within packages use the existing latency-compensated
 path. No package processor or extra runtime lock/allocation is introduced.
 
-The inspector uses a common section template for roots and package children.
-`PackageEffectEditorViewModel` reconciles a separate child-editor pool, preserving
-duplicate-kind identity, index, expansion and typed controls through edits/order/
-undo. Child commands capture target, parent wrapper ID, current child index and
-expected leaf record; outer commands also guard wrapper identity. Header dragging
-only reorders top-level slots; child arrows reorder inside a group. Active previews
-are cancelled before any reorder. Collapse is session-only and resets on New/Open.
+The inspector uses a common section template for roots and package children,
+with enable/bypass between the collapse arrow and title. Packages have a bordered
+container and subordinate description strip. The redundant add button and child
+ordering arrows are absent; the actions menu retains Add effect.
+`ClipInspectorViewModel` reserves identities across the entire target tree before
+same-scope/index/kind revision fallback. A single target-scoped pool preserves the
+same leaf editor, index, expansion and typed controls across reparenting and undo.
+Child commands capture target, parent wrapper ID, current child index and expected
+leaf record; outer commands also guard wrapper identity.
+
+Header dragging computes insertion boundaries in either the root or a package.
+Package interiors and the middle of a collapsed header accept leaves; the gutter
+and header edges target root slots. The insertion line is indented for children,
+and the target package border highlights. Empty packages accept drops. Groups stay
+top-level. `EffectChainMoves.Move` performs source removal and destination insertion
+as one immutable operation, resolving shifted root packages by scoped ID. Invalid,
+stale and no-op moves return the original chain; graph preparation still precedes
+history publication. Moves preserve leaf references/settings/individual bypass,
+and active previews are cancelled before committing. Pointer cancellation,
+capture loss, hidden/detached views, target/chain changes and outside drops cannot
+publish moves. Collapse is session-only and resets on New/Open.
 
 Modified compares the current children to the saved library definition when it
 exists, otherwise the embedded baseline. Library renaming/deletion never changes
@@ -505,6 +520,8 @@ events; failed validation/I/O leaves live definitions/history unchanged. Imports
 always get new library IDs. Corrupt libraries are reported and never overwritten.
 Exports contain leaf descriptions/plugin snapshots, not executable paths/binaries.
 Library/import/export metadata is capped at 16 MB, as is project metadata.
+New exports use the Audio package (`.audiopack`) file type; the import picker also
+accepts legacy `.audionest-effects` / JSON files with the same versioned schema.
 
 Save-current presents leaf selection in processing order without changing a target.
 Management uses a detached `MainViewModel` draft and the same inspector/editor

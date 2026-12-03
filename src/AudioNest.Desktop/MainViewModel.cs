@@ -588,6 +588,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             from < 0 || from >= chain.Length || to < 0 || to >= chain.Length || !ReferenceEquals(chain[from], expected)
                 ? chain : chain.RemoveAt(from).Insert(to, expected), packageId), keepPlaying: true);
     }
+    public void MoveEffect(EffectTarget target, Guid? sourcePackage, int from, EffectSpec expected, Guid? destinationPackage, int insertion)
+    {
+        if (!HasEffectTarget || FocusedTarget != target) return;
+        foreach (var editor in Inspector.AllEditors.ToArray()) editor.CancelAdjustment();
+        Edit("Move effect", p => UpdateEffects(p, target,
+            root => EffectChainMoves.Move(root, sourcePackage, from, expected, destinationPackage, insertion)), keepPlaying: true);
+    }
     public void SetTrackName(Guid id, string name) => Edit("Track name",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Name = name }), keepPlaying: true);
     public void SetTrackMuted(Guid id, bool muted) => Edit("Track mute",

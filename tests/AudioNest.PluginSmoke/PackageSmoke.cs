@@ -25,7 +25,7 @@ internal static class PackageSmoke
         var definition = new EffectPackageDefinition(Guid.NewGuid(), "Native package smoke", "Built-in and native state",
             [new EffectSpec(EffectKind.Gain, 2), new EffectSpec(EffectKind.Plugin, 0, Plugin: spec), new EffectSpec(EffectKind.HardLimiter, 0.2f)]);
         vm.Packages.Save(definition);
-        var file = Path.Combine(directory, "package.audionest-effects");
+        var file = Path.Combine(directory, "package.audiopack");
         vm.Packages.Export(definition.Id, file);
         vm.Packages.Import(file);
         if (vm.Packages.Packages.Count != 2) throw new InvalidOperationException("Package import failed.");
@@ -42,6 +42,14 @@ internal static class PackageSmoke
             throw new InvalidOperationException("Grouped native editor button was not created.");
         ((GainEffectEditorViewModel)group.Effects[0]).Value = 3;
         if (!group.IsModified) throw new InvalidOperationException("Package modified state missing.");
+        var moved = group.Effects[0];
+        moved.IsExpanded = false;
+        moved.MoveToContainer(null, 0);
+        if (!ReferenceEquals(vm.Inspector.Effects[0], moved) || moved.ParentPackageId is not null || moved.IsExpanded)
+            throw new InvalidOperationException("Native package editor reparenting lost its identity/state.");
+        moved.MoveToContainer(group.Package.InstanceId, 0);
+        if (!ReferenceEquals(group.Effects[0], moved) || moved.ParentPackageId != group.Package.InstanceId)
+            throw new InvalidOperationException("Native package editor did not move back into the group.");
         using (var edit = new EffectPackageEditorWindow(vm, definition))
         {
             var pending = edit.ShowDialog<EffectPackageDefinition?>(window);
@@ -79,7 +87,7 @@ internal static class PackageSmoke
         vm.Undo();
         if (vm.Inspector.Effects.Count != 1) throw new InvalidOperationException("Package undo failed.");
         vm.New(); window.Close();
-        Console.WriteLine("Effect packages: Native AOT library import/export, project/native state, grouped controls, detached editor, manager, reset, ungroup and undo passed.");
+        Console.WriteLine("Effect packages: Native AOT .audiopack import/export, project/native state, grouped controls/reparenting, detached editor, manager, reset, ungroup and undo passed.");
     }
 
     private sealed class PreparationBackend : IAudioBackend

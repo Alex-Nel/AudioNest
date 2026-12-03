@@ -1075,6 +1075,58 @@ Further implementation and verification entries are appended below.
   non-Windows acceptance remains manual. No nested packages in this release.
   `TODO.txt` unchanged; no commits or pushes created.
 
+## 2026-12-03 — Package inspector presentation and cross-container dragging
+
+- Implemented the new UI requirements in `TODO.txt` without changing the file.
+  Started from a clean working tree.
+- Moved enable/bypass checkboxes into every effect/package header, between the
+  collapse arrow and name, with accessible enable/bypass hints. They remain
+  available while collapsed and cannot initiate a header drag. Packages now also
+  expose the ordinary remove button alongside their actions menu.
+- Added a theme-aware bordered package container and smaller description strip
+  beneath its main header. Child sections use the same header/editor presentation
+  as standalone effects. Removed child ordering arrows and the redundant bottom
+  Add effect button; Add remains in the actions menu.
+- Added header dragging within packages and between root/package/package scopes,
+  including empty and collapsed targets. Interior/middle-header drops target
+  membership; the left gutter and header edges target root positions. Indented
+  insertion guides and a highlighted target border distinguish the destination.
+  Whole packages remain top-level and cannot nest.
+- Added atomic `EffectChainMoves` source removal/destination insertion through
+  the existing prepare-before-history path. Each move is one undoable edit;
+  invalid/stale/no-op moves preserve the original chain. Preview cancellation,
+  group/individual bypass, live playback device/cursor, failure isolation,
+  Escape/capture loss/outside/hidden-view and target/chain cancellation are retained.
+- Reconciled editors across the whole target tree rather than separate root/child
+  pools. Reparenting retains the exact editor, immutable leaf/settings, collapse
+  state, current scope/index and guarded edit/remove/plugin commands through undo.
+  Moving out of a disabled group leaves its bypass scope without rewriting the
+  effect's own enable flag.
+- New exports use Audio package (`.audiopack`) in the save picker. Import continues
+  accepting legacy `.audionest-effects` / JSON files. Schema/project versions stay
+  unchanged; no installed library/project files are rewritten by this UI change.
+- Updated README, architecture, manual acceptance and the native package smoke.
+  No new dependencies or app network/browser capabilities.
+
+### Verification
+
+- Full Release suite with native VST fixtures: **378 passed, 0 failed, 0 skipped**,
+  no build warnings/errors. Added 30 refinement cases covering geometry/collapse/
+  header interaction, real pointer moves in both scopes, empty/collapsed targets,
+  cancellation/staleness, identity/settings/history, bypass/device/cursor,
+  boundary validation/no nesting, failed-transfer preparation, queued previews,
+  `.audiopack` exports and legacy imports.
+- Inspected dark/light package boxes, description strips and header toggles at
+  200/310/520-pixel inspector widths under ignored test `ui-artifacts/`.
+- Windows x64 desktop and smoke Native AOT publishes passed without warnings.
+  Native smoke verified `.audiopack` import/export, native plugin/project state,
+  grouped controls and identity-preserving reparenting, draft/manager windows,
+  reset/ungroup/undo, plus existing VST2/VST3 editor/state/processing checks.
+- Published AOT scan helper passed all 3 native tests. Desktop startup and normal
+  close passed with exit code 0. Solution/smoke formatting and whitespace checks passed.
+- No physical playback/capture was started. Vendor/native high-DPI and non-Windows
+  gesture acceptance remains manual. No commits or pushes created.
+
 ## 2026-11-21 — Align default inspector and meter dividers
 
 - Changed the default inspector width from 280 to 310 logical pixels in XAML

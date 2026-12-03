@@ -1,0 +1,37 @@
+using System.Collections.Immutable;
+
+namespace AudioNest.Domain;
+
+/// <summary>Atomic moves between the root chain and its non-nested packages.</summary>
+public static class EffectChainMoves
+{
+    // insertion is a boundary in the destination BEFORE removing the source.
+    public static ImmutableArray<EffectSpec> Move(ImmutableArray<EffectSpec> root, Guid? sourcePackage, int sourceIndex,
+        EffectSpec expected, Guid? destinationPackage, int insertion)
+    {
+        var source = Find(root, sourcePackage);
+        var destination = Find(root, destinationPackage);
+        if (source.IsDefault || destination.IsDefault || sourceIndex < 0 || sourceIndex >= source.Length ||
+            !ReferenceEquals(source[sourceIndex], expected) || insertion < 0 || insertion > destination.Length ||
+            expected.Kind == EffectKind.Package && destinationPackage is not null) return root;
+        if (sourcePackage == destinationPackage)
+        {
+            var index = insertion > sourceIndex ? insertion - 1 : insertion;
+            return index == sourceIndex ? root : Replace(root, sourcePackage, source.RemoveAt(sourceIndex).Insert(index, expected));
+        }
+        var removed = Replace(root, sourcePackage, source.RemoveAt(sourceIndex));
+        return Replace(removed, destinationPackage, Find(removed, destinationPackage).Insert(insertion, expected));
+    }
+
+    private static ImmutableArray<EffectSpec> Find(ImmutableArray<EffectSpec> root, Guid? package) =>
+        package is null ? root : root.FirstOrDefault(e => e.Package?.InstanceId == package)?.Package?.Effects ?? default;
+
+    private static ImmutableArray<EffectSpec> Replace(ImmutableArray<EffectSpec> root, Guid? package, ImmutableArray<EffectSpec> children)
+    {
+        if (package is null) return children;
+        for (var i = 0; i < root.Length; i++)
+            if (root[i].Package is { } group && group.InstanceId == package)
+                return root.SetItem(i, root[i] with { Package = group with { Effects = children } });
+        return root;
+    }
+}

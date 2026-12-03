@@ -34,6 +34,9 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
     public bool IsPackageChild => ParentPackageId is not null;
     public bool IsPackage => Kind == EffectKind.Package;
     public string HeaderSummary => this is PackageEffectEditorViewModel package ? package.Summary : "";
+    public string HeaderDescription => this is PackageEffectEditorViewModel package ? package.DescriptionText : "";
+    public bool HasHeaderDescription => !string.IsNullOrWhiteSpace(HeaderDescription);
+    public string EnabledHint => $"{(Enabled ? "Bypass" : "Enable")} {Name}";
     public EffectKind Kind => Spec.Kind;
     public abstract string Name { get; }
     public bool CanEdit => Owner.HasEffectTarget && Owner.FocusedTarget == Target && Owner.Inspector.Contains(this);
@@ -65,6 +68,10 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
     public void MoveTo(int index)
     {
         if (CanEdit) Owner.ReorderEffect(Target, Index, Spec, index, ParentPackageId);
+    }
+    public void MoveToContainer(Guid? packageId, int insertion)
+    {
+        if (CanEdit) Owner.MoveEffect(Target, ParentPackageId, Index, Spec, packageId, insertion);
     }
     public event PropertyChangedEventHandler? PropertyChanged;
     protected void Changed()
