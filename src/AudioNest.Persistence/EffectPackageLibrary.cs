@@ -10,6 +10,7 @@ public sealed record EffectPackageDocument(int Version, ImmutableArray<EffectPac
 public sealed class EffectPackageLibrary
 {
     public const int FileVersion = 1;
+    public const string FileExtension = ".audiopack";
     public const int MaximumBytes = 16 * 1024 * 1024;
     private readonly string _path;
     private ImmutableArray<EffectPackageDefinition> _packages = [];

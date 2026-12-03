@@ -11,14 +11,6 @@ namespace AudioNest.Desktop;
 
 public partial class ClipInspectorView : UserControl
 {
-    private void MoveEffectUp(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Control { DataContext: ClipEffectEditorViewModel editor }) editor.MoveTo(editor.Index - 1);
-    }
-    private void MoveEffectDown(object? sender, RoutedEventArgs e)
-    {
-        if (sender is Control { DataContext: ClipEffectEditorViewModel editor }) editor.MoveTo(editor.Index + 1);
-    }
     private void PackageActionsClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: PackageEffectEditorViewModel package } button || !package.CanEdit) return;
@@ -61,6 +53,8 @@ public partial class ClipInspectorView : UserControl
     private Point _position;
     private bool _dragging;
     private int _destination;
+    private Guid? _destinationPackage;
+    private Border? _dropPackageBorder;
     private readonly DispatcherTimer _scrollTimer;
 
     public ClipInspectorView()
@@ -88,7 +82,7 @@ public partial class ClipInspectorView : UserControl
     {
         if (_dragged is not null && !ValidDrag()) CancelDrag();
     }
-    private bool ValidDrag() => _dragged?.CanEdit == true && _vm is not null &&
+    private bool ValidDrag() => IsEffectivelyVisible && _dragged?.CanEdit == true && _vm is not null &&
         _vm.Effects.Count == _chain.Length && _vm.Effects.Where((editor, i) =>
             !ReferenceEquals(editor, _chain[i]) || !ReferenceEquals(editor.Description, _descriptions[i])).Any() == false;
 
@@ -101,7 +95,6 @@ public partial class ClipInspectorView : UserControl
         if (ancestors.OfType<Button>().Any()) return;
         var header = ancestors.OfType<Border>().FirstOrDefault(b => b.Classes.Contains("effectHeader"));
         if (header?.DataContext is not ClipEffectEditorViewModel { CanEdit: true } editor) return;
-        if (editor.IsPackageChild) return;
         CancelDrag();
         Focus();
         _dragged = editor;
@@ -109,6 +102,7 @@ public partial class ClipInspectorView : UserControl
         _descriptions = _chain.Select(c => c.Description).ToArray();
         _press = _position = e.GetPosition(this);
         _destination = editor.Index;
+        _destinationPackage = editor.ParentPackageId;
         _pointer = e.Pointer;
         e.Pointer.Capture(this);
         e.Handled = true;
@@ -130,30 +124,74 @@ public partial class ClipInspectorView : UserControl
     }
     private void UpdateDestination()
     {
+        ClearPackageHighlight();
+        if (_dragged is null || _vm is null) return;
         var sections = EffectSections.GetVisualDescendants().OfType<StackPanel>()
-            .Where(p => p.Classes.Contains("effectSection") && p.DataContext is ClipEffectEditorViewModel editor && !editor.IsPackageChild && editor != _dragged)
-            .OrderBy(p => ((ClipEffectEditorViewModel)p.DataContext!).Index).ToArray();
-        _destination = sections.Length;
-        double guide = 0;
-        for (var i = 0; i < sections.Length; i++)
+            .Where(p => p.Classes.Contains("effectSection") && p.IsEffectivelyVisible && p.DataContext is ClipEffectEditorViewModel)
+            .ToArray();
+        var roots = sections.Where(p => Editor(p).ParentPackageId is null).OrderBy(p => Editor(p).Index).ToArray();
+        _destinationPackage = null;
+        double left = 8;
+        double guide;
+        var candidates = roots;
+        PackageEffectEditorViewModel? destination = null;
+        if (!_dragged.IsPackage && Contains(_position))
         {
-            var top = sections[i].TranslatePoint(default, this)!.Value.Y;
-            guide = top + sections[i].Bounds.Height;
-            var header = sections[i].Children.OfType<Border>().First(b => b.Classes.Contains("effectHeader"));
-            var middle = header.TranslatePoint(new Point(0, header.Bounds.Height / 2), this)!.Value.Y;
-            if (_position.Y >= middle) continue;
-            _destination = i;
-            guide = top - 3;
-            break;
+            foreach (var section in roots.Where(p => Editor(p) is PackageEffectEditorViewModel))
+            {
+                var package = (PackageEffectEditorViewModel)Editor(section);
+                var container = Part(section, "effectContainer");
+                var bounds = InView(container);
+                var header = InView(Part(section, "effectHeader"));
+                // The left gutter and header's top/bottom edges target the root
+                // chain. Its middle and expanded interior target membership.
+                var insideHeader = _position.Y >= header.Top + 8 && _position.Y < header.Bottom - 8;
+                var insideBody = package.IsExpanded && _position.Y >= header.Bottom && _position.Y < bounds.Bottom - 4;
+                if (_position.X < bounds.Left + 24 || _position.X > bounds.Right ||
+                    (!insideHeader && !insideBody)) continue;
+                destination = package;
+                _destinationPackage = package.Package.InstanceId;
+                _dropPackageBorder = container;
+                _dropPackageBorder.Classes.Add("dropTarget");
+                left = bounds.Left + 12;
+                candidates = sections.Where(p => Editor(p).ParentPackageId == _destinationPackage)
+                    .OrderBy(p => Editor(p).Index).ToArray();
+                break;
+            }
         }
-        EffectDropIndicator.IsVisible = _dragged is not null && _destination != _dragged.Index && Contains(_position);
-        EffectDropIndicator.Margin = new Thickness(8, Math.Clamp(guide, 0, Math.Max(0, Bounds.Height - 3)), 8, 0);
+        _destination = destination is { IsExpanded: false } ? destination.Effects.Count : candidates.Length;
+        guide = candidates.Length > 0 ? InView(candidates[^1]).Bottom - 3 :
+            destination is not null ? InView(Part(roots.Single(p => Editor(p) == destination), "effectHeader")).Bottom : 0;
+        if (destination is not { IsExpanded: false })
+            foreach (var section in candidates)
+            {
+                var header = InView(Part(section, "effectHeader"));
+                if (_position.Y >= header.Center.Y) continue;
+                _destination = Editor(section).Index;
+                guide = InView(section).Top - 3;
+                break;
+            }
+        var finalIndex = _destinationPackage == _dragged.ParentPackageId && _destination > _dragged.Index
+            ? _destination - 1 : _destination;
+        var changes = _destinationPackage != _dragged.ParentPackageId || finalIndex != _dragged.Index;
+        EffectDropIndicator.IsVisible = changes && Contains(_position);
+        if (!changes) ClearPackageHighlight();
+        EffectDropIndicator.Margin = new Thickness(left, Math.Clamp(guide, 0, Math.Max(0, Bounds.Height - 3)), 8, 0);
+    }
+    private static ClipEffectEditorViewModel Editor(Control section) => (ClipEffectEditorViewModel)section.DataContext!;
+    private static Border Part(Control section, string part) => section.GetVisualDescendants().OfType<Border>()
+        .First(b => b.Classes.Contains(part) && ReferenceEquals(b.DataContext, section.DataContext));
+    private Rect InView(Control control) => new(control.TranslatePoint(default, this)!.Value, control.Bounds.Size);
+    private void ClearPackageHighlight()
+    {
+        _dropPackageBorder?.Classes.Remove("dropTarget");
+        _dropPackageBorder = null;
     }
     private bool Contains(Point point) => point.X >= 0 && point.X <= Bounds.Width && point.Y >= 0 && point.Y <= Bounds.Height;
     private void AutoScroll()
     {
         if (!_dragging || !ValidDrag()) { CancelDrag(); return; }
-        if (!Contains(_position)) { EffectDropIndicator.IsVisible = false; return; }
+        if (!Contains(_position)) { EffectDropIndicator.IsVisible = false; ClearPackageHighlight(); return; }
         var delta = _position.Y < 28 ? -18 : _position.Y > Bounds.Height - 28 ? 18 : 0;
         if (delta != 0)
         {
@@ -171,8 +209,9 @@ public partial class ClipInspectorView : UserControl
         var commit = _dragging && ValidDrag() && Contains(_position);
         if (commit) UpdateDestination();
         var destination = _destination;
+        var packageId = _destinationPackage;
         CancelDrag();
-        if (commit) editor.MoveTo(destination);
+        if (commit) editor.MoveToContainer(packageId, destination);
         e.Handled = true;
     }
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
@@ -193,6 +232,8 @@ public partial class ClipInspectorView : UserControl
         _pointer = null;
         _chain = [];
         _descriptions = [];
+        _destinationPackage = null;
+        ClearPackageHighlight();
         _dragging = false;
         _scrollTimer.Stop();
         EffectDropIndicator.IsVisible = false;

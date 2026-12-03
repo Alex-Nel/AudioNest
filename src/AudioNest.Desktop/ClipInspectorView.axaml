@@ -11,31 +11,37 @@
     <GridLength x:Key="SliderPostContentMargin">8</GridLength>
     <DataTemplate x:Key="EffectSectionTemplate" x:DataType="local:ClipEffectEditorViewModel">
       <StackPanel Classes="effectSection" Margin="0,0,0,12">
-        <Border Classes="effectHeader" Classes.dragging="{Binding IsReordering}" Margin="8,0" Padding="4"
-                CornerRadius="2" IsEnabled="{Binding CanEdit}" Cursor="SizeAll" ToolTip.Tip="Drag top-level headers to reorder; use arrows inside packages">
-          <Grid Classes="effectHeading" ColumnDefinitions="Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
+        <Border Classes="effectContainer" Classes.package="{Binding IsPackage}" Margin="8,0" CornerRadius="3">
+        <StackPanel>
+        <Border Classes="effectHeader" Classes.dragging="{Binding IsReordering}" Padding="4"
+                CornerRadius="2" IsEnabled="{Binding CanEdit}" Cursor="SizeAll"
+                ToolTip.Tip="Drag to reorder. Drop inside a package to join it, or in its left gutter to move outside.">
+          <Grid Classes="effectHeading" ColumnDefinitions="Auto,Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
             <ToggleButton Classes="effectExpand" Content="{Binding ExpansionGlyph}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
                           ToolTip.Tip="{Binding ExpansionHint}" a:AutomationProperties.Name="{Binding ExpansionHint}" />
-            <TextBlock Grid.Column="1" Text="{Binding Name}" Classes="effectName" FontWeight="SemiBold" Margin="4,0"
+            <CheckBox Grid.Column="1" Classes="effectEnabled" IsChecked="{Binding Enabled, Mode=TwoWay}"
+                      ToolTip.Tip="{Binding EnabledHint}" a:AutomationProperties.Name="{Binding EnabledHint}" />
+            <TextBlock Grid.Column="2" Text="{Binding Name}" Classes="effectName" FontWeight="SemiBold" Margin="4,0"
                        VerticalAlignment="Center" TextWrapping="Wrap" />
-            <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding HeaderSummary}" IsVisible="{Binding IsPackage}"
+            <TextBlock Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" Text="{Binding HeaderSummary}" IsVisible="{Binding IsPackage}"
                        FontSize="10" TextWrapping="Wrap" />
-            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-              <Button Content="↑" Classes="track" IsVisible="{Binding IsPackageChild}" Click="MoveEffectUp"
-                      ToolTip.Tip="Move effect up in package" a:AutomationProperties.Name="Move effect up in package" />
-              <Button Content="↓" Classes="track" IsVisible="{Binding IsPackageChild}" Click="MoveEffectDown"
-                      ToolTip.Tip="Move effect down in package" a:AutomationProperties.Name="Move effect down in package" />
-              <Button Content="⋯" Classes="track" IsVisible="{Binding IsPackage}" Click="PackageActionsClick"
-                      ToolTip.Tip="Package actions" a:AutomationProperties.Name="Package actions" />
-            </StackPanel>
-            <Button Grid.Column="3" Content="×" Classes="track removeEffect" Command="{Binding Remove}" IsVisible="{Binding !IsPackage}" Cursor="Arrow"
+            <Button Grid.Column="3" Content="⋯" Classes="track" IsVisible="{Binding IsPackage}" Click="PackageActionsClick"
+                    ToolTip.Tip="Package actions" a:AutomationProperties.Name="Package actions" />
+            <Button Grid.Column="4" Content="×" Classes="track removeEffect" Command="{Binding Remove}" Cursor="Arrow"
                     ToolTip.Tip="{Binding RemoveHint}" a:AutomationProperties.Name="{Binding RemoveHint}" />
           </Grid>
         </Border>
-        <StackPanel Classes="effectBody" Spacing="8" IsEnabled="{Binding CanEdit}" IsVisible="{Binding IsExpanded}" Margin="12,8,12,0">
-          <CheckBox Content="Enabled" IsChecked="{Binding Enabled}" />
-          <ContentControl Content="{Binding}" HorizontalContentAlignment="Stretch" />
+        <StackPanel IsVisible="{Binding IsExpanded}">
+          <Border Classes="packageDescription" IsVisible="{Binding HasHeaderDescription}" Padding="8,5" BorderThickness="0,1,0,1"
+                  Background="{DynamicResource EffectHeaderBackground}" BorderBrush="{DynamicResource EditorBorder}">
+            <TextBlock Text="{Binding HeaderDescription}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
+          </Border>
+          <StackPanel Classes="effectBody" Spacing="8" IsEnabled="{Binding CanEdit}" IsVisible="{Binding IsExpanded}" Margin="4,8,4,4">
+            <ContentControl Content="{Binding}" HorizontalContentAlignment="Stretch" />
+          </StackPanel>
         </StackPanel>
+        </StackPanel>
+        </Border>
         <Border Classes="inspectorDivider" Margin="0,12,0,0" />
       </StackPanel>
     </DataTemplate>
@@ -63,6 +69,23 @@
     <Style Selector="Border.effectHeader">
       <Setter Property="Background" Value="{DynamicResource EffectHeaderBackground}" />
     </Style>
+    <Style Selector="Border.effectContainer.package">
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource InspectorDivider}" />
+      <Setter Property="Background" Value="{DynamicResource EditorPanel}" />
+    </Style>
+    <Style Selector="Border.effectContainer.package.dropTarget">
+      <Setter Property="BorderBrush" Value="{DynamicResource EditorAccent}" />
+    </Style>
+    <Style Selector="CheckBox.effectEnabled">
+      <Setter Property="MinWidth" Value="26" />
+      <Setter Property="Width" Value="26" />
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
     <Style Selector="Border.effectHeader.dragging">
       <Setter Property="Opacity" Value="0.6" />
     </Style>
@@ -88,9 +111,9 @@
   <UserControl.DataTemplates>
     <DataTemplate DataType="{x:Type local:PackageEffectEditorViewModel}" x:DataType="local:PackageEffectEditorViewModel">
       <StackPanel Spacing="8">
-        <TextBlock Text="{Binding DescriptionText}" FontSize="11" TextWrapping="Wrap" />
-        <ItemsControl ItemsSource="{Binding Effects}" ItemTemplate="{StaticResource EffectSectionTemplate}" />
-        <Button Content="Add effect to package…" Click="PackageActionsClick" HorizontalAlignment="Stretch" />
+        <TextBlock Text="Drop effects here or use ⋯ to add an effect." IsVisible="{Binding !HasChildren}"
+                   FontSize="11" TextWrapping="Wrap" Margin="8,4" Foreground="{DynamicResource EditorMuted}" />
+        <ItemsControl Classes="packageEffects" ItemsSource="{Binding Effects}" ItemTemplate="{StaticResource EffectSectionTemplate}" MinHeight="24" />
       </StackPanel>
     </DataTemplate>
     <!-- Each effect owns its editor template; multi-parameter effects can supply

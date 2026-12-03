@@ -7,7 +7,10 @@
   containing packages and verify its exported definition is flat, not nested.
 - Apply the same package twice after an existing effect. Edit/reorder/remove a
   child in one copy and verify the library/other copy are unchanged. Move the
-  whole package by its header; use arrows for child order.
+  whole package by its header. Drag child headers within/between packages and in/
+  out of the root chain, including empty/collapsed groups. Check insertion-line
+  indentation and target-border highlight, gutter/header-edge outside drops,
+  exact one-step history, preserved editor/collapse/individual bypass, and no nesting.
 - Toggle group bypass without changing child bypass states or the Modified badge.
   Collapse the group and children, change focus, remove/undo, and reopen a project.
   New/Open resets expansion; collapse creates no history/dirty state.
@@ -30,6 +33,11 @@
 
 `EffectPackageTests` covers the principal domain, library, DSP, persistence,
 interaction, draft/confirmation, playback/history and failure-isolation flows.
+`PackageInspectorRefinementTests` adds header checkbox position/collapse behavior,
+boxed packages/description strips at narrow/wide widths in both themes, actual
+pointer transfers, cancellation/staleness, scope validation, bypass/device/history
+safety, failed-transfer preparation, preview cancellation and `.audiopack`/legacy
+round trips. New exports should show Audio package (`*.audiopack`) in the picker.
 
 ## Automated checks
 

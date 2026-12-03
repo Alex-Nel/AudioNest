@@ -82,8 +82,8 @@ uses the selected track and playhead. Right-click paste/split uses the clicked t
   divider to resize it (200–520 px); that width is retained during the session.
    **Clip Inspector / Track Inspector** has compact global properties and individual effect
   editors, separated by edge-to-edge, high-contrast 5 px lines rather than boxes.
-  Each effect has a shaded header with an expand/collapse arrow and name on the left,
-  and its remove button on the right.
+  Each effect has a shaded header with an expand/collapse arrow, enable/bypass
+  checkbox and name on the left, and its remove button on the right.
 - The compact status bar shows playhead time to six decimal places plus the exact
   project-frame index. Its left side identifies the selected track and clip;
   operation errors and recording/busy state remain visible.
@@ -266,8 +266,16 @@ is not yet implemented. No source audio is rewritten.
   configuration. Collapse is UI-only. Group **Enabled** bypasses all its effects
   without changing their individual bypass checkboxes or marking the group modified.
 - Existing effect controls and plugin-interface buttons work inside packages.
-  Use the child header's **↑ / ↓** buttons for order inside a group; drag the
-  package header to reorder the whole group with ordinary effects.
+  Packages have a visible container and a smaller description strip beneath the
+  main header. All enable/bypass controls stay in their headers when collapsed.
+- **Drag effect headers** to reorder within packages or move effects into/out of
+  them, including between packages. An indented insertion line and highlighted box
+  indicate an inside-package drop. The middle of a collapsed package header accepts
+  effects at its end. Use a package's left gutter or header top/bottom edge to drop
+  outside it. Drag the package header to move the whole group; groups cannot nest.
+  Each move is one undoable edit and retains settings, individual bypass and
+  collapse state. Moving out of a disabled group removes that group's bypass;
+  the effect's own enable state is unchanged.
 - The package's **⋯** menu offers Add effect, Reset to saved configuration,
   Save as new, Update saved, Ungroup, and Remove. Reset and library replacement
   require confirmation. Ungroup preserves processing order and effective bypass.
@@ -277,7 +285,8 @@ is not yet implemented. No source audio is rewritten.
   saving does not restructure the current project. Existing groups are flattened
   when saving a larger chain; nested packages are not supported.
 - **Manage effect packages…** provides search, New/Edit with the existing effect
-  controls, Duplicate, Delete, Import and Export (`.audionest-effects`).
+  controls, Duplicate, Delete, Import and Export as **Audio package** (`.audiopack`).
+  Older `.audionest-effects` and JSON exports remain importable.
   Its library undo/redo is separate from project history (100 in-session changes).
   Imports create new identities rather than silently overwriting existing packages.
 - The local library is `%LOCALAPPDATA%\AudioNest\EffectPackages\effect-packages.json`

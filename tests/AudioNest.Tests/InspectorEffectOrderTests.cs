@@ -74,7 +74,7 @@ public sealed class InspectorEffectOrderTests
         Assert.All(vm.Inspector.Effects, e => Assert.True(e.IsExpanded));
         var editor = vm.Inspector.Effects[0];
         var header = Header(window, editor);
-        var arrow = header.GetVisualDescendants().OfType<ToggleButton>().Single();
+        var arrow = header.GetVisualDescendants().OfType<ToggleButton>().Single(b => b.Classes.Contains("effectExpand"));
         var remove = header.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("removeEffect"));
         var body = Inspector(window).GetVisualDescendants().OfType<StackPanel>()
             .Single(p => p.Classes.Contains("effectBody") && p.DataContext == editor);
@@ -239,7 +239,7 @@ public sealed class InspectorEffectOrderTests
     }
 
     [AvaloniaFact]
-    public async Task ArrowAndRemoveButtonsNeverStartHeaderReordering()
+    public async Task VisibleHeaderControlsNeverStartHeaderReordering()
     {
         using var directory = new TempDirectory();
         using var backend = new FakeBackend { DecodedFrames = 48000 };
@@ -251,7 +251,7 @@ public sealed class InspectorEffectOrderTests
         var original = vm.Project;
         var editor = vm.Inspector.Effects[0];
         var header = Header(window, editor);
-        foreach (var button in header.GetVisualDescendants().OfType<Button>())
+        foreach (var button in header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible))
         {
             var press = PointAt(button, window, button.Bounds.Width / 2);
             window.MouseDown(press, MouseButton.Left);

@@ -212,7 +212,7 @@ public sealed class EffectPackageTests
         var library = new EffectPackageLibrary(Path.Combine(directory.Path, "library"));
         var definition = GainPackage();
         library.Save(definition);
-        var path = Path.Combine(directory.Path, "package.audionest-effects");
+        var path = Path.Combine(directory.Path, "package.audiopack");
         library.Export(definition.Id, path);
         library.Import(path);
         Assert.Equal(2, library.Packages.Count);
@@ -440,7 +440,7 @@ public sealed class EffectPackageTests
         Assert.All(output, s => Assert.Equal(0.5f, s));
         var library = new EffectPackageLibrary(Path.Combine(directory.Path, "library"));
         library.Save(applied.Package.Saved);
-        var export = Path.Combine(directory.Path, "export.audionest-effects");
+        var export = Path.Combine(directory.Path, "export.audiopack");
         library.Export(applied.Package.Saved.Id, export);
         Assert.Contains(missing.Plugin!.State, File.ReadAllText(export));
         Assert.DoesNotContain(".dll", File.ReadAllText(export));
@@ -483,14 +483,18 @@ public sealed class EffectPackageTests
         Assert.Equal(2, group.Effects.Count);
         Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), b => Equals(b.Text, "2 effects"));
         var before = vm.Project;
-        Click(window, header.GetVisualDescendants().OfType<ToggleButton>().Single());
+        Click(window, header.GetVisualDescendants().OfType<ToggleButton>().Single(b => b.Classes.Contains("effectExpand")));
         Assert.False(group.IsExpanded);
         Assert.Same(before, vm.Project);
         Assert.True(header.IsEffectivelyVisible);
-        Click(window, header.GetVisualDescendants().OfType<ToggleButton>().Single());
+        Click(window, header.GetVisualDescendants().OfType<ToggleButton>().Single(b => b.Classes.Contains("effectExpand")));
         var child = group.Effects[0];
         var childHeader = window.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("effectHeader") && b.DataContext == child);
-        Click(window, childHeader.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "↓")));
+        var destination = window.GetVisualDescendants().OfType<Border>()
+            .Single(b => b.Classes.Contains("effectHeader") && b.DataContext == group.Effects[1]);
+        var press = childHeader.TranslatePoint(new Point(90, 16), window)!.Value;
+        var drop = destination.TranslatePoint(new Point(90, destination.Bounds.Height - 2), window)!.Value;
+        window.MouseDown(press, MouseButton.Left); window.MouseMove(drop); window.MouseUp(drop, MouseButton.Left); Layout();
         Assert.Same(child, group.Effects[1]);
         Assert.True(group.IsModified);
         Click(window, header.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "⋯")));
