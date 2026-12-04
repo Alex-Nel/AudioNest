@@ -309,6 +309,10 @@ is not yet implemented. No source audio is rewritten.
   insert relative to the visible packages without rearranging hidden packages.
   Escape, capture loss, outside drops and changing the search/library cancel a drag.
   Imports create new identities rather than silently overwriting existing packages.
+- The package editor matches the inspector theme and frames its effect controls.
+  Use the side-by-side **Add Effect** / **Add Plugin** dropdowns below Description;
+  choosing an item adds it immediately. Undo/Redo sit at the bottom left, with
+  Cancel/Save package on the right. Draft changes remain separate until saved.
 - The local library is `%LOCALAPPDATA%\AudioNest\EffectPackages\effect-packages.json`
   on Windows. Library changes never rewrite applied copies. Projects embed the
   applied configuration and an original saved baseline; deleting a library entry

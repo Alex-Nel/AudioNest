@@ -69,6 +69,24 @@ internal static class PackageSmoke
             if (((GainEffectEditorViewModel)draft.Effects[0]).Value != 16 ||
                 !inspector.FindControl<Border>("RootEffectsDivider")!.IsVisible)
                 throw new InvalidOperationException("Native AOT numeric clamping/draft start divider failed.");
+            if (edit.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PackageEffectsBox").BorderThickness.Left != 1)
+                throw new InvalidOperationException("Native package editor effects frame is missing.");
+            var addEffects = (MenuFlyout)edit.GetVisualDescendants().OfType<DropDownButton>().Single(b => b.Name == "AddPackageEffect").Flyout!;
+            addEffects.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Echo")).Command!.Execute(null);
+            if (draft.Effects.Count != 4 || draft.Effects[^1].Kind != EffectKind.Echo)
+                throw new InvalidOperationException("Native effect menu selection did not add immediately.");
+            var undo = edit.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "UndoPackageEdit");
+            var redo = edit.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RedoPackageEdit");
+            undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (draft.Effects.Count != 3 || !redo.IsEnabled) throw new InvalidOperationException("Native draft Undo failed.");
+            redo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (draft.Effects.Count != 4) throw new InvalidOperationException("Native draft Redo failed.");
+            undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var addPlugins = (MenuFlyout)edit.GetVisualDescendants().OfType<DropDownButton>().Single(b => b.Name == "AddPackagePlugin").Flyout!;
+            addPlugins.Items.OfType<MenuItem>().Single(i => i.Header?.ToString()?.Contains("Vst3", StringComparison.Ordinal) == true).Command!.Execute(null);
+            if (draft.Effects.Count != 4 || draft.Effects[^1].Kind != EffectKind.Plugin)
+                throw new InvalidOperationException("Native plugin menu selection did not add immediately.");
+            undo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             ((GainEffectEditorViewModel)draft.Effects[0]).Value = 4;
             edit.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Save package"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

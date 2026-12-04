@@ -611,7 +611,10 @@ public sealed class EffectPackageTests
         Activate(manager, "New…");
         var editor = Assert.IsType<EffectPackageEditorWindow>(manager.OwnedWindows.Single());
         editor.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "PackageName").Text = "Telephone Voice";
-        Activate(editor, "Add effect"); Layout();
+        Activate(editor, "Add Effect"); Layout();
+        var effectsMenu = Assert.IsType<MenuFlyout>(editor.GetVisualDescendants().OfType<DropDownButton>().Single(b => b.Name == "AddPackageEffect").Flyout);
+        effectsMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Gain")).Command!.Execute(null);
+        effectsMenu.Hide(); Layout();
         Activate(editor, "Save package");
         Assert.Equal(2, vm.Packages.Packages.Count);
         var search = manager.GetVisualDescendants().OfType<TextBox>().Single();

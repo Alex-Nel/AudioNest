@@ -575,7 +575,12 @@ survives refresh/history by package ID. Errors remain separate from the fixed no
 Save-current presents leaf selection in processing order without changing a target.
 Management uses a detached `MainViewModel` draft and the same inspector/editor
 templates, with the properties section hidden. Drafts have no media/output device;
-editing/cancelling never mutates the project/library until explicit save. Native
+the editor uses dynamic EditorPanel/EditorText resources and a bordered inspector
+area. Side-by-side DropDownButtons open immediate-add built-in and registered
+plugin menus below Description. Plugin choices refresh when opening and re-resolve
+enabled/available identities at execution, avoiding stale registry snapshots.
+Undo/Redo follow draft history at the bottom left; Cancel/Save align right.
+Editing/cancelling never mutates the project/library until explicit save. Native
 plugin editor sessions retain the existing private-instance ownership. Library
 updates and package resets have explicit confirmation; library history is separate
 from project undo/redo. No network/download/browser actions are involved.
