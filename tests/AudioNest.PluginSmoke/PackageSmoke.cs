@@ -69,6 +69,24 @@ internal static class PackageSmoke
         await Task.Delay(150);
         if (manager.GetVisualDescendants().OfType<ListBox>().Single().Items.Count != 2)
             throw new InvalidOperationException("Package manager could not display the library.");
+        var detailLabels = manager.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Text is "Description:" or "Effects:").ToArray();
+        var note = manager.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "PackageNote");
+        var close = manager.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Close"));
+        if (detailLabels.Length != 2 || detailLabels.Any(t => t.FontWeight != Avalonia.Media.FontWeight.Bold) ||
+            !ReferenceEquals(note.Parent, close.Parent) ||
+            manager.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Name == "PackageDetailName"))
+            throw new InvalidOperationException("Native manager headings/footer layout failed.");
+        var reordered = vm.Packages.Packages[1].Id;
+        vm.Packages.MoveBefore(reordered, definition.Id);
+        var managerList = manager.GetVisualDescendants().OfType<ListBox>().Single();
+        if (((EffectPackageDefinition)managerList.Items[0]!).Id != reordered ||
+            !manager.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text?.StartsWith("Note: ", StringComparison.Ordinal) == true))
+            throw new InvalidOperationException("Native manager layout/order refresh failed.");
+        if (new EffectPackageLibrary(Path.Combine(directory, "EffectPackages")).Packages[0].Id != reordered)
+            throw new InvalidOperationException("Native package order did not persist.");
+        vm.Packages.Undo();
+        if (((EffectPackageDefinition)managerList.Items[0]!).Id != definition.Id)
+            throw new InvalidOperationException("Native manager order undo failed.");
         manager.Close();
         var projectPath = Path.Combine(directory, "packages.audionest");
         await vm.SaveAsync(projectPath);

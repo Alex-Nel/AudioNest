@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     // Align the default divider with the 300px meters plus 10px toolbar right padding.
     private double _inspectorWidth = 310;
     private double _meterWidth = 300;
+    private double _trackHeaderWidth = TimelineMetrics.HeaderWidth;
     private bool _altZoomUsed;
     private bool _spacePressed;
     private static readonly FilePickerFileType ProjectType = new("AudioNest project") { Patterns = ["*.audionest"] };
@@ -40,6 +41,14 @@ public partial class MainWindow : Window
         SizeChanged += (_, _) => UpdateResponsiveLayout();
         InspectorSplitter.DragCompleted += (_, _) => _inspectorWidth = EditorBody.ColumnDefinitions[2].ActualWidth;
         MeterSplitter.DragCompleted += (_, _) => _meterWidth = ToolbarGrid.ColumnDefinitions[4].ActualWidth;
+        TrackHeadersWidthGrip.DragDelta += (_, e) => ResizeTrackHeaders(TimelineTracksRow.ColumnDefinitions[0].ActualWidth + e.Vector.X);
+        TrackHeadersWidthGrip.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Left or Key.Right)) return;
+            ResizeTrackHeaders(TimelineTracksRow.ColumnDefinitions[0].ActualWidth + (e.Key == Key.Left ? -10 : 10));
+            e.Handled = true;
+        };
+        TimelineArea.SizeChanged += (_, _) => UpdateTrackHeaderLayout();
         TrackHeadersPanel.AddHandler(PointerPressedEvent, (_, e) =>
         {
             if (e.GetCurrentPoint(TrackHeadersPanel).Properties.IsLeftButtonPressed &&
@@ -163,15 +172,30 @@ public partial class MainWindow : Window
         InspectorSplitter.IsVisible = showInspector;
         var column = EditorBody.ColumnDefinitions[2];
         column.MinWidth = showInspector ? 200 : 0;
-        column.MaxWidth = showInspector ? Math.Min(520, Math.Max(200, Bounds.Width - 600)) : 0;
+        var minimumTimeline = TimelineMetrics.MinimumHeaderWidth + TimelineMetrics.MinimumViewportWidth;
+        column.MaxWidth = showInspector ? Math.Min(TimelineMetrics.MaximumInspectorWidth, Math.Max(200, Bounds.Width - minimumTimeline - 5)) : 0;
         column.Width = new GridLength(showInspector ? Math.Clamp(_inspectorWidth, column.MinWidth, column.MaxWidth) : 0);
         EditorBody.ColumnDefinitions[1].Width = new GridLength(showInspector ? 5 : 0);
-        EditorBody.ColumnDefinitions[0].MinWidth = showInspector ? 560 : 0;
+        EditorBody.ColumnDefinitions[0].MinWidth = minimumTimeline;
         var meters = ToolbarGrid.ColumnDefinitions[4];
         meters.MinWidth = 140;
         meters.MaxWidth = Math.Max(140, Math.Min(360, Bounds.Width - 500));
         meters.Width = new GridLength(Math.Clamp(_meterWidth, meters.MinWidth, meters.MaxWidth));
         ToolbarGrid.ColumnDefinitions[2].MinWidth = 80;
+    }
+    private double MaximumTrackHeaderWidth => Math.Max(TimelineMetrics.MinimumHeaderWidth,
+        Math.Min(TimelineMetrics.MaximumHeaderWidth, TimelineArea.Bounds.Width - TimelineMetrics.MinimumViewportWidth));
+    private void ResizeTrackHeaders(double width)
+    {
+        _trackHeaderWidth = Math.Clamp(width, TimelineMetrics.MinimumHeaderWidth, MaximumTrackHeaderWidth);
+        UpdateTrackHeaderLayout();
+    }
+    private void UpdateTrackHeaderLayout()
+    {
+        var width = Math.Clamp(_trackHeaderWidth, TimelineMetrics.MinimumHeaderWidth, MaximumTrackHeaderWidth);
+        foreach (var row in new[] { TimelineRulerRow, TimelineTracksRow, TimelineScrollbarRow })
+            row.ColumnDefinitions[0].Width = new GridLength(width);
+        TrackHeadersWidthGrip.Margin = new Thickness(width - TrackHeadersWidthGrip.Width, 0, 0, 0);
     }
 
     public void ZoomAroundPlayhead(double multiplier)

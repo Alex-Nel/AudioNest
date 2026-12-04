@@ -71,7 +71,7 @@
     </Border>
     <Grid x:Name="EditorBody" Grid.Row="2" ColumnDefinitions="*,5,310">
       <Grid x:Name="TimelineArea" RowDefinitions="32,*,Auto" MinWidth="0">
-        <Grid ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
+        <Grid x:Name="TimelineRulerRow" ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
           <Border BorderBrush="{DynamicResource EditorBorder}" BorderThickness="0,0,1,1">
             <TextBlock Text="TRACKS" Classes="section" Margin="12,0" VerticalAlignment="Center" />
           </Border>
@@ -81,7 +81,7 @@
           </ScrollViewer>
         </Grid>
         <ScrollViewer x:Name="TracksVerticalScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-          <Grid ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
+          <Grid x:Name="TimelineTracksRow" ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
             <Border x:Name="TrackHeadersPanel" Background="{DynamicResource EditorPanel}">
               <ItemsControl ItemsSource="{Binding TrackHeaders}">
                 <ItemsControl.ItemTemplate>
@@ -99,9 +99,19 @@
             </ScrollViewer>
           </Grid>
         </ScrollViewer>
-        <Grid Grid.Row="2" ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
+        <Grid x:Name="TimelineScrollbarRow" Grid.Row="2" ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
           <ScrollBar x:Name="TimelineHorizontalBar" Grid.Column="1" Orientation="Horizontal" />
         </Grid>
+        <Thumb x:Name="TrackHeadersWidthGrip" Grid.RowSpan="3" Width="5" HorizontalAlignment="Left"
+               VerticalAlignment="Stretch" Margin="223,0,0,0" Cursor="SizeWestEast" ZIndex="10"
+               Background="{DynamicResource EditorBorder}" Focusable="True"
+               a:AutomationProperties.Name="Resize track controls" ToolTip.Tip="Drag to resize track controls">
+          <Thumb.Template>
+            <ControlTemplate>
+              <Border Background="{TemplateBinding Background}" />
+            </ControlTemplate>
+          </Thumb.Template>
+        </Thumb>
       </Grid>
       <GridSplitter x:Name="InspectorSplitter" Grid.Column="1" Width="5" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                     ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource EditorBorder}"

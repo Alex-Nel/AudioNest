@@ -1013,6 +1013,72 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-03 — Package manager headings and compact footer
+
+- Implemented the three additional `TODO.txt` points without modifying that file
+  or discarding the previous, uncommitted UI work.
+- Removed the repeated package-name section from the details pane. Added bold
+  "Description:" and "Effects:" headings above their existing content, retaining
+  the separating rule and numbered effect/bypass formatting. Empty selection
+  shows its message in the description instead of a redundant name header.
+- Vertically centered the left-aligned selected-package action group within its
+  header. Put the note and right-aligned Close button in one vertically centered
+  footer row. Hidden empty status text no longer reserves blank error space;
+  actual errors still appear above the footer.
+- Updated geometry/content/error regression checks and added minimum-size,
+  long-description/effect-list scrolling cases in both themes. Native package
+  smoke checks the headings and shared footer. README/architecture/testing updated.
+- Full Release suite with native fixtures: **398 passed, 0 failed, 0 skipped**,
+  without build warnings. An initial run also hit an existing playback clock
+  equality timing failure; the subsequent complete run passed without changing
+  that test or audio behavior.
+- Reviewed light/dark manager screenshots at 700/900/1200 logical pixels.
+  Solution/smoke formatting checks passed. Desktop and smoke Windows Native AOT
+  publishes, native plugin/package window smoke, all 3 published scan-helper
+  tests, and desktop startup/normal close passed (exit code 0).
+- No project/library schema, effect behavior or dependencies changed. No physical
+  audio playback/capture, commits or pushes. Non-Windows/high-DPI acceptance remains manual.
+
+## 2026-12-03 — Resizable side panels and package manager layout/order
+
+- Implemented the latest `TODO.txt` requirements, leaving that file unchanged.
+  Inspector maximum is now 1200 logical pixels (existing 200 minimum retained);
+  track controls resize from 200 to 1000 with a full-height draggable/keyboard
+  divider. Window-space constraints preserve room for the timeline, synchronize
+  ruler/track/scrollbar columns, and restore requested widths after resizing.
+  Default timeline origin remains 228. Width changes are session-only, not edits.
+- Extracted the manager into dedicated layout/drag files. New/Import sit top left,
+  library Undo/Redo top right; search aligns with the left list and selected-item
+  Edit/Export/Duplicate/Delete with the right details. One border encloses both
+  panes; thin rules separate rows and detail name/description/effects. The fixed
+  explanatory note starts with "Note: "; Close is below it. Errors are separate.
+- Added stable-ID list dragging with insertion guide, source shading and edge
+  scrolling. Saved array order also drives Add Effect Package menus. Filtering
+  inserts relative to visible entries while retaining hidden-entry relative order.
+  Escape, capture loss, outside drops, filter/revision changes, deactivation and
+  closing cancel pending gestures. Refresh/history retains selection by ID.
+- `EffectPackageLibrary.MoveBefore` uses existing atomic publication and separate
+  library history: one persisted step, no project changes or nested packages.
+  Invalid/no-op IDs do nothing; failed writes preserve disk/live order and history.
+  No schema version changes, dependencies, network or browser actions.
+- Updated README, architecture, testing guidance and Native AOT package smoke.
+
+### Verification
+
+- Full Release suite with native VST fixtures: **396 passed, 0 failed, 0 skipped**.
+  Added 18 cases covering layout/themes, saved ordering/history/no-ops, filtered
+  pointer moves, cancellation/capture/closing, edge scrolling, failed writes/error
+  presentation, menu refresh, selection/project isolation, and side-panel bounds,
+  synchronized columns, keyboard control and temporary-size restoration.
+- Reviewed manager screenshots in light/dark themes at 700/900/1200 logical pixels.
+- Solution and separate smoke formatting checks and diff whitespace checks passed.
+- Windows x64 desktop and plugin smoke Native AOT publishes passed without warnings.
+  Native VST2/VST3 window/editor/state/processing smoke and package manager
+  order/persistence/undo/note checks passed. Published scan helper passed all
+  3 native tests; desktop startup and normal close exited successfully with code 0.
+- No physical audio playback/capture was performed. Non-Windows/high-DPI physical
+  gesture acceptance remains manual. No commits or pushes created.
+
 ## 2026-12-02 — Effect Packages
 
 - Implemented the specification in `TODO.txt` without changing that file. Started
