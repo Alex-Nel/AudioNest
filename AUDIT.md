@@ -1013,6 +1013,51 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-03 — Inspector exact values, package spacing and plugin host padding
+
+- Implemented all five latest `TODO.txt` requirements without changing the file.
+  Started with a clean working tree; prior manager/panel changes were already present.
+- Package effect bodies now remove their horizontal inset so child dividers reach
+  the box's inner edges. Effect editors retain their own padding. Added 4 logical
+  pixels between collapse/enable controls and 6 between package actions/remove.
+- Added the AOT-safe `IEffectNumericParameter` / `EffectParameterValue` path for
+  all built-in effect numbers. Click/tab selects a unit-aware numeric entry:
+  dBFS converts to amplitude, percentages to stored fractions, and other units
+  remain unchanged. Exact typed values bypass slider tick rounding while retaining
+  existing bounds, finite-float storage, guarded edits and graph preparation.
+- Enter/blur applies one edit; Escape discards. Invalid Enter marks the field,
+  invalid blur restores its value, and current/invariant culture parsing rejects
+  non-finite/out-of-range text. Untouched focus does not change precise values.
+  External revisions, stale targets and detachment cancel pending text. Display
+  formatting retains extra precision where useful; slider stepping is unchanged.
+- Removed built-in explanatory footer paragraphs; package descriptions, plugin
+  availability/status and amplifier's numeric multiplier readout remain.
+- Plugin hosts now use matching 8-pixel top/side padding and a bold "Note: " prefix.
+  Footer spacing is 4 pixels, with hidden empty error space. Native host content
+  wraps the note to the actual interface width. Clearing the default fixed window
+  dimensions also eliminates the oversized gutters around smaller native UIs.
+  Generic plugin controls share the padding; Apply/Cancel/state behavior is unchanged.
+- Updated README, architecture, testing guidance and native plugin/package smoke.
+  No dependencies or schema versions changed; no app network/browser actions added.
+
+### Verification
+
+- Full Release suite with native fixtures: **437 passed, 0 failed, 0 skipped**,
+  no warnings/errors. Added 39 cases covering all built-in values at root/in
+  packages and clip/track scopes, exact/display-unit conversion, range/non-finite
+  guards, culture, click typing, Enter/blur/Escape, untouched focus, repeated entry,
+  stale edits, single-step history, divider geometry, header gaps and removed text.
+- Reviewed light/dark inspector screenshots at 200/310/520 logical pixels.
+  Solution and separate smoke formatting checks and diff whitespace checks passed.
+- Windows x64 desktop and smoke Native AOT publishes passed without warnings.
+  Native VST2/VST3 checks verify equal top/left/right padding, bold note, compact
+  footer, attachment, Apply/Cancel, state restore and processing. Package smoke
+  also verifies exact number entry in the detached editor under Native AOT.
+- All 3 native tests passed using the published scan helper. Published desktop
+  startup and normal close passed with exit code 0.
+- No physical audio playback/capture, commits or pushes. Other vendor interfaces,
+  platforms and DPI/monitor-transition acceptance remain manual.
+
 ## 2026-12-03 — Package manager headings and compact footer
 
 - Implemented the three additional `TODO.txt` points without modifying that file

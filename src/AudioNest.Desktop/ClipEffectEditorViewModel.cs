@@ -120,13 +120,23 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
 }
 
 /// <summary>Reusable one-parameter gesture handling, separate from the section contract.</summary>
-public abstract class SingleParameterEffectEditorViewModel : ClipEffectEditorViewModel
+public abstract class SingleParameterEffectEditorViewModel : ClipEffectEditorViewModel, IEffectNumericParameter
 {
     protected SingleParameterEffectEditorViewModel(MainViewModel owner, Guid clip, int index, EffectSpec spec, bool isTrack = false)
         : base(owner, clip, index, spec, isTrack) { }
     protected abstract double Minimum { get; }
     protected abstract double Maximum { get; }
     protected abstract double Step { get; }
+    protected virtual bool UsesDecibels => false;
+    public double EditValue => UsesDecibels ? 20 * Math.Log10(Value) : Value;
+    public double EditMinimum => UsesDecibels ? 20 * Math.Log10(Minimum) : Minimum;
+    public double EditMaximum => UsesDecibels ? 20 * Math.Log10(Maximum) : Maximum;
+    public object EditRevision => Description;
+    public void SetExactValue(double value)
+    {
+        if (!double.IsFinite(value) || value < EditMinimum || value > EditMaximum) return;
+        Set((spec, v) => spec with { Value = v }, (float)(UsesDecibels ? Math.Pow(10, value / 20) : value));
+    }
     public double Value
     {
         get => Current.Value;
@@ -149,7 +159,7 @@ public sealed class GainEffectEditorViewModel : SingleParameterEffectEditorViewM
     protected override double Minimum => 0;
     protected override double Maximum => 16;
     protected override double Step => 0.05;
-    public override string ValueText => $"{Value:0.00}×";
+    public override string ValueText => $"{Value:0.00####}×";
 }
 
 public sealed class LimiterEffectEditorViewModel : SingleParameterEffectEditorViewModel
@@ -164,7 +174,8 @@ public sealed class LimiterEffectEditorViewModel : SingleParameterEffectEditorVi
     protected override double Minimum => 0.01;
     protected override double Maximum => 1;
     protected override double Step => 0.01;
-    public override string ValueText => $"{20 * Math.Log10(Value):0.0} dBFS";
+    protected override bool UsesDecibels => true;
+    public override string ValueText => $"{20 * Math.Log10(Value):0.0###} dBFS";
 }
 
 /// <summary>Explicit, AOT-safe editor registration; pair new entries with typed XAML templates.</summary>
@@ -210,7 +221,8 @@ public sealed class PluginEffectEditorViewModel : ClipEffectEditorViewModel
 }
 
 public sealed class EffectParameterViewModel(ClipEffectEditorViewModel owner, string name, double minimum, double maximum,
-    double step, Func<EffectSpec, float> read, Func<EffectSpec, float, EffectSpec> write, Func<double, string> display) : INotifyPropertyChanged
+    double step, Func<EffectSpec, float> read, Func<EffectSpec, float, EffectSpec> write, Func<double, string> display,
+    double displayScale = 1) : IEffectNumericParameter
 {
     public string Name => name;
     public double Minimum => minimum;
@@ -226,14 +238,24 @@ public sealed class EffectParameterViewModel(ClipEffectEditorViewModel owner, st
         }
     }
     public string ValueText => display(Value);
+    public double EditValue => Value * displayScale;
+    public double EditMinimum => minimum * displayScale;
+    public double EditMaximum => maximum * displayScale;
+    public bool CanEdit => owner.CanEdit;
+    public object EditRevision => owner.Description;
+    public void SetExactValue(double value)
+    {
+        if (!double.IsFinite(value) || value < EditMinimum || value > EditMaximum) return;
+        owner.Set(write, (float)(value / displayScale));
+    }
     public void BeginAdjustment() => owner.BeginAdjustment();
     public void EndAdjustment() => owner.EndAdjustment();
     public event PropertyChangedEventHandler? PropertyChanged;
     public void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
     public static EffectParameterViewModel Release(ClipEffectEditorViewModel owner) =>
-        new(owner, "Release", 1, 2000, 1, s => s.ReleaseMs, (s, v) => s with { ReleaseMs = v }, v => $"{v:0} ms");
+        new(owner, "Release", 1, 2000, 1, s => s.ReleaseMs, (s, v) => s with { ReleaseMs = v }, v => $"{v:0.###} ms");
     public static EffectParameterViewModel Mix(ClipEffectEditorViewModel owner) =>
-        new(owner, "Wet mix", 0, 1, 0.01, s => s.Mix, (s, v) => s with { Mix = v }, v => $"{v:P0}");
+        new(owner, "Wet mix", 0, 1, 0.01, s => s.Mix, (s, v) => s with { Mix = v }, v => $"{v * 100:0.###}%", 100);
 }
 
 public sealed class CompressorEffectEditorViewModel : ClipEffectEditorViewModel
@@ -243,11 +265,11 @@ public sealed class CompressorEffectEditorViewModel : ClipEffectEditorViewModel
     {
         Parameters =
         [
-            new(this, "Threshold", -60, 0, 0.5, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0} dB"),
-            new(this, "Ratio", 1, 20, 0.1, s => s.Ratio, (s, v) => s with { Ratio = v }, v => $"{v:0.0}:1"),
-            new(this, "Attack", 0.1, 200, 0.1, s => s.AttackMs, (s, v) => s with { AttackMs = v }, v => $"{v:0.0} ms"),
+            new(this, "Threshold", -60, 0, 0.5, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0###} dB"),
+            new(this, "Ratio", 1, 20, 0.1, s => s.Ratio, (s, v) => s with { Ratio = v }, v => $"{v:0.0###}:1"),
+            new(this, "Attack", 0.1, 200, 0.1, s => s.AttackMs, (s, v) => s with { AttackMs = v }, v => $"{v:0.0###} ms"),
             EffectParameterViewModel.Release(this),
-            new(this, "Makeup", 0, 24, 0.5, s => s.MakeupDb, (s, v) => s with { MakeupDb = v }, v => $"{v:0.0} dB")
+            new(this, "Makeup", 0, 24, 0.5, s => s.MakeupDb, (s, v) => s with { MakeupDb = v }, v => $"{v:0.0###} dB")
         ];
     }
     public override string Name => "Compressor";
@@ -261,7 +283,8 @@ public sealed class NormalizerEffectEditorViewModel : SingleParameterEffectEdito
     protected override double Minimum => 0.01;
     protected override double Maximum => 1;
     protected override double Step => 0.01;
-    public override string ValueText => $"{20 * Math.Log10(Value):0.0} dBFS";
+    protected override bool UsesDecibels => true;
+    public override string ValueText => $"{20 * Math.Log10(Value):0.0###} dBFS";
 }
 
 public sealed class NoiseReductionEffectEditorViewModel : ClipEffectEditorViewModel
@@ -271,9 +294,9 @@ public sealed class NoiseReductionEffectEditorViewModel : ClipEffectEditorViewMo
     {
         Parameters =
         [
-            new(this, "Noise floor", -90, -10, 0.5, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0} dBFS"),
-            new(this, "Reduction", 0, 36, 0.5, s => s.ReductionDb, (s, v) => s with { ReductionDb = v }, v => $"{v:0.0} dB"),
-            new(this, "Attack", 0.1, 200, 0.1, s => s.AttackMs, (s, v) => s with { AttackMs = v }, v => $"{v:0.0} ms"),
+            new(this, "Noise floor", -90, -10, 0.5, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0###} dBFS"),
+            new(this, "Reduction", 0, 36, 0.5, s => s.ReductionDb, (s, v) => s with { ReductionDb = v }, v => $"{v:0.0###} dB"),
+            new(this, "Attack", 0.1, 200, 0.1, s => s.AttackMs, (s, v) => s with { AttackMs = v }, v => $"{v:0.0###} ms"),
             EffectParameterViewModel.Release(this)
         ];
     }
@@ -288,7 +311,7 @@ public sealed class AmplifierEffectEditorViewModel : SingleParameterEffectEditor
     protected override double Minimum => -60;
     protected override double Maximum => 36;
     protected override double Step => 0.5;
-    public override string ValueText => $"{Value:+0.0;-0.0;0.0} dB";
+    public override string ValueText => $"{Value:+0.0###;-0.0###;0.0} dB";
     public string MultiplierText => $"{Math.Pow(10, Value / 20):0.00}× amplitude";
 }
 
@@ -299,8 +322,8 @@ public sealed class ReverbEffectEditorViewModel : ClipEffectEditorViewModel
     {
         Parameters =
         [
-            new(this, "Decay", 0.2, 10, 0.1, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0} s"),
-            new(this, "Damping", 0, 0.95, 0.01, s => s.Damping, (s, v) => s with { Damping = v }, v => $"{v:P0}"),
+            new(this, "Decay", 0.2, 10, 0.1, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0###} s"),
+            new(this, "Damping", 0, 0.95, 0.01, s => s.Damping, (s, v) => s with { Damping = v }, v => $"{v * 100:0.###}%", 100),
             EffectParameterViewModel.Mix(this)
         ];
     }
@@ -314,8 +337,8 @@ public sealed class EchoEffectEditorViewModel : ClipEffectEditorViewModel
     {
         Parameters =
         [
-            new(this, "Delay", 10, 2000, 1, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0} ms"),
-            new(this, "Feedback", 0, 0.9, 0.01, s => s.Feedback, (s, v) => s with { Feedback = v }, v => $"{v:P0}"),
+            new(this, "Delay", 10, 2000, 1, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.###} ms"),
+            new(this, "Feedback", 0, 0.9, 0.01, s => s.Feedback, (s, v) => s with { Feedback = v }, v => $"{v * 100:0.###}%", 100),
             EffectParameterViewModel.Mix(this)
         ];
     }
@@ -329,8 +352,8 @@ public sealed class DistortionEffectEditorViewModel : ClipEffectEditorViewModel
     {
         Parameters =
         [
-            new(this, "Drive", 0, 36, 0.5, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0} dB"),
-            new(this, "Wet output", -36, 0, 0.5, s => s.OutputDb, (s, v) => s with { OutputDb = v }, v => $"{v:0.0} dB"),
+            new(this, "Drive", 0, 36, 0.5, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0###} dB"),
+            new(this, "Wet output", -36, 0, 0.5, s => s.OutputDb, (s, v) => s with { OutputDb = v }, v => $"{v:0.0###} dB"),
             EffectParameterViewModel.Mix(this)
         ];
     }

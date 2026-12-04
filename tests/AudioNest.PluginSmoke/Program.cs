@@ -2,6 +2,7 @@ using AudioNest.Desktop;
 using AudioNest.Plugins;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Interactivity;
 using Avalonia.Themes.Fluent;
@@ -51,9 +52,22 @@ public sealed class SmokeApplication : Avalonia.Application
                             await Task.Delay(400);
                             if (editor.TryGetPlatformHandle()?.Handle is not { } handle || handle == 0)
                                 throw new InvalidOperationException("Editor has no native window.");
+                            var note = editor.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "PluginEditorNote");
+                            if (note.Inlines?.FirstOrDefault() is not Run { Text: "Note: ", FontWeight: var weight } || weight != Avalonia.Media.FontWeight.Bold)
+                                throw new InvalidOperationException("Plugin host note is not clearly labeled.");
+                            var footer = editor.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "PluginEditorFooter");
+                            var status = editor.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "PluginEditorStatus");
+                            var cancel = editor.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Cancel"));
+                            var gap = cancel.TranslatePoint(default, footer)!.Value.Y - note.TranslatePoint(new Point(0, note.Bounds.Height), footer)!.Value.Y;
+                            if (status.IsVisible || Math.Abs(gap - 4) > 1)
+                                throw new InvalidOperationException("Plugin footer still reserves excess empty space.");
                             if (editor.GetVisualDescendants().OfType<NativeControlHost>().FirstOrDefault() is { } native)
                             {
                                 if (!native.TryUpdateNativeControlPosition()) throw new InvalidOperationException("Native editor did not attach.");
+                                var origin = native.TranslatePoint(default, editor)!.Value;
+                                var right = editor.ClientSize.Width - origin.X - native.Bounds.Width;
+                                if (Math.Abs(origin.X - 8) > 1 || Math.Abs(origin.Y - 8) > 1 || Math.Abs(right - 8) > 1)
+                                    throw new InvalidOperationException($"Native editor padding is uneven: {origin.X}, {origin.Y}, {right}.");
                             }
                             else
                             {

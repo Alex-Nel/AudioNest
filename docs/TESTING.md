@@ -47,6 +47,13 @@ boxed packages/description strips at narrow/wide widths in both themes, actual
 pointer transfers, cancellation/staleness, scope validation, bypass/device/history
 safety, failed-transfer preparation, preview cancellation and `.audiopack`/legacy
 round trips. New exports should show Audio package (`*.audiopack`) in the picker.
+`InspectorPrecisionTests` covers exact entry for every built-in parameter at root
+and in packages (clip/track scopes), display-unit conversion, culture, invalid
+entry, Enter/blur/Escape, no-op focus, repeated typing, stale edits and one-step
+history. It checks package inner-edge divider geometry, header gaps, removed
+descriptions and 26-pixel numeric fields in both themes at 200/310/520-pixel widths.
+Native smoke also checks equal plugin top/side padding, the bold host Note prefix,
+compact footer gap, and exact numeric editing in the detached package editor.
 
 ## Automated checks
 
