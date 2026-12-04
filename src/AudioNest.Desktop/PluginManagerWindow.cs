@@ -1,9 +1,12 @@
 using AudioNest.Plugins;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using PluginUI.Host.Catalog;
 
 namespace AudioNest.Desktop;
@@ -11,9 +14,16 @@ namespace AudioNest.Desktop;
 public sealed class PluginManagerWindow : Window
 {
     private readonly PluginRegistry _registry;
-    private readonly ListBox _list = new();
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _details = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly ListBox _list = new() { Name = "PluginList" };
+    private readonly TextBlock _status = new() { Name = "PluginManagerStatus", TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _details = new()
+    {
+        Name = "PluginManagerDetails",
+        TextWrapping = TextWrapping.Wrap,
+        LineHeight = 18,
+        MinHeight = 36,
+        Margin = new Thickness(0, 8, 0, 0)
+    };
     private readonly Button _toggle = new() { Content = "Enable / disable" };
     private readonly Button _remove = new() { Content = "Remove" };
     private readonly Button _cancel = new() { Content = "Cancel scan", IsVisible = false };
@@ -25,6 +35,39 @@ public sealed class PluginManagerWindow : Window
         Title = "Plugin manager";
         Width = 850; Height = 580; MinWidth = 620; MinHeight = 400;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ScrollViewer.SetHorizontalScrollBarVisibility(_list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
+        _list.ItemTemplate = new FuncDataTemplate<PluginRegistration>((entry, _) =>
+        {
+            var identity = new TextBlock
+            {
+                Text = entry is null ? "" : $"{entry.Description.Name} · {entry.Description.Format} · {entry.Description.Vendor}",
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            identity.Classes.Add("pluginIdentity");
+            var status = new TextBlock
+            {
+                Text = entry is null ? "" : ListStatus(entry),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            status.Classes.Add("pluginStatus");
+            var columns = new Grid { ColumnDefinitions = new ColumnDefinitions("*,140"), ColumnSpacing = 12 };
+            columns.Children.Add(identity); Grid.SetColumn(status, 1); columns.Children.Add(status);
+            var row = new Border { Child = columns, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(12, 8) };
+            row.Classes.Add("pluginListRow");
+            row[!Border.BorderBrushProperty] = new DynamicResourceExtension("EditorBorder");
+            return row;
+        });
+        _list.Styles.Add(new Style(x => x.OfType<ListBoxItem>())
+        {
+            Setters =
+            {
+                new Setter(PaddingProperty, new Thickness(0)),
+                new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch)
+            }
+        });
         var actions = new WrapPanel { Orientation = Orientation.Horizontal };
         void Button(string title, Func<Task> action)
         {
@@ -64,20 +107,19 @@ public sealed class PluginManagerWindow : Window
         var close = new Button { Content = "Close" };
         close.Click += (_, _) => Close();
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _toggle, _remove, _cancel, close } };
-        var grid = new Grid { Margin = new Thickness(18), RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto,Auto") };
-        grid.Children.Add(new TextBlock
+        var note = new TextBlock
         {
-            Text = "Plugins stay in their installed locations. Scans run in separate processes. Only same-architecture mono/stereo effects are enabled.",
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 12)
-        });
-        Grid.SetRow(actions, 1); grid.Children.Add(actions);
-        Grid.SetRow(_list, 2); grid.Children.Add(_list);
-        _details.Margin = new Thickness(0, 8);
-        Grid.SetRow(_details, 3); grid.Children.Add(_details);
-        _status.Margin = new Thickness(0, 8);
-        Grid.SetRow(_status, 4); grid.Children.Add(_status);
-        Grid.SetRow(bottom, 5); grid.Children.Add(bottom);
+            Name = "PluginManagerNote",
+            Text = "Plugins stay in their installed locations. Only compatible mono/stereo effects are enabled.",
+            TextWrapping = TextWrapping.Wrap
+        };
+        var footer = new StackPanel { Name = "PluginManagerFooter", Spacing = 6, Children = { _details, _status, note, bottom } };
+        var listBox = new Border { Name = "PluginListBox", Child = _list, BorderThickness = new Thickness(1) };
+        listBox[!Border.BorderBrushProperty] = new DynamicResourceExtension("EditorBorder");
+        var grid = new Grid { Margin = new Thickness(18), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+        grid.Children.Add(actions);
+        Grid.SetRow(listBox, 1); grid.Children.Add(listBox);
+        Grid.SetRow(footer, 2); grid.Children.Add(footer);
         Content = grid;
         _list.SelectionChanged += (_, _) => RefreshSelection();
         Closing += (_, e) =>
@@ -90,6 +132,9 @@ public sealed class PluginManagerWindow : Window
         Refresh();
         _status.Text = registry.LoadError ?? "Add plugin files, scan a folder, or scan standard installation folders. Remove only unregisters a plugin.";
     }
+    private static string ListStatus(PluginRegistration entry) =>
+        entry.Description.Status == PluginStatus.Failed ? "Scan failed" : !entry.Supported ? "Unsupported" :
+        !entry.Enabled ? "Disabled" : !entry.Available ? "Missing file" : "Enabled";
     private void Change(Action<PluginRegistration> action)
     {
         if (_scan is not null || _list.SelectedItem is not PluginRegistration entry) return;
@@ -110,7 +155,10 @@ public sealed class PluginManagerWindow : Window
         _toggle.IsEnabled = _scan is null && entry?.Supported == true;
         _toggle.Content = entry?.Enabled == true ? "Disable" : "Enable";
         _remove.IsEnabled = _scan is null && entry is not null;
-        _details.Text = entry is null ? "" : $"{entry.Description.Path}\n{entry.Status}";
+        // Keep the reserved location area stable for ordinary selections. Row
+        // status already covers enable/availability; retain only useful diagnostics.
+        _details.Text = entry is null ? "" : entry.Description.Path +
+            (entry.Description.Status == PluginStatus.Failed || !entry.Supported ? $"\n{entry.Status}" : "");
     }
     private async Task ScanAsync(IEnumerable<string> paths)
     {

@@ -434,6 +434,13 @@ libraries and future VST bridges must still be packaged and tested per RID.
 
 ## VST 2 / VST 3 preparation and editors
 
+App-wide `:is(Window)` styling provides a dynamic DialogBackground brush for
+code-created confirmations and derived XAML windows alike. It matches EditorPanel
+in dark mode and retains white in light mode; explicit main/editor surfaces keep
+their own brushes. Native system pickers and vendor plugin content remain OS/vendor
+owned. The package manager uses the shared dialog brush rather than its own dark
+background override.
+
 `AudioNest.Plugins` isolates PluginUI.Host / PluginUI.Host.Vst2 0.5.0 from the
 domain and live audio engine. These MIT packages implement native ABI calls with
 function pointers and AOT-safe host callbacks. There is no dynamic managed plugin
@@ -448,6 +455,17 @@ source-generated and atomically replaced. Successful rescans preserve disable
 choices and can relocate a plugin by format/class identity. Failed rescans retain
 identity and enable preference while preventing loading. Instruments, unsupported
 layouts, and incompatible architectures stay visible but cannot be enabled.
+
+Plugin-manager rows use a theme-aware bottom rule and separate identity/status
+columns, with wrapped identities and a bounded, right-aligned status column.
+Concise row statuses never replace full selected-row diagnostics. A thin outer
+border defines the list. The footer reserves at least two 18-pixel lines for the
+selected file location, with an 8-pixel top gap, even with no selection. Long paths
+and failure diagnostics can expand naturally. Enabled/disabled and ordinary
+availability statuses appear only in the list, not beneath the selected path.
+The footer orders location/diagnostics, scan/status guidance,
+installation/compatibility notes, then actions.
+The old top note and its implementation-detail sentence are absent from the UI.
 
 `EffectSpec.Plugin` holds format, class ID, display metadata and an immutable
 base64 state snapshot. Project files contain no executable path: only enabled,

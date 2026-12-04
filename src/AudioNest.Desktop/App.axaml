@@ -20,6 +20,7 @@
         <ResourceDictionary x:Key="Light">
           <SolidColorBrush x:Key="EditorBackground">#FFFFFF</SolidColorBrush>
           <SolidColorBrush x:Key="EditorPanel">#F5F5F5</SolidColorBrush>
+          <SolidColorBrush x:Key="DialogBackground">#FFFFFF</SolidColorBrush>
           <SolidColorBrush x:Key="EditorBorder">#D9D9D9</SolidColorBrush>
           <SolidColorBrush x:Key="InspectorDivider">#B5B8BC</SolidColorBrush>
           <SolidColorBrush x:Key="EffectHeaderBackground">#E5E7EA</SolidColorBrush>
@@ -31,6 +32,7 @@
         <ResourceDictionary x:Key="Dark">
           <SolidColorBrush x:Key="EditorBackground">#202124</SolidColorBrush>
           <SolidColorBrush x:Key="EditorPanel">#292A2D</SolidColorBrush>
+          <SolidColorBrush x:Key="DialogBackground">#292A2D</SolidColorBrush>
           <SolidColorBrush x:Key="EditorBorder">#45474B</SolidColorBrush>
           <SolidColorBrush x:Key="InspectorDivider">#686B72</SolidColorBrush>
           <SolidColorBrush x:Key="EffectHeaderBackground">#37393E</SolidColorBrush>
@@ -44,6 +46,11 @@
   </Application.Resources>
   <Application.Styles>
     <FluentTheme />
+    <!-- Cover both code-created dialogs and derived XAML windows. Explicit
+         editor surfaces (including the main window) retain their own brushes. -->
+    <Style Selector=":is(Window)">
+      <Setter Property="Background" Value="{DynamicResource DialogBackground}" />
+    </Style>
     <Style Selector="Button">
       <Setter Property="CornerRadius" Value="2" />
       <Setter Property="Padding" Value="10,5" />
