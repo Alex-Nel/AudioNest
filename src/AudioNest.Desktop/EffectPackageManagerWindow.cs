@@ -37,7 +37,7 @@ public sealed partial class EffectPackageManagerWindow : Window
         };
         Title = "Effect Packages"; Width = 900; Height = 600; MinWidth = 700; MinHeight = 380;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        this[!BackgroundProperty] = new DynamicResourceExtension("EditorBackground");
+        this[!BackgroundProperty] = new DynamicResourceExtension("DialogBackground");
         this[!ForegroundProperty] = new DynamicResourceExtension("EditorText");
         _list.ItemTemplate = new FuncDataTemplate<EffectPackageDefinition>((package, _) =>
         {

@@ -74,6 +74,8 @@ uses the selected track and playhead. Right-click paste/split uses the clicked t
   source limits and keeps at least one frame, even when snapping.
 - Dark mode is the startup default. Toggle **Tools → Dark mode** off for light mode.
   The light-mode clip canvas uses a soft gray background; track headers are unchanged.
+  App-owned dialogs share the inspector's gray background in dark mode; their
+  existing light backgrounds are retained. Native system file pickers use OS styling.
   Theme, mouse tool, and snapping preferences are session-local, not project edits.
 - The timeline fills the available viewport; the track headers stay pinned during
   horizontal scrolling and the ruler stays pinned during vertical scrolling.
@@ -331,6 +333,10 @@ is not yet implemented. No source audio is rewritten.
   Scanning is explicit, not a whole-disk search at startup.
 - Enable/disable or remove registrations in the manager. Removal never deletes
   plugin files. Registrations are stored in `%LOCALAPPDATA%\AudioNest\Plugins\plugins.json`.
+  The list has a thin outer border, row separators and a right-hand status column.
+  A reserved area below it shows the selected plugin's path without repeating its
+  enabled status; failure diagnostics remain available. Guidance and scan results
+  follow underneath.
   Failed scans, incompatible architectures, instruments, and unsupported channel
   layouts are listed with a reason. Each module is scanned in a separate process.
 - Plugins must be standalone VST effects compatible with the app's platform and

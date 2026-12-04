@@ -64,6 +64,14 @@ live theme changes, the effects frame and footer alignment at 400/560/900-pixel
 widths, immediate menu selection for every built-in, draft undo/redo/isolation,
 empty/refreshed/stale plugin choices, menu Escape, Save/Cancel and validation.
 Native AOT smoke adds real plugin-menu insertion and footer history checks.
+`DialogThemeAndPluginManagerTests` verifies shared dark/light dialog backgrounds,
+live theme changes and unchanged explicit main/editor surfaces. It opens real
+About/shortcuts and package/export confirmations as well as sample-rate/export,
+plugin/package managers and save-package dialogs. Plugin-manager cases cover
+separators, aligned status columns, long names, all availability states, selected
+diagnostics, framed-list geometry and reserved location space, no repeated enable
+status below the path, footer order, no-selection/empty states, toggle/remove and
+preservation of installed files/project metadata at 620/850/1100-pixel widths.
 
 ## Automated checks
 

@@ -1013,6 +1013,66 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-03 — Plugin-list frame and restored location reservation
+
+- Added a theme-aware one-pixel outer border around the plugin list.
+- Restored dedicated location space below the list: an 8-pixel top gap and at
+  least two 18-pixel lines, reserved even with no selection. Long file paths and
+  actual failure diagnostics can grow rather than clipping.
+- Normal selected entries now show only their file path below the list; enabled,
+  disabled and missing-file status stay in the right-hand row column. Failed and
+  unsupported entries retain useful diagnostic explanations.
+- Preserved all pre-existing uncommitted shared-theme/list changes. Updated
+  README, architecture/testing notes, UI regression checks and native smoke.
+- Full Release suite with native fixtures: **481 passed, 0 failed, 0 skipped**.
+  Updated cases verify the frame, restored reservation/top gap, ordinary-selection
+  stability, blank-but-reserved cleared/empty state, path-only enable/disable/
+  missing details, preserved errors and unchanged project/files at 620/850/1100 px.
+- Reviewed light/dark framed-list screenshots. Solution/smoke formatting and diff
+  whitespace checks passed. Desktop/smoke Windows Native AOT publishes and native
+  plugin/package smoke passed, including frame/path/reservation assertions.
+  All 3 published scan-helper tests and desktop startup/normal close passed
+  (exit code 0). No schema/dependency changes, physical audio I/O, commits or pushes.
+
+## 2026-12-03 — Shared dialog backgrounds and plugin-manager list/footer
+
+- Implemented the requested cross-dialog dark-mode and plugin-manager refinements.
+  Started with a clean working tree.
+- Added a shared dynamic DialogBackground resource and app-wide `:is(Window)`
+  background style covering derived XAML windows and code-created confirmations.
+  Dark mode matches the inspector's gray; light mode retains white backgrounds.
+  Explicit main/editor surfaces retain their own brushes. The package manager's
+  override now uses the same shared resource. Native system pickers and embedded
+  vendor interfaces remain OS/vendor styled.
+- Plugin rows now have theme-aware bottom dividers, a wrapped name/format/vendor
+  column and a bounded, right-aligned status column. Failed/unsupported/missing/
+  disabled/enabled states stay distinct; complete path/error diagnostics remain
+  available below the list when selected.
+- Removed empty selection-detail space and vertical margins between the list and
+  footer. The footer orders selected details, existing scan/status guidance, then
+  installation/compatibility guidance and actions. Moved the old top guidance to
+  that bottom note and removed its separate-process implementation sentence.
+  Scanning, cancellation, registration and installed files are otherwise unchanged.
+- Updated README, architecture/testing guidance and Native AOT smoke.
+
+### Verification
+
+- Full Release suite with native fixtures: **481 passed, 0 failed, 0 skipped**,
+  no warnings/errors. Added 8 cases spanning shared/live dark/light backgrounds,
+  plugin/package managers, sample-rate/export/save-package dialogs, generic and
+  actual package/export confirmations, About/shortcuts, and explicit surface
+  preservation. Plugin UI cases cover long names, all row states, aligned columns,
+  dividers, footer geometry/order, selection, toggle/remove and empty states.
+- Reviewed light/dark plugin-manager screenshots at 620/850/1100 logical pixels.
+  Formatting and diff whitespace checks passed.
+- Windows x64 desktop and smoke Native AOT publishes passed without warnings.
+  Native smoke verified the refined plugin rows/status/footer alongside existing
+  VST2/VST3 editor/state/processing and package-window flows. All 3 native tests
+  passed with the published scan helper; desktop startup/normal close exited 0.
+- No dependencies, schema changes, app network/browser actions, physical audio
+  playback/capture, commits or pushes. Vendor/non-Windows/high-DPI acceptance
+  remains manual.
+
 ## 2026-12-03 — Package editor theme, frame and immediate-add menus
 
 - Implemented the latest two `TODO.txt` points without modifying the file.

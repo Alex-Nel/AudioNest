@@ -95,6 +95,27 @@ public sealed class SmokeApplication : Avalonia.Application
                             throw new InvalidOperationException("Native processing did not apply the edited gain.");
                         Console.WriteLine($"{format}: native window, {(format == PluginFormat.Vst2 ? "attached editor" : "generic editor")}, Cancel/Apply, state restore, processing, disposal passed.");
                     }
+                    var manager = new PluginManagerWindow(registry);
+                    manager.Show(shell);
+                    await Task.Delay(150);
+                    var rows = manager.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("pluginListRow")).ToArray();
+                    var managerNote = manager.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "PluginManagerNote");
+                    if (rows.Length != registry.Entries.Count || rows.Any(r => r.BorderThickness.Bottom != 1 ||
+                            r.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Classes.Contains("pluginStatus")) != 1) ||
+                        managerNote.Text?.Contains("Scans run in separate processes", StringComparison.Ordinal) == true)
+                        throw new InvalidOperationException("Native plugin-manager rows/status/footer failed.");
+                    var managerFrame = manager.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PluginListBox");
+                    var managerDetails = manager.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "PluginManagerDetails");
+                    var managerList = manager.GetVisualDescendants().OfType<ListBox>().Single();
+                    var selectedPlugin = managerList.Items.OfType<PluginRegistration>().First(p => p.Available);
+                    managerList.SelectedItem = selectedPlugin;
+                    if (managerFrame.BorderThickness.Left != 1 || managerDetails.MinHeight != 36 ||
+                        !managerDetails.IsVisible || managerDetails.Text != selectedPlugin.Description.Path)
+                        throw new InvalidOperationException("Native plugin-manager frame/location reservation failed.");
+                    managerList.SelectedItem = null;
+                    if (!managerDetails.IsVisible || managerDetails.Text != "")
+                        throw new InvalidOperationException("Native plugin-manager cleared location reservation failed.");
+                    manager.Close();
                     await PackageSmoke.RunAsync(shell, directory, registry);
                     lifetime.Shutdown(0);
                 }
