@@ -82,8 +82,6 @@ public sealed class InspectorPrecisionTests
     [InlineData("-")]
     [InlineData("NaN")]
     [InlineData("Infinity")]
-    [InlineData("17")]
-    [InlineData("-0.1")]
     [InlineData("1,234.5")]
     public async Task InvalidExactEntryNeverChangesMetadataAndEscapeOrBlurDiscardsIt(string text)
     {
@@ -243,7 +241,7 @@ public sealed class InspectorPrecisionTests
         var container = window.GetVisualDescendants().OfType<Border>()
             .Single(b => b.Classes.Contains("effectContainer") && b.DataContext == group);
         var dividers = container.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("inspectorDivider")).ToArray();
-        Assert.Equal(group.Effects.Count, dividers.Length);
+        Assert.Equal(group.Effects.Count + 1, dividers.Length);
         Assert.All(dividers, divider =>
         {
             var left = divider.TranslatePoint(default, container)!.Value.X;
@@ -268,6 +266,80 @@ public sealed class InspectorPrecisionTests
         Assert.All(container.GetVisualDescendants().OfType<EffectParameterValue>(), field => Assert.Equal(26, field.Bounds.Height));
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts"); Directory.CreateDirectory(artifacts);
         using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"inspector-precision-{dark}-{width}.png"));
+        Close(vm, window);
+    }
+
+    [AvaloniaTheory]
+    [MemberData(nameof(BuiltIns))]
+    public async Task TypedValuesClampToEachParametersDisplayedBoundsWithOneUndoStep(EffectKind kind, bool packaged)
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend { DecodedFrames = 4800 };
+        using var vm = Create(backend, directory);
+        await Setup(vm, directory, packaged);
+        if (packaged)
+        {
+            var definition = new EffectPackageDefinition(Guid.NewGuid(), "Bounds", "",
+                ImmutableArray.Create(BuiltInEffects.Create(kind)));
+            vm.Packages.Save(definition); vm.AddPackage(definition);
+        }
+        else vm.AddEffect(kind);
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal, Height = 1200 };
+        window.Show(); Layout();
+        foreach (var field in window.GetVisualDescendants().OfType<EffectParameterValue>().ToArray())
+        {
+            var parameter = Assert.IsAssignableFrom<IEffectNumericParameter>(field.DataContext);
+            foreach (var lower in new[] { true, false })
+            {
+                var before = vm.Project;
+                var boundary = lower ? parameter.EditMinimum : parameter.EditMaximum;
+                window.FindControl<GridSplitter>("InspectorSplitter")!.Focus(); Layout();
+                field.Focus(); Layout();
+                field.Text = (boundary + (lower ? -1000 : 1000)).ToString(CultureInfo.InvariantCulture);
+                Enter(window);
+                Assert.InRange(Math.Abs(parameter.EditValue - boundary), 0, 0.001);
+                Assert.DoesNotContain("invalid", field.Classes);
+                Assert.Equal(parameter.ValueText, field.Text);
+                var after = vm.Project;
+                window.FindControl<GridSplitter>("InspectorSplitter")!.Focus(); Layout();
+                Assert.Same(after, vm.Project);
+                if (!ReferenceEquals(before, after))
+                {
+                    vm.Undo(); Assert.Same(before, vm.Project);
+                    vm.Redo(); Assert.Same(after, vm.Project);
+                    vm.Undo();
+                }
+            }
+        }
+        Close(vm, window);
+    }
+
+    [AvaloniaTheory]
+    [InlineData("escape")]
+    [InlineData("blur")]
+    [InlineData("enter")]
+    public async Task ExtremeFiniteEntryClampsOnlyWhenCommitted(string action)
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var vm = Create(backend, directory);
+        await Setup(vm, directory, false); vm.AddEffect(EffectKind.Gain);
+        var before = vm.Project;
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal }; window.Show(); Layout();
+        var field = window.GetVisualDescendants().OfType<EffectParameterValue>().Single();
+        field.Focus(); Layout(); field.Text = "1e300";
+        Assert.Same(before, vm.Project);
+        if (action == "escape") Escape(window);
+        else if (action == "enter") Enter(window);
+        else { window.FindControl<GridSplitter>("InspectorSplitter")!.Focus(); Layout(); }
+        Assert.DoesNotContain("invalid", field.Classes);
+        if (action == "escape") Assert.Same(before, vm.Project);
+        else
+        {
+            Assert.Equal(16, ((GainEffectEditorViewModel)field.DataContext!).Value);
+            Assert.Equal("16.00×", field.Text);
+            vm.Undo(); Assert.Same(before, vm.Project);
+        }
         Close(vm, window);
     }
 }

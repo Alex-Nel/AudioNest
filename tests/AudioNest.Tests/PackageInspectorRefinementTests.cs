@@ -195,6 +195,18 @@ public sealed class PackageInspectorRefinementTests
         Assert.True(source.IsReordering);
         Assert.Same(before, vm.Project);
         Assert.True(window.GetVisualDescendants().OfType<ClipInspectorView>().Single().FindControl<Border>("EffectDropIndicator")!.IsVisible);
+        var inspectorView = window.GetVisualDescendants().OfType<ClipInspectorView>().Single();
+        var indicator = inspectorView.FindControl<Border>("EffectDropIndicator")!;
+        var divider = mode switch
+        {
+            "out" => Part(window, vm.Inspector.Effects[0], "effectEndDivider"),
+            "between" => Part(window, second.Effects[0], "effectEndDivider"),
+            "reorder" => Part(window, first.Effects[1], "effectEndDivider"),
+            "collapsed" => Part(window, first, "effectEndDivider"),
+            _ => Part(window, first, "packageStartDivider")
+        };
+        Assert.Equal(divider.Bounds.Size, indicator.Bounds.Size);
+        Assert.Equal(divider.TranslatePoint(default, inspectorView), indicator.TranslatePoint(default, inspectorView));
         window.MouseUp(drop, MouseButton.Left); Layout();
         if (mode == "out") { Assert.Same(source, vm.Inspector.Effects[1]); Assert.Null(source.ParentPackageId); }
         else if (mode == "between") { Assert.Same(source, second.Effects[1]); Assert.Equal(second.Package.InstanceId, source.ParentPackageId); }

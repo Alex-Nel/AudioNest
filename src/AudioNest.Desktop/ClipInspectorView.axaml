@@ -42,7 +42,7 @@
         </StackPanel>
         </StackPanel>
         </Border>
-        <Border Classes="inspectorDivider" Margin="0,12,0,0" />
+        <Border Classes="inspectorDivider effectEndDivider" Margin="0,12,0,0" />
       </StackPanel>
     </DataTemplate>
   </UserControl.Resources>
@@ -136,6 +136,7 @@
   <UserControl.DataTemplates>
     <DataTemplate DataType="{x:Type local:PackageEffectEditorViewModel}" x:DataType="local:PackageEffectEditorViewModel">
       <StackPanel Spacing="8">
+        <Border Classes="inspectorDivider packageStartDivider" />
         <TextBlock Text="Drop effects here or use ⋯ to add an effect." IsVisible="{Binding !HasChildren}"
                    FontSize="11" TextWrapping="Wrap" Margin="8,4" Foreground="{DynamicResource EditorMuted}" />
         <ItemsControl Classes="packageEffects" ItemsSource="{Binding Effects}" ItemTemplate="{StaticResource EffectSectionTemplate}" MinHeight="24" />
@@ -267,14 +268,14 @@
         </StackPanel>
         <TextBlock Text="{Binding SelectionText}" TextWrapping="Wrap" LineHeight="18" FontSize="11" />
       </StackPanel>
-      <Border Classes="inspectorDivider" IsVisible="{Binding ShowProperties}" />
+      <Border x:Name="RootEffectsDivider" Classes="inspectorDivider" />
       <TextBlock Text="No effects. Use the Effects menu to add an effect."
                  IsVisible="{Binding !HasEffects}" TextWrapping="Wrap"
                  Foreground="{DynamicResource EditorMuted}" FontSize="12" Margin="12,0" />
       <ItemsControl x:Name="EffectSections" ItemsSource="{Binding Effects}" ItemTemplate="{StaticResource EffectSectionTemplate}" />
     </StackPanel>
   </ScrollViewer>
-  <Border x:Name="EffectDropIndicator" Height="3" Background="{DynamicResource EditorAccent}" IsVisible="False"
-          IsHitTestVisible="False" VerticalAlignment="Top" ZIndex="10" />
+  <Border x:Name="EffectDropIndicator" Background="{DynamicResource EditorAccent}" IsVisible="False"
+          IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top" ZIndex="10" />
   </Grid>
 </UserControl>

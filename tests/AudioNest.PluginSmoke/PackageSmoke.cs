@@ -62,6 +62,13 @@ internal static class PackageSmoke
             number.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
             if (Math.Abs(((GainEffectEditorViewModel)draft.Effects[0]).Value - 4.123) > 0.0001)
                 throw new InvalidOperationException("Native AOT exact numeric editor failed.");
+            edit.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Save package")).Focus();
+            number.Focus();
+            number.Text = "99";
+            number.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
+            if (((GainEffectEditorViewModel)draft.Effects[0]).Value != 16 ||
+                !inspector.FindControl<Border>("RootEffectsDivider")!.IsVisible)
+                throw new InvalidOperationException("Native AOT numeric clamping/draft start divider failed.");
             ((GainEffectEditorViewModel)draft.Effects[0]).Value = 4;
             edit.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Save package"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

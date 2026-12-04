@@ -131,10 +131,9 @@ public partial class ClipInspectorView : UserControl
             .ToArray();
         var roots = sections.Where(p => Editor(p).ParentPackageId is null).OrderBy(p => Editor(p).Index).ToArray();
         _destinationPackage = null;
-        double left = 8;
-        double guide;
         var candidates = roots;
         PackageEffectEditorViewModel? destination = null;
+        StackPanel? packageSection = null;
         if (!_dragged.IsPackage && Contains(_position))
         {
             foreach (var section in roots.Where(p => Editor(p) is PackageEffectEditorViewModel))
@@ -150,33 +149,41 @@ public partial class ClipInspectorView : UserControl
                 if (_position.X < bounds.Left + 24 || _position.X > bounds.Right ||
                     (!insideHeader && !insideBody)) continue;
                 destination = package;
+                packageSection = section;
                 _destinationPackage = package.Package.InstanceId;
                 _dropPackageBorder = container;
                 _dropPackageBorder.Classes.Add("dropTarget");
-                left = bounds.Left + 12;
                 candidates = sections.Where(p => Editor(p).ParentPackageId == _destinationPackage)
                     .OrderBy(p => Editor(p).Index).ToArray();
                 break;
             }
         }
         _destination = destination is { IsExpanded: false } ? destination.Effects.Count : candidates.Length;
-        guide = candidates.Length > 0 ? InView(candidates[^1]).Bottom - 3 :
-            destination is not null ? InView(Part(roots.Single(p => Editor(p) == destination), "effectHeader")).Bottom : 0;
         if (destination is not { IsExpanded: false })
             foreach (var section in candidates)
             {
                 var header = InView(Part(section, "effectHeader"));
                 if (_position.Y >= header.Center.Y) continue;
                 _destination = Editor(section).Index;
-                guide = InView(section).Top - 3;
                 break;
             }
         var finalIndex = _destinationPackage == _dragged.ParentPackageId && _destination > _dragged.Index
             ? _destination - 1 : _destination;
         var changes = _destinationPackage != _dragged.ParentPackageId || finalIndex != _dragged.Index;
-        EffectDropIndicator.IsVisible = changes && Contains(_position);
+        // Each boundary is represented by an existing divider, not a header edge.
+        // A collapsed package keeps its internals hidden, so use its outer end
+        // divider plus the membership border highlight for an append.
+        var divider = destination is { IsExpanded: false } ? Part(packageSection!, "effectEndDivider") :
+            _destination > 0 ? Part(candidates[_destination - 1], "effectEndDivider") :
+            destination is not null ? Part(packageSection!, "packageStartDivider") : RootEffectsDivider;
+        var boundsInView = InView(divider);
+        var viewport = new Rect(InspectorScroll.TranslatePoint(default, this)!.Value, InspectorScroll.Viewport);
+        var visible = boundsInView.Intersect(viewport).Intersect(new Rect(Bounds.Size));
+        EffectDropIndicator.IsVisible = changes && Contains(_position) && visible.Width > 0 && visible.Height > 0;
         if (!changes) ClearPackageHighlight();
-        EffectDropIndicator.Margin = new Thickness(left, Math.Clamp(guide, 0, Math.Max(0, Bounds.Height - 3)), 8, 0);
+        EffectDropIndicator.Margin = new Thickness(visible.X, visible.Y, 0, 0);
+        EffectDropIndicator.Width = Math.Max(0, visible.Width);
+        EffectDropIndicator.Height = Math.Max(0, visible.Height);
     }
     private static ClipEffectEditorViewModel Editor(Control section) => (ClipEffectEditorViewModel)section.DataContext!;
     private static Border Part(Control section, string part) => section.GetVisualDescendants().OfType<Border>()

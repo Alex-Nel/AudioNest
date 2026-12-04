@@ -174,7 +174,9 @@ Ceilings/normalization convert dBFS to amplitude; percentage parameters scale
 remain bounded finite floats in the existing schema.
 Click/keyboard focus selects the numeric value. Enter or blur commits one guarded
 edit; Escape cancels. Current/invariant-culture numeric parsing rejects units,
-thousands separators, non-finite and out-of-range text. Untouched focus does not
+thousands separators and non-finite text. Finite out-of-range entries clamp in the
+displayed units before conversion on Enter/blur; exact model setters still guard
+their bounds. Untouched focus does not
 round stored values into a new history entry. Invalid Enter shows a local error;
 invalid blur restores the actual value. Record/target changes and detachment cancel
 stale text; event subscriptions are removed with the view.
@@ -523,8 +525,13 @@ leaf record; outer commands also guard wrapper identity.
 
 Header dragging computes insertion boundaries in either the root or a package.
 Package interiors and the middle of a collapsed header accept leaves; the gutter
-and header edges target root slots. The insertion line is indented for children,
-and the target package border highlights. Empty packages accept drops. Groups stay
+and header edges target root slots. The guide covers the actual destination
+divider's bounds, clipped to the scroll viewport, rather than floating at header
+edges. The root and each package have a start divider, including property-free
+draft inspectors; subsequent boundaries use each section's end divider.
+The target package border also highlights. Collapsed packages use their visible
+outer end divider for appending without expanding their hidden contents.
+Empty packages accept drops. Groups stay
 top-level. `EffectChainMoves.Move` performs source removal and destination insertion
 as one immutable operation, resolving shifted root packages by scoped ID. Invalid,
 stale and no-op moves return the original chain; graph preparation still precedes
