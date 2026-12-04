@@ -1013,6 +1013,15 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-03 — Right-align plugin-manager footer buttons
+
+- Right-aligned the Enable/Disable, Remove and Close button group, preserving
+  order, spacing and the temporary Cancel scan action.
+- Added right-edge alignment checks at 620/850/1100 logical pixels in both themes.
+  All 8 targeted dialog/plugin-manager tests and formatting/whitespace checks pass.
+- Updated the Windows x64 Native AOT desktop build successfully, without warnings.
+  No behavior, schema, dependency, commit or push changes.
+
 ## 2026-12-03 — Plugin-list frame and restored location reservation
 
 - Added a theme-aware one-pixel outer border around the plugin list.

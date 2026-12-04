@@ -464,7 +464,7 @@ selected file location, with an 8-pixel top gap, even with no selection. Long pa
 and failure diagnostics can expand naturally. Enabled/disabled and ordinary
 availability statuses appear only in the list, not beneath the selected path.
 The footer orders location/diagnostics, scan/status guidance,
-installation/compatibility notes, then actions.
+installation/compatibility notes, then right-aligned actions.
 The old top note and its implementation-detail sentence are absent from the UI.
 
 `EffectSpec.Plugin` holds format, class ID, display metadata and an immutable

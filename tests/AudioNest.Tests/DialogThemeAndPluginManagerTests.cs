@@ -175,6 +175,11 @@ public sealed class DialogThemeAndPluginManagerTests
         var details = Named<TextBlock>(manager, "PluginManagerDetails");
         var status = Named<TextBlock>(manager, "PluginManagerStatus");
         var note = Named<TextBlock>(manager, "PluginManagerNote");
+        var close = manager.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Close"));
+        var buttons = Assert.IsType<StackPanel>(close.Parent);
+        Assert.Equal(Avalonia.Layout.HorizontalAlignment.Right, buttons.HorizontalAlignment);
+        Assert.Equal(frame.TranslatePoint(new Point(frame.Bounds.Width, 0), manager)!.Value.X,
+            close.TranslatePoint(new Point(close.Bounds.Width, 0), manager)!.Value.X, 2);
         Assert.Equal(new Thickness(1), frame.BorderThickness);
         Assert.Same(list, frame.Child);
         Assert.True(details.IsVisible);
