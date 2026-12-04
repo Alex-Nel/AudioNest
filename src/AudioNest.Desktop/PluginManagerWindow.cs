@@ -106,7 +106,7 @@ public sealed class PluginManagerWindow : Window
         _cancel.Click += (_, _) => { _scan?.Cancel(); _status.Text = "Cancelling after the current module finishes…"; };
         var close = new Button { Content = "Close" };
         close.Click += (_, _) => Close();
-        var bottom = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _toggle, _remove, _cancel, close } };
+        var bottom = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _toggle, _remove, _cancel, close } };
         var note = new TextBlock
         {
             Name = "PluginManagerNote",
