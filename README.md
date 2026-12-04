@@ -79,6 +79,11 @@ uses the selected track and playhead. Right-click paste/split uses the clicked t
   Theme, mouse tool, and snapping preferences are session-local, not project edits.
 - The timeline fills the available viewport; the track headers stay pinned during
   horizontal scrolling and the ruler stays pinned during vertical scrolling.
+  Clips have a subtly darker title strip with a thin separator above the waveform;
+  the label sits near its top edge in both themes and selection states.
+  The visible gaps above and below clips match across stacked tracks.
+  Waveforms stay within the body below that strip, even for over-full-scale peaks;
+  visual clipping does not change the underlying audio.
   Below 1100 px window width, the inspector hides to give the timeline room.
   Timeline editing/effects remain available through the menus. At wider sizes, drag its left
    divider to resize it (200–1200 px, subject to available space); that width is retained during the session.

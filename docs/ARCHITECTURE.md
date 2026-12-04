@@ -96,6 +96,19 @@ until release without a drag, so Shift-drag preserves the anchor/group.
 Ruler/clip horizontal scroll offsets are synchronized; vertical track scrolling
 moves headers and clips together. Timeline extents grow from the viewport rather
 than a fixed minimum width. Clip drawing is limited to its effective viewport.
+Clip rendering uses a 24-logical-pixel title band with separate dark/light and
+selected/unselected brushes, a one-pixel rule, and a four-pixel label top inset.
+Live recording drafts share the same header treatment. Outer selection borders,
+waveform placement, viewport clipping and move/trim hit regions are unchanged.
+Waveform drawing additionally clips to an inset body rectangle below the header
+separator and inside the outer border, for stored clips and live recording.
+Peak-column endpoints are bounded before drawing so extreme finite sample values
+cannot create huge primitives or paint over titles/borders. This is display-only;
+sample data, normal waveform scale and audio processing remain unchanged.
+Shared clip bounds use a 6-pixel top inset and 8-pixel bottom inset to compensate
+for the track separator's two antialiased raster rows, yielding equal visible
+clear gaps. Stored clips, recording drafts, drag outlines and vertical hit testing
+all use these bounds.
 
 Panel widths remain session-only: inspector 200–1200 logical pixels, track
 controls 200–1000, constrained by available window space. A minimum 440-pixel

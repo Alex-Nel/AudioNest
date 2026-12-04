@@ -75,6 +75,16 @@ preservation of installed files/project metadata at 620/850/1100-pixel widths.
 
 ## Automated checks
 
+`ClipHeaderVisualTests` samples rendered pixels for the darker title band,
+separator and upper label placement in both themes/selection states at default
+and expanded track heights. It also checks header click/drag selection, unchanged
+playhead and single-step movement undo; screenshots are under `ui-artifacts/`.
+Over-full-scale cases exercise extreme positive/negative stored samples and loud
+live recording peaks in both themes and at different track heights, checking that
+title/separator/bottom-border pixels are preserved while body waveforms remain visible.
+Stacked-track cases measure equal clear top/bottom gaps in both themes and
+selection states at multiple row heights, plus top-edge and bottom-gap hit testing.
+
 ```sh
 dotnet test AudioNest.sln -c Release
 ```

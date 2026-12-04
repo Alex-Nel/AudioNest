@@ -11,6 +11,13 @@ namespace AudioNest.Desktop;
 /// <summary>Clip-only canvas. Ruler gestures and track controls are separate hit-test surfaces.</summary>
 public sealed class TimelineControl : Control
 {
+    private const double ClipHeaderHeight = 24;
+    // The track separator occupies the last two raster rows. Compensate at
+    // the top so the visible clear gap on either side of that line matches.
+    private const double ClipTopInset = 6;
+    private const double ClipBottomInset = 8;
+    private static Rect ClipBounds(double x, double top, double width, double trackHeight) =>
+        new(x, top + ClipTopInset, Math.Max(2, width), trackHeight - ClipTopInset - ClipBottomInset);
     private MainViewModel? _vm;
     private AudioClip? _dragClip;
     private Point _press;
@@ -52,8 +59,8 @@ public sealed class TimelineControl : Control
     {
         if (_vm is null || point.Y < 0) return null;
         var row = _vm.TrackIndexAt(point.Y);
-        if (row < 0 || point.Y - _vm.TrackTop(row) < 8 ||
-            point.Y - _vm.TrackTop(row) > _vm.TrackHeight(_vm.Project.Tracks[row].Id) - 8)
+        if (row < 0 || point.Y - _vm.TrackTop(row) < ClipTopInset ||
+            point.Y - _vm.TrackTop(row) >= _vm.TrackHeight(_vm.Project.Tracks[row].Id) - ClipBottomInset)
             return null;
         var clips = _vm.Project.Tracks[row].Clips;
         // Prefer the visible interior so a neighboring clip's resize halo cannot
@@ -106,12 +113,13 @@ public sealed class TimelineControl : Control
             {
                 var clip = trim is { } preview && _dragClip?.Id == original.Id
                     ? vm.PreviewTrim(original, preview.Frame, _gesture == Gesture.TrimStart) : original;
-                var rect = new Rect(X(clip.Start), top + 8, Math.Max(2, X(clip.End) - X(clip.Start)), height - 16);
+                var rect = ClipBounds(X(clip.Start), top, X(clip.End) - X(clip.Start), height);
                 if (!rect.Intersects(visible)) continue;
                 using (context.PushClip(rect))
                 {
                     var selected = vm.IsClipSelected(clip.Id);
                     context.FillRectangle(selected ? palette.ClipSelected : palette.Clip, rect);
+                    DrawClipHeader(context, rect, palette, selected);
                     context.DrawRectangle(new Pen(selected ? palette.Accent : palette.Grid, selected ? 2 : 1), rect.Deflate(0.5));
                     if (selected && !clip.Locked && vm.IsSelectionTool && rect.Width >= 12)
                     {
@@ -123,22 +131,25 @@ public sealed class TimelineControl : Control
                     if (clip.Muted) label += "  · MUTED";
                     if (clip.Locked) label += "  · LOCKED";
                     if (clip.Effects.Any(e => e.Kind == EffectKind.HardLimiter)) label += "  · LIM";
-                    Text(context, label, new Point(Math.Max(rect.X + 8, visible.Left + 8), rect.Y + 8), palette.Text, 11);
+                    Text(context, label, new Point(Math.Max(rect.X + 8, visible.Left + 8), rect.Y + 4), palette.Text, 11);
                     var buffer = vm.Buffer(clip.AssetId);
                     var pen = new Pen(palette.Wave, 1);
                     var center = rect.Y + 30 + (rect.Height - 30) / 2;
                     var amplitude = Math.Max(8, (rect.Height - 44) / 2);
+                    var waveform = WaveformBounds(rect);
                     var firstPixel = Math.Max(0, (int)(visible.Left - rect.X));
                     var lastPixel = Math.Min(rect.Width, visible.Right - rect.X);
-                    for (var pixel = firstPixel; pixel < lastPixel; pixel += 2)
+                    using (context.PushClip(waveform))
                     {
-                        var from = clip.SourceOffset + (long)(pixel / rect.Width * clip.Length);
-                        var to = Math.Min(clip.SourceOffset + clip.Length,
-                            clip.SourceOffset + (long)((pixel + 2) / rect.Width * clip.Length) + 1);
-                        var peak = buffer.Peak(from, to, track.Layout == TrackChannelLayout.Mono);
-                        var x = rect.X + pixel;
-                        context.DrawLine(pen, new Point(x, center - peak.Maximum * amplitude),
-                            new Point(x, center - peak.Minimum * amplitude + 1));
+                        for (var pixel = firstPixel; pixel < lastPixel; pixel += 2)
+                        {
+                            var from = clip.SourceOffset + (long)(pixel / rect.Width * clip.Length);
+                            var to = Math.Min(clip.SourceOffset + clip.Length,
+                                clip.SourceOffset + (long)((pixel + 2) / rect.Width * clip.Length) + 1);
+                            var peak = buffer.Peak(from, to, track.Layout == TrackChannelLayout.Mono);
+                            var x = rect.X + pixel;
+                            DrawWaveformColumn(context, pen, waveform, x, center, amplitude, peak.Minimum, peak.Maximum);
+                        }
                     }
                 }
             }
@@ -156,35 +167,57 @@ public sealed class TimelineControl : Control
             for (var i = 0; i < moved.Tracks.Length; i++)
                 foreach (var clip in moved.Tracks[i].Clips.Where(c => vm.IsClipSelected(c.Id)))
                     context.DrawRectangle(new Pen(palette.Accent, 2),
-                        new Rect(X(clip.Start), vm.TrackTop(i) + 8, Math.Max(2, X(clip.Length)), vm.TrackHeight(moved.Tracks[i].Id) - 16));
+                        ClipBounds(X(clip.Start), vm.TrackTop(i), X(clip.Length), vm.TrackHeight(moved.Tracks[i].Id)));
             if (snap.Target is { } target)
                 context.DrawLine(new Pen(palette.Accent, 1), new Point(X(target), 0), new Point(X(target), Bounds.Height));
         }
     }
     private int TargetRow(double y) => y < 0 ? 0 : _vm!.TrackIndexAt(y) is var row && row >= 0 ? row : _vm!.Project.Tracks.Length - 1;
+    private static void DrawClipHeader(DrawingContext context, Rect rect, TimelinePalette palette, bool selected)
+    {
+        context.FillRectangle(selected ? palette.ClipHeaderSelected : palette.ClipHeader,
+            new Rect(rect.X, rect.Y, rect.Width, Math.Min(ClipHeaderHeight, rect.Height)));
+        var y = rect.Y + ClipHeaderHeight - 0.5;
+        context.DrawLine(new Pen(palette.Grid, 1), new Point(rect.Left, y), new Point(rect.Right, y));
+    }
+    private static Rect WaveformBounds(Rect clip) => new(clip.Left + 2, clip.Top + ClipHeaderHeight + 1,
+        Math.Max(0, clip.Width - 4), Math.Max(0, clip.Height - ClipHeaderHeight - 3));
+    private static void DrawWaveformColumn(DrawingContext context, Pen pen, Rect bounds, double x, double center,
+        double amplitude, float minimum, float maximum)
+    {
+        // Bound coordinates too: over-full-scale peaks must never produce huge
+        // drawing primitives. The clip also contains stroke caps/antialiasing.
+        context.DrawLine(pen, new Point(x, Math.Clamp(center - maximum * amplitude, bounds.Top, bounds.Bottom)),
+            new Point(x, Math.Clamp(center - minimum * amplitude + 1, bounds.Top, bounds.Bottom)));
+    }
     private void DrawRecording(DrawingContext context, MainViewModel vm, TimelinePalette palette, Rect visible)
     {
         var snapshot = vm.LiveRecording;
         var row = vm.TrackIndex(vm.RecordingTrackId);
         if (snapshot is null || row < 0) return;
-        var rect = new Rect(X(vm.RecordingStart), vm.TrackTop(row) + 8, Math.Max(2, X(snapshot.Frames)), vm.TrackHeight(vm.RecordingTrackId) - 16);
+        var rect = ClipBounds(X(vm.RecordingStart), vm.TrackTop(row), X(snapshot.Frames), vm.TrackHeight(vm.RecordingTrackId));
         if (!rect.Intersects(visible)) return;
         using (context.PushClip(rect))
         {
             context.FillRectangle(palette.ClipSelected, rect);
+            DrawClipHeader(context, rect, palette, selected: true);
             context.DrawRectangle(new Pen(Brushes.IndianRed, 2), rect.Deflate(0.5));
-            Text(context, "● Recording…", new Point(Math.Max(rect.X + 8, visible.Left + 8), rect.Y + 8), palette.Text, 11);
+            Text(context, "● Recording…", new Point(Math.Max(rect.X + 8, visible.Left + 8), rect.Y + 4), palette.Text, 11);
             var center = rect.Y + 30 + (rect.Height - 30) / 2;
             var amplitude = Math.Max(8, (rect.Height - 44) / 2);
-            for (var pixel = Math.Max(0, (int)(visible.Left - rect.Left)); pixel < Math.Min(rect.Width, visible.Right - rect.Left); pixel += 2)
+            var waveform = WaveformBounds(rect);
+            var pen = new Pen(palette.Wave, 1);
+            using (context.PushClip(waveform))
             {
-                var from = (int)(pixel / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak);
-                var to = (int)((pixel + 2) / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak) + 1;
-                var min = 0f; var max = 0f;
-                for (var i = from; i < Math.Min(to, snapshot.Peaks.Length); i++)
-                { min = Math.Min(min, snapshot.Peaks[i].Minimum); max = Math.Max(max, snapshot.Peaks[i].Maximum); }
-                context.DrawLine(new Pen(palette.Wave, 1), new Point(rect.X + pixel, center - max * amplitude),
-                    new Point(rect.X + pixel, center - min * amplitude + 1));
+                for (var pixel = Math.Max(0, (int)(visible.Left - rect.Left)); pixel < Math.Min(rect.Width, visible.Right - rect.Left); pixel += 2)
+                {
+                    var from = (int)(pixel / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak);
+                    var to = (int)((pixel + 2) / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak) + 1;
+                    var min = 0f; var max = 0f;
+                    for (var i = from; i < Math.Min(to, snapshot.Peaks.Length); i++)
+                    { min = Math.Min(min, snapshot.Peaks[i].Minimum); max = Math.Max(max, snapshot.Peaks[i].Maximum); }
+                    DrawWaveformColumn(context, pen, waveform, rect.X + pixel, center, amplitude, min, max);
+                }
             }
         }
     }
