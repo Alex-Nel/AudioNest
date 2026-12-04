@@ -54,6 +54,11 @@ history. It checks package inner-edge divider geometry, header gaps, removed
 descriptions and 26-pixel numeric fields in both themes at 200/310/520-pixel widths.
 Native smoke also checks equal plugin top/side padding, the bold host Note prefix,
 compact footer gap, and exact numeric editing in the detached package editor.
+Inspector drag tests verify the hint exactly covers the destination divider for
+root and package top/middle/bottom boundaries, empty/collapsed groups and transfers.
+`InspectorDividerBehaviorTests` also drops directly on the dividers. Typed-value
+tests check finite range clamping on Enter/blur for every built-in parameter,
+extreme finite input, unit conversion, cancellation and one-step undo/redo.
 
 ## Automated checks
 

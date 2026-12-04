@@ -145,8 +145,9 @@ uses the selected track and playhead. Right-click paste/split uses the clicked t
 - **Click a built-in effect's displayed number** to type an exact value in the
   shown units: amplitude multiplier, dB/dBFS, milliseconds/seconds, ratio, or percent.
   Type just the number (e.g. `-6` for −6 dBFS or `33.3` for 33.3%).
-  Enter or leaving the field commits one undoable edit; Escape cancels. Invalid,
-  non-finite and out-of-range input cannot change the project. Typed values are
+  Enter or leaving the field commits one undoable edit; Escape cancels. Finite
+  values outside the allowed range clamp to its nearest limit. Invalid/non-finite
+  input cannot change the project. Typed values are
   not rounded to slider ticks; sliders retain their normal stepped behavior.
   The short explanatory paragraphs have been removed from built-in sections.
 - Effects start **expanded**. Click their header arrow to hide/show the properties;
@@ -154,7 +155,7 @@ uses the selected track and playhead. Right-click paste/split uses the clicked t
   per target/effect through edits, reordering, selection changes, and undo/redo.
   It does not dirty the project and resets on New/Open.
 - **Drag an effect header** to change processing order within its clip/track.
-  A line marks the insertion point; long inspectors scroll when dragged near an
+  The destination divider turns blue; long inspectors scroll when dragged near an
   edge. Dropping commits one undoable change and updates live audio without
   stopping playback. Arrow/remove buttons and property controls do not start
   reordering. Escape, capture loss, dropping outside the inspector, or changing
@@ -279,8 +280,10 @@ is not yet implemented. No source audio is rewritten.
   Packages have a visible container and a smaller description strip beneath the
   main header. All enable/bypass controls stay in their headers when collapsed.
 - **Drag effect headers** to reorder within packages or move effects into/out of
-  them, including between packages. An indented insertion line and highlighted box
-  indicate an inside-package drop. The middle of a collapsed package header accepts
+  them, including between packages. The destination divider and package border
+  highlight for an inside-package drop. Packages have a start divider below their
+  description, matching the root chain's divider below Global properties.
+  The middle of a collapsed package header accepts
   effects at its end. Use a package's left gutter or header top/bottom edge to drop
   outside it. Drag the package header to move the whole group; groups cannot nest.
   Each move is one undoable edit and retains settings, individual bypass and

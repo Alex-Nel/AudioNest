@@ -1013,6 +1013,40 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-03 — Divider-aligned drag hints and typed-value clamping
+
+- Implemented both latest `TODO.txt` points, leaving that file unchanged.
+- Drag hints now cover the exact destination divider bounds at root/package
+  boundaries instead of floating along header edges. Added a start divider below
+  package descriptions, also present in empty packages. The root start divider is
+  available in property-free draft inspectors as well as below Global properties.
+- Root/package top, middle and bottom positions use the same boundary resolution
+  as the committed move. Package border highlighting remains. Collapsed packages
+  append using their visible outer end divider without opening their contents.
+  Hint bounds are clipped to the scroll viewport, not pinned to its edges when
+  their divider is offscreen. Drag cancellation, history and membership are unchanged.
+- Finite typed values outside a parameter's range now clamp to the nearest limit
+  in displayed units before conversion and commit on Enter/blur. Nonnumeric and
+  non-finite input remains invalid; Escape/stale-edit/no-op guards remain intact.
+  Direct model setters retain validation. Each applied clamp is one undoable edit.
+- Updated README, architecture/testing guidance and Native AOT smoke.
+
+### Verification
+
+- Full Release suite with native fixtures: **464 passed, 0 failed, 0 skipped**,
+  no warnings/errors. Added 29 cases (replacing 2 old range-rejection cases) for
+  divider drops and clamping of every built-in parameter in clip/track/root/package
+  scopes, plus extreme finite values, Escape and blur. Existing 20 root/package
+  pointer cases now assert exact divider/guide coordinates and dimensions.
+- Reviewed divider-guide and package-start screenshots in both themes, including
+  200/310/520-pixel inspector geometry. Formatting and diff whitespace checks passed.
+- Desktop/smoke Windows Native AOT publishes passed without warnings. Native
+  VST2/VST3 window/state/processing and package smoke passed, including numeric
+  clamping and the property-free draft's start divider. All 3 published scan-helper
+  tests and desktop startup/normal close passed (exit code 0).
+- No dependencies, project/library schema changes, physical playback/capture,
+  commits or pushes. Non-Windows/vendor/high-DPI gesture acceptance remains manual.
+
 ## 2026-12-03 — Inspector exact values, package spacing and plugin host padding
 
 - Implemented all five latest `TODO.txt` requirements without changing the file.

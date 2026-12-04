@@ -100,15 +100,14 @@ public sealed class EffectParameterValue : TextBox
         if (Text == _initialText) { Cancel(); return; }
         const NumberStyles style = NumberStyles.Float;
         if (!(double.TryParse(Text, style, CultureInfo.CurrentCulture, out var value) ||
-            double.TryParse(Text, style, CultureInfo.InvariantCulture, out value)) || !double.IsFinite(value) ||
-            value < _parameter.EditMinimum || value > _parameter.EditMaximum)
+            double.TryParse(Text, style, CultureInfo.InvariantCulture, out value)) || !double.IsFinite(value))
         {
             Classes.Add("invalid");
             ToolTip.SetTip(this, $"Enter a number from {_parameter.EditMinimum:0.########} to {_parameter.EditMaximum:0.########}.");
             return;
         }
         _committing = true;
-        try { _parameter.SetExactValue(value); }
+        try { _parameter.SetExactValue(Math.Clamp(value, _parameter.EditMinimum, _parameter.EditMaximum)); }
         finally { _committing = false; Cancel(); }
     }
     private void Cancel()

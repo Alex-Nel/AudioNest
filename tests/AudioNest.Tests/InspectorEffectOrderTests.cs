@@ -182,6 +182,11 @@ public sealed class InspectorEffectOrderTests
         Assert.Same(before, vm.Project);
         Assert.True(editors[from].IsReordering);
         Assert.True(Inspector(window).FindControl<Border>("EffectDropIndicator")!.IsVisible);
+        var divider = upward ? Inspector(window).FindControl<Border>("RootEffectsDivider")! :
+            window.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("effectEndDivider") && b.DataContext == editors[to]);
+        Assert.Equal(divider.Bounds.Size, Inspector(window).FindControl<Border>("EffectDropIndicator")!.Bounds.Size);
+        Assert.Equal(divider.TranslatePoint(default, Inspector(window)),
+            Inspector(window).FindControl<Border>("EffectDropIndicator")!.TranslatePoint(default, Inspector(window)));
         if (track && collapsed && !upward) Capture(window, "effect-reorder-insertion-guide");
         window.MouseUp(release, MouseButton.Left);
         Layout();
