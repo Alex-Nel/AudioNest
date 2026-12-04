@@ -1013,6 +1013,45 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-03 — Package editor theme, frame and immediate-add menus
+
+- Implemented the latest two `TODO.txt` points without modifying the file.
+  Started from a clean working tree.
+- The Edit Effect Package window now uses dynamic EditorPanel/EditorText resources
+  to match the main inspector, including dark gray rather than black and later
+  theme changes. Standard-themed dropdowns/buttons retain the app's button colors.
+- Added a bordered effects-inspector area. Replaced the separate selection/add
+  controls with side-by-side Add Effect and Add Plugin dropdown menus directly
+  below Description. Choosing an item immediately adds one independent draft
+  effect. Only built-ins and available registered plugins are offered; no packages.
+- Plugin choices refresh on menu opening and resolve current registry identity/
+  availability before executing. Empty availability shows a disabled explanation.
+  Stale choices cannot load a plugin that has since been disabled or removed.
+- Moved Undo/Redo to the bottom left, with Cancel/Save package aligned right.
+  History button availability follows the detached draft. Validation/plugin errors
+  remain visible above the footer only when present. Existing Save confirmation,
+  cancellation, project/library isolation and native plugin ownership are unchanged.
+- Updated README, architecture/testing guidance and native package smoke.
+
+### Verification
+
+- Full Release suite with native fixtures: **473 passed, 0 failed, 0 skipped**,
+  no warnings/errors. Added 9 cases for light/dark and dynamic theme/color matching,
+  400/560/900-pixel geometry, frame/footer layout, immediate keyboard menu selection
+  for every built-in, history/isolation, empty/refreshed/stale plugin menus, menu
+  Escape, Save/Cancel and validation. Updated the manager's New/Edit integration.
+- Reviewed light/dark package-editor screenshots at narrow/default/wide sizes.
+  Solution/smoke formatting and diff whitespace checks passed.
+- Windows x64 desktop and smoke Native AOT publishes passed without warnings.
+  Native smoke verified immediate built-in and real VST3 menu insertion, frame,
+  Undo/Redo, numeric entry/clamping, Save and independent applied instances, plus
+  existing VST2/VST3 editor/state/processing and package-manager checks.
+- All 3 native tests passed with the published scan helper. Published desktop
+  startup and normal close passed with exit code 0.
+- No dependencies, schema changes, network/browser actions, physical audio
+  playback/capture, commits or pushes. Vendor/non-Windows/high-DPI acceptance
+  remains manual.
+
 ## 2026-12-03 — Divider-aligned drag hints and typed-value clamping
 
 - Implemented both latest `TODO.txt` points, leaving that file unchanged.

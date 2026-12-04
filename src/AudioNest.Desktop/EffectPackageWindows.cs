@@ -3,8 +3,8 @@ using AudioNest.Domain;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 
 namespace AudioNest.Desktop;
 
@@ -81,22 +81,36 @@ public sealed class SaveEffectPackageWindow : Window
 public sealed class EffectPackageEditorWindow : Window, IDisposable
 {
     private readonly MainViewModel _draft;
-    private readonly TextBlock _error = new() { Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _error = new() { Name = "PackageEditorError", Foreground = Brushes.IndianRed, TextWrapping = TextWrapping.Wrap, IsVisible = false };
+    private readonly Button _undo = new() { Name = "UndoPackageEdit", Content = "Undo" };
+    private readonly Button _redo = new() { Name = "RedoPackageEdit", Content = "Redo" };
+    private readonly MenuFlyout _pluginMenu = new();
     public EffectPackageEditorWindow(MainViewModel main, EffectPackageDefinition definition)
     {
         _draft = main.CreatePackageDraft(definition.Effects);
         Title = "Edit Effect Package"; Width = 560; Height = 720; MinWidth = 400; MinHeight = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        this[!BackgroundProperty] = new DynamicResourceExtension("EditorPanel");
+        this[!ForegroundProperty] = new DynamicResourceExtension("EditorText");
+        _error.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBlock.TextProperty) _error.IsVisible = !string.IsNullOrEmpty(_error.Text);
+        };
         var name = new TextBox { Name = "PackageName", Text = definition.Name, MaxLength = 120 };
         var description = new TextBox { Name = "PackageDescription", Text = definition.Description, MaxLength = 2000, AcceptsReturn = true, MinHeight = 50 };
-        var builtins = new ComboBox { Name = "PackageEffectChoice", ItemsSource = BuiltInEffects.Available.Select(BuiltInEffects.Name).ToArray(), SelectedIndex = 0 };
-        var add = new Button { Content = "Add effect" };
-        add.Click += (_, _) => { if (builtins.SelectedIndex >= 0) _draft.AddEffect(BuiltInEffects.Available[builtins.SelectedIndex]); };
-        var plugins = new ComboBox { ItemsSource = main.Plugins.EnabledEffects.ToArray(), PlaceholderText = "Registered plugins" };
-        var addPlugin = new Button { Content = "Add plugin" };
-        addPlugin.Click += (_, _) => { if (plugins.SelectedItem is AudioNest.Plugins.PluginRegistration plugin) _draft.AddPlugin(plugin); };
-        var undo = new Button { Content = "Undo" }; undo.Click += (_, _) => _draft.Undo();
-        var redo = new Button { Content = "Redo" }; redo.Click += (_, _) => _draft.Redo();
+        var effects = new MenuFlyout();
+        foreach (var kind in BuiltInEffects.Available)
+            effects.Items.Add(new MenuItem
+            {
+                Header = BuiltInEffects.Name(kind),
+                Command = new UiCommand(() => _draft.AddEffect(kind), () => !_disposed && _draft.HasEffectTarget)
+            });
+        var add = new DropDownButton { Name = "AddPackageEffect", Content = "Add Effect", Flyout = effects };
+        var addPlugin = new DropDownButton { Name = "AddPackagePlugin", Content = "Add Plugin", Flyout = _pluginMenu };
+        _pluginMenu.Opening += (_, _) => RefreshPluginMenu();
+        RefreshPluginMenu();
+        _undo.Click += (_, _) => _draft.Undo();
+        _redo.Click += (_, _) => _draft.Redo();
         var save = new Button { Name = "SavePackageEdits", Content = "Save package" };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         save.Click += (_, _) =>
@@ -111,22 +125,55 @@ public sealed class EffectPackageEditorWindow : Window, IDisposable
             catch (Exception ex) { _error.Text = ex.Message; }
         };
         cancel.Click += (_, _) => Close();
-        var grid = new Grid { Margin = new Thickness(16), RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*,Auto,Auto"), RowSpacing = 8 };
+        var grid = new Grid { Margin = new Thickness(16), RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"), RowSpacing = 8 };
         void Row(Control control, int row) { Grid.SetRow(control, row); grid.Children.Add(control); }
         Row(new StackPanel { Spacing = 4, Children = { new TextBlock { Text = "Name" }, name } }, 0);
         Row(new StackPanel { Spacing = 4, Children = { new TextBlock { Text = "Description" }, description } }, 1);
-        Row(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { builtins, add, undo, redo } }, 2);
-        Row(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { plugins, addPlugin } }, 3);
-        Row(new ClipInspectorView { DataContext = _draft.Inspector }, 4);
-        Row(_error, 5);
-        Row(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { cancel, save } }, 6);
+        Row(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { add, addPlugin } }, 2);
+        var box = new Border
+        {
+            Name = "PackageEffectsBox",
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(2),
+            Child = new ClipInspectorView { DataContext = _draft.Inspector }
+        };
+        box[!Border.BorderBrushProperty] = new DynamicResourceExtension("EditorBorder");
+        Row(box, 3);
+        var footer = new Grid { Name = "PackageEditorFooter", ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+        footer.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _undo, _redo } });
+        var completion = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { cancel, save }, HorizontalAlignment = HorizontalAlignment.Right };
+        Grid.SetColumn(completion, 1); footer.Children.Add(completion);
+        Row(new StackPanel { Spacing = 8, Children = { _error, footer } }, 4);
         Content = grid;
         _draft.PluginEditorRequested += OnPluginEditor;
         _draft.PropertyChanged += OnDraftChanged;
+        RefreshDraftState();
         Closed += (_, _) => Dispose();
     }
-    private void OnDraftChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
+    private void RefreshPluginMenu()
+    {
+        _pluginMenu.Items.Clear();
+        foreach (var plugin in _draft.Plugins.EnabledEffects)
+        {
+            var specification = plugin.Specification;
+            _pluginMenu.Items.Add(new MenuItem
+            {
+                Header = $"{plugin.Description.Name} · {plugin.Description.Format} · {plugin.Description.Vendor}",
+                Command = new UiCommand(() =>
+                {
+                    if (_draft.Plugins.Find(specification) is { Available: true } current) _draft.AddPlugin(current);
+                }, () => !_disposed && _draft.HasEffectTarget && _draft.Plugins.Find(specification)?.Available == true)
+            });
+        }
+        if (_pluginMenu.Items.Count == 0) _pluginMenu.Items.Add(new MenuItem { Header = "No registered plugins available", IsEnabled = false });
+    }
+    private void OnDraftChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => RefreshDraftState();
+    private void RefreshDraftState()
+    {
         _error.Text = _draft.Status.StartsWith("Error:", StringComparison.Ordinal) ? _draft.Status : "";
+        _undo.IsEnabled = _draft.CanUndo;
+        _redo.IsEnabled = _draft.CanRedo;
+    }
     private async void OnPluginEditor(PluginEffectEditorViewModel editor)
     {
         try { await PackageDialogs.OpenPluginAsync(this, _draft, editor); }
@@ -137,6 +184,7 @@ public sealed class EffectPackageEditorWindow : Window, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _pluginMenu.Hide();
         _draft.PluginEditorRequested -= OnPluginEditor;
         _draft.PropertyChanged -= OnDraftChanged;
         _draft.Dispose();

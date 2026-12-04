@@ -59,6 +59,11 @@ root and package top/middle/bottom boundaries, empty/collapsed groups and transf
 `InspectorDividerBehaviorTests` also drops directly on the dividers. Typed-value
 tests check finite range clamping on Enter/blur for every built-in parameter,
 extreme finite input, unit conversion, cancellation and one-step undo/redo.
+`PackageEditorRefinementTests` checks editor/inspector and button color matching,
+live theme changes, the effects frame and footer alignment at 400/560/900-pixel
+widths, immediate menu selection for every built-in, draft undo/redo/isolation,
+empty/refreshed/stale plugin choices, menu Escape, Save/Cancel and validation.
+Native AOT smoke adds real plugin-menu insertion and footer history checks.
 
 ## Automated checks
 
