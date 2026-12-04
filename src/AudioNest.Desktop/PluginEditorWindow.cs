@@ -1,6 +1,7 @@
 using AudioNest.Plugins;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -13,7 +14,7 @@ public sealed class PluginEditorWindow : Window, IDisposable
 {
     private readonly PluginSession _session;
     private readonly DispatcherTimer _idle;
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _status = new() { Name = "PluginEditorStatus", TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private readonly Button _apply = new() { Content = "Apply" };
     private readonly NativePluginControl? _native;
     public PluginEditorWindow(PluginSession session, int sampleRate)
@@ -24,7 +25,12 @@ public sealed class PluginEditorWindow : Window, IDisposable
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Width = 640; Height = 500; MinWidth = 360; MinHeight = 180;
         plugin.Prepare(sampleRate, 1024, realtime: true);
-        var layout = new DockPanel { LastChildFill = true };
+        const double contentPadding = 8;
+        var layout = new DockPanel { LastChildFill = true, Margin = new Thickness(contentPadding) };
+        _status.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBlock.TextProperty) _status.IsVisible = !string.IsNullOrEmpty(_status.Text);
+        };
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close();
         _apply.Click += (_, _) =>
@@ -43,14 +49,24 @@ public sealed class PluginEditorWindow : Window, IDisposable
             HorizontalAlignment = HorizontalAlignment.Right,
             Children = { cancel, _apply }
         };
+        var note = new TextBlock
+        {
+            Name = "PluginEditorNote",
+            TextWrapping = TextWrapping.Wrap,
+            Inlines = new InlineCollection
+            {
+                new Run("Note: ") { FontWeight = FontWeight.Bold },
+                new Run("Apply prepares the effect audio and saves one undoable change. Cancel discards these settings.")
+            }
+        };
         var footer = new StackPanel
         {
-            Margin = new Thickness(12),
-            Spacing = 8,
+            Name = "PluginEditorFooter",
+            Margin = new Thickness(0, contentPadding, 0, 0),
+            Spacing = 4,
             Children =
             {
-                new TextBlock { Text = "Apply prepares the effect audio and saves one undoable change. Cancel discards these settings.", TextWrapping = TextWrapping.Wrap },
-                _status, buttons
+                note, _status, buttons
             }
         };
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -62,30 +78,37 @@ public sealed class PluginEditorWindow : Window, IDisposable
                 _status.Text = error;
                 _apply.IsEnabled = false;
             });
+            void ResizeNative(double width, double height)
+            {
+                _native.Width = width / RenderScaling;
+                _native.Height = height / RenderScaling;
+                // The host note must wrap to the plugin's width, not widen its side gutters.
+                layout.Width = _native.Width;
+                MinWidth = Math.Min(360, _native.Width + contentPadding * 2);
+                SizeToContent = SizeToContent.WidthAndHeight;
+            }
             editor.ResizeRequested = (width, height) =>
             {
                 if (width <= 0 || height <= 0) return false;
-                _native.Width = width / RenderScaling;
-                _native.Height = height / RenderScaling;
-                SizeToContent = SizeToContent.WidthAndHeight;
+                ResizeNative(width, height);
                 return true;
             };
             CanResize = false;
+            Width = double.NaN;
+            Height = double.NaN;
             SizeToContent = SizeToContent.WidthAndHeight;
-            _native.Width = Math.Max(100, editor.Size.Width);
-            _native.Height = Math.Max(80, editor.Size.Height);
+            ResizeNative(Math.Max(100, editor.Size.Width), Math.Max(80, editor.Size.Height));
             Opened += (_, _) =>
             {
                 if (_native.IsReleased) return;
                 editor.SetContentScale((float)RenderScaling);
-                _native.Width = Math.Max(100, editor.Size.Width) / RenderScaling;
-                _native.Height = Math.Max(80, editor.Size.Height) / RenderScaling;
+                ResizeNative(Math.Max(100, editor.Size.Width), Math.Max(80, editor.Size.Height));
             };
             layout.Children.Add(_native);
         }
         else
         {
-            var parameters = new StackPanel { Margin = new Thickness(16), Spacing = 8 };
+            var parameters = new StackPanel { Spacing = 8 };
             parameters.Children.Add(new TextBlock { Text = "This plugin has no native editor. Its parameters are shown below.", TextWrapping = TextWrapping.Wrap });
             foreach (var parameter in plugin.Parameters.Where(p => (p.Flags & (ParameterFlags.IsHidden | ParameterFlags.IsReadOnly)) == 0))
             {

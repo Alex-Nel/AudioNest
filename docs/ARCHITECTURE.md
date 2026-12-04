@@ -159,9 +159,25 @@ size automatically to the theme's indicator row (normally 32 px) to avoid clippi
 Each effect has a persistent shaded header: collapse arrow, enable/bypass checkbox
 and name on the left, remove on the right. Expanded-by-default bodies contain the
 typed parameter editor; packages also retain their actions menu and description strip.
+Header controls have explicit gaps; package bodies remove only their horizontal
+inset so child dividers reach the container's inner edges while editors stay padded.
+Built-in explanatory footer paragraphs are omitted; package descriptions remain.
 The add-only Effects menu has
 one item per available effect and dispatches to the current focused target;
 no-focus commands are disabled and guarded in the view model.
+
+`EffectParameterValue` is a styled TextBox with formatted display and numeric editing
+modes. It binds through `IEffectNumericParameter`, never reflection: single-value
+and multi-parameter editors expose display-unit values/ranges and exact setters.
+Ceilings/normalization convert dBFS to amplitude; percentage parameters scale
+0–100 to 0–1. Sliders still quantize to ticks, but typed entry does not. Values
+remain bounded finite floats in the existing schema.
+Click/keyboard focus selects the numeric value. Enter or blur commits one guarded
+edit; Escape cancels. Current/invariant-culture numeric parsing rejects units,
+thousands separators, non-finite and out-of-range text. Untouched focus does not
+round stored values into a new history entry. Invalid Enter shows a local error;
+invalid blur restores the actual value. Record/target changes and detachment cancel
+stale text; event subscriptions are removed with the view.
 
 `ClipEffectEditorFactory` explicitly registers typed gain/dynamics/normalizer/noise/amplifier editors; typed
 XAML templates provide their individual controls. The common base owns only section
@@ -465,6 +481,10 @@ plugins without native editors get a separate generic parameter window. Silent
 editor processing flushes queued controller edits before state capture. Apply
 commits one guarded, undoable snapshot and rebuilds affected audio; Cancel/close
 discards it. Playing audio retains the last applied settings until Apply.
+The host uses matching 8-pixel top/side padding. Native size requests set the
+layout width as well as the child dimensions so the host note wraps instead of
+widening the side gutters. The bold "Note: " prefix distinguishes host instructions;
+empty error space is hidden and the footer uses a compact 4-pixel gap.
 
 This is a prepared-effects host, not a low-latency live plugin rack: long tracks
 require additional RAM and synchronous control-thread preparation; no live knob

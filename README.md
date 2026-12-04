@@ -142,6 +142,13 @@ uses the selected track and playhead. Right-click paste/split uses the clicked t
   before the corresponding effect chain and combines
   with any existing gain effects. Parameter drags preview audio and commit one undo
   step. Removing/bypassing/editing a section affects only that effect instance.
+- **Click a built-in effect's displayed number** to type an exact value in the
+  shown units: amplitude multiplier, dB/dBFS, milliseconds/seconds, ratio, or percent.
+  Type just the number (e.g. `-6` for −6 dBFS or `33.3` for 33.3%).
+  Enter or leaving the field commits one undoable edit; Escape cancels. Invalid,
+  non-finite and out-of-range input cannot change the project. Typed values are
+  not rounded to slider ticks; sliders retain their normal stepped behavior.
+  The short explanatory paragraphs have been removed from built-in sections.
 - Effects start **expanded**. Click their header arrow to hide/show the properties;
   the header stays visible. Collapse state is session-local UI state, remembered
   per target/effect through edits, reordering, selection changes, and undo/redo.
@@ -330,6 +337,8 @@ is not yet implemented. No source audio is rewritten.
   a separate window; plugins without an editor get a parameter window.
   **Apply** saves one undoable settings change; **Cancel** discards changes.
   Playback continues with the previously applied settings until Apply.
+  Native interfaces have matching 8-pixel top/side padding. Below the interface,
+  a bold **Note:** labels the host instructions, with compact Cancel/Apply spacing.
 - Plugin-containing chains are **prepared into cached audio**, with reported
   latency removed before mixing. Playback and export use the same prepared result.
   Preparation runs on the control thread and can take time and extra RAM for long

@@ -19,13 +19,13 @@
           <Grid Classes="effectHeading" ColumnDefinitions="Auto,Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
             <ToggleButton Classes="effectExpand" Content="{Binding ExpansionGlyph}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
                           ToolTip.Tip="{Binding ExpansionHint}" a:AutomationProperties.Name="{Binding ExpansionHint}" />
-            <CheckBox Grid.Column="1" Classes="effectEnabled" IsChecked="{Binding Enabled, Mode=TwoWay}"
+            <CheckBox Grid.Column="1" Classes="effectEnabled" Margin="4,0,0,0" IsChecked="{Binding Enabled, Mode=TwoWay}"
                       ToolTip.Tip="{Binding EnabledHint}" a:AutomationProperties.Name="{Binding EnabledHint}" />
             <TextBlock Grid.Column="2" Text="{Binding Name}" Classes="effectName" FontWeight="SemiBold" Margin="4,0"
                        VerticalAlignment="Center" TextWrapping="Wrap" />
             <TextBlock Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" Text="{Binding HeaderSummary}" IsVisible="{Binding IsPackage}"
                        FontSize="10" TextWrapping="Wrap" />
-            <Button Grid.Column="3" Content="⋯" Classes="track" IsVisible="{Binding IsPackage}" Click="PackageActionsClick"
+            <Button Grid.Column="3" Content="⋯" Classes="track" Margin="0,0,6,0" IsVisible="{Binding IsPackage}" Click="PackageActionsClick"
                     ToolTip.Tip="Package actions" a:AutomationProperties.Name="Package actions" />
             <Button Grid.Column="4" Content="×" Classes="track removeEffect" Command="{Binding Remove}" Cursor="Arrow"
                     ToolTip.Tip="{Binding RemoveHint}" a:AutomationProperties.Name="{Binding RemoveHint}" />
@@ -36,7 +36,7 @@
                   Background="{DynamicResource EffectHeaderBackground}" BorderBrush="{DynamicResource EditorBorder}">
             <TextBlock Text="{Binding HeaderDescription}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
           </Border>
-          <StackPanel Classes="effectBody" Spacing="8" IsEnabled="{Binding CanEdit}" IsVisible="{Binding IsExpanded}" Margin="4,8,4,4">
+          <StackPanel Classes="effectBody" Classes.package="{Binding IsPackage}" Spacing="8" IsEnabled="{Binding CanEdit}" IsVisible="{Binding IsExpanded}">
             <ContentControl Content="{Binding}" HorizontalContentAlignment="Stretch" />
           </StackPanel>
         </StackPanel>
@@ -68,6 +68,31 @@
     </Style>
     <Style Selector="Border.effectHeader">
       <Setter Property="Background" Value="{DynamicResource EffectHeaderBackground}" />
+    </Style>
+    <Style Selector="StackPanel.effectBody">
+      <Setter Property="Margin" Value="4,8,4,4" />
+    </Style>
+    <Style Selector="StackPanel.effectBody.package">
+      <Setter Property="Margin" Value="0,8,0,4" />
+    </Style>
+    <Style Selector="TextBox.effectValue">
+      <Setter Property="MinWidth" Value="50" />
+      <Setter Property="MaxWidth" Value="100" />
+      <Setter Property="Height" Value="26" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="Padding" Value="4,2" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="TextAlignment" Value="Right" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="TextBox.effectValue:focus">
+      <Setter Property="Background" Value="{DynamicResource EditorBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource EditorAccent}" />
+    </Style>
+    <Style Selector="TextBox.effectValue.invalid">
+      <Setter Property="BorderBrush" Value="#BA4545" />
     </Style>
     <Style Selector="Border.effectContainer.package">
       <Setter Property="BorderThickness" Value="1" />
@@ -122,19 +147,18 @@
       <StackPanel Spacing="6">
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Text="Amplitude" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="1" Text="{Binding ValueText}" />
+          <local:EffectParameterValue Grid.Column="1" a:AutomationProperties.Name="Gain amplitude value" />
         </Grid>
         <local:EffectParameterSlider Minimum="0" Maximum="16" Value="{Binding Value}"
                TickFrequency="0.05" IsSnapToTickEnabled="True" SmallChange="0.05" LargeChange="0.5"
                a:AutomationProperties.Name="Clip gain" />
-        <TextBlock Text="0 silences · 1 is unchanged" FontSize="11" Foreground="{DynamicResource EditorMuted}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type local:LimiterEffectEditorViewModel}" x:DataType="local:LimiterEffectEditorViewModel">
       <StackPanel Spacing="6">
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Text="Ceiling" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="1" Text="{Binding ValueText}" />
+          <local:EffectParameterValue Grid.Column="1" a:AutomationProperties.Name="Limiter ceiling in dBFS" />
         </Grid>
         <local:EffectParameterSlider Minimum="0.01" Maximum="1" Value="{Binding Value}"
                TickFrequency="0.01" IsSnapToTickEnabled="True" SmallChange="0.01" LargeChange="0.1"
@@ -146,7 +170,7 @@
       <StackPanel Spacing="4" Margin="0,0,0,6">
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="1" Text="{Binding ValueText}" FontSize="12" />
+          <local:EffectParameterValue Grid.Column="1" a:AutomationProperties.Name="{Binding Name}" />
         </Grid>
         <local:EffectParameterSlider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Value}"
                                     TickFrequency="{Binding Step}" SmallChange="{Binding Step}" IsSnapToTickEnabled="True"
@@ -167,53 +191,41 @@
       <StackPanel Spacing="6">
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Text="Target peak" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="1" Text="{Binding ValueText}" />
+          <local:EffectParameterValue Grid.Column="1" a:AutomationProperties.Name="Normalizer target peak in dBFS" />
         </Grid>
         <local:EffectParameterSlider Minimum="0.01" Maximum="1" Value="{Binding Value}" TickFrequency="0.01"
                                     SmallChange="0.01" IsSnapToTickEnabled="True" a:AutomationProperties.Name="Target peak" />
-        <TextBlock Text="Analyzes the full clip or track before playback. Not loudness/LUFS normalization."
-                   FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type local:NoiseReductionEffectEditorViewModel}" x:DataType="local:NoiseReductionEffectEditorViewModel">
       <StackPanel Spacing="6">
         <ItemsControl ItemsSource="{Binding Parameters}" />
-        <TextBlock Text="Multiband suppression below an adjustable noise floor. Quiet detail can be reduced; no learned noise profile."
-                   FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type local:AmplifierEffectEditorViewModel}" x:DataType="local:AmplifierEffectEditorViewModel">
       <StackPanel Spacing="6">
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Text="Amplification" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="1" Text="{Binding ValueText}" />
+          <local:EffectParameterValue Grid.Column="1" a:AutomationProperties.Name="Amplification in dB value" />
         </Grid>
         <local:EffectParameterSlider Minimum="-60" Maximum="36" Value="{Binding Value}" TickFrequency="0.5"
                                     SmallChange="0.5" IsSnapToTickEnabled="True" a:AutomationProperties.Name="Amplification in dB" />
         <TextBlock Text="{Binding MultiplierText}" FontSize="11" Foreground="{DynamicResource EditorMuted}" />
-        <TextBlock Text="Boosts or attenuates without automatic normalization. Add a limiter afterward to control peaks."
-                   FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type local:ReverbEffectEditorViewModel}" x:DataType="local:ReverbEffectEditorViewModel">
       <StackPanel Spacing="6">
         <ItemsControl ItemsSource="{Binding Parameters}" />
-        <TextBlock Text="Algorithmic room reverb. Clip tails stop at the clip edge; track tails stop at the project end."
-                   FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type local:EchoEffectEditorViewModel}" x:DataType="local:EchoEffectEditorViewModel">
       <StackPanel Spacing="6">
         <ItemsControl ItemsSource="{Binding Parameters}" />
-        <TextBlock Text="Repeating delay, up to 30 seconds of tail. Clip tails stop at the clip edge; track tails stop at the project end."
-                   FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type local:DistortionEffectEditorViewModel}" x:DataType="local:DistortionEffectEditorViewModel">
       <StackPanel Spacing="6">
         <ItemsControl ItemsSource="{Binding Parameters}" />
-        <TextBlock Text="Soft saturation, not an amp/cabinet model. High drive can alias; wet output trims only the distorted signal."
-                   FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
       </StackPanel>
     </DataTemplate>
   </UserControl.DataTemplates>

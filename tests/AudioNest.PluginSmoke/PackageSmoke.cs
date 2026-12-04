@@ -56,6 +56,12 @@ internal static class PackageSmoke
             await Task.Delay(150);
             var inspector = edit.GetVisualDescendants().OfType<ClipInspectorView>().Single();
             var draft = (ClipInspectorViewModel)inspector.DataContext!;
+            var number = edit.GetVisualDescendants().OfType<EffectParameterValue>().First();
+            number.Focus();
+            number.Text = "4.123";
+            number.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
+            if (Math.Abs(((GainEffectEditorViewModel)draft.Effects[0]).Value - 4.123) > 0.0001)
+                throw new InvalidOperationException("Native AOT exact numeric editor failed.");
             ((GainEffectEditorViewModel)draft.Effects[0]).Value = 4;
             edit.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Save package"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
