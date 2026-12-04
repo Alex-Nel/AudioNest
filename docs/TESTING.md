@@ -33,6 +33,15 @@
 
 `EffectPackageTests` covers the principal domain, library, DSP, persistence,
 interaction, draft/confirmation, playback/history and failure-isolation flows.
+`PackageManagerRefinementTests` covers the two-pane action/search geometry,
+theme-aware separators/box/note, saved/filter-aware pointer ordering, selection,
+cancellation/capture loss/closing, edge scrolling, write-failure rollback/error,
+menu order, history, and generous side-panel limits/restoration/keyboard resizing.
+It also checks bold Description/Effects headings without a repeated package name,
+vertical action centering, the shared note/Close row, conditional error space,
+and scrolling long descriptions/effect lists at minimum window size in both themes.
+Manually drag package rows in a long filtered list; check the guide/source shading
+and edge scrolling, reopen to confirm order, and verify project history is untouched.
 `PackageInspectorRefinementTests` adds header checkbox position/collapse behavior,
 boxed packages/description strips at narrow/wide widths in both themes, actual
 pointer transfers, cancellation/staleness, scope validation, bypass/device/history

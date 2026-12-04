@@ -79,7 +79,10 @@ uses the selected track and playhead. Right-click paste/split uses the clicked t
   horizontal scrolling and the ruler stays pinned during vertical scrolling.
   Below 1100 px window width, the inspector hides to give the timeline room.
   Timeline editing/effects remain available through the menus. At wider sizes, drag its left
-  divider to resize it (200–520 px); that width is retained during the session.
+   divider to resize it (200–1200 px, subject to available space); that width is retained during the session.
+   Drag the track controls' right divider to resize their width (200–1000 px), or
+   focus it and use Left/Right. Temporary window constraints do not erase either
+   width preference; space remains reserved for the timeline.
    **Clip Inspector / Track Inspector** has compact global properties and individual effect
   editors, separated by edge-to-edge, high-contrast 5 px lines rather than boxes.
   Each effect has a shaded header with an expand/collapse arrow, enable/bypass
@@ -288,6 +291,13 @@ is not yet implemented. No source audio is rewritten.
   controls, Duplicate, Delete, Import and Export as **Audio package** (`.audiopack`).
   Older `.audionest-effects` and JSON exports remain importable.
   Its library undo/redo is separate from project history (100 in-session changes).
+  Search sits above the list; selected-package actions sit above the separated
+  details, labeled **Description:** and **Effects:** without repeating the name.
+  The note and Close button share a compact footer row.
+  Drag list rows to reorder packages, with an insertion line and edge
+  scrolling. Order is saved and also used by **Add Effect Package**. Filtered drags
+  insert relative to the visible packages without rearranging hidden packages.
+  Escape, capture loss, outside drops and changing the search/library cancel a drag.
   Imports create new identities rather than silently overwriting existing packages.
 - The local library is `%LOCALAPPDATA%\AudioNest\EffectPackages\effect-packages.json`
   on Windows. Library changes never rewrite applied copies. Projects embed the

@@ -39,6 +39,16 @@ public sealed class EffectPackageLibrary
         Publish(index < 0 ? _packages.Add(definition) : _packages.SetItem(index, definition));
     }
     public void Delete(Guid id) => Publish(_packages.RemoveAll(p => p.Id == id));
+    public void MoveBefore(Guid id, Guid? beforeId)
+    {
+        if (id == beforeId) return;
+        var source = _packages.IndexOf(Find(id)!);
+        var boundary = beforeId is { } next ? _packages.IndexOf(Find(next)!) : _packages.Length;
+        if (source < 0 || boundary < 0) return;
+        var destination = boundary > source ? boundary - 1 : boundary;
+        if (source == destination) return;
+        Publish(_packages.RemoveAt(source).Insert(destination, _packages[source]));
+    }
     public EffectPackageDefinition Duplicate(Guid id)
     {
         var source = Find(id) ?? throw new InvalidOperationException("Package no longer exists.");

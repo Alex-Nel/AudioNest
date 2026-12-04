@@ -19,7 +19,7 @@ public partial class MainWindow
             _packageMenu.Items.Clear();
             _nativePackageMenu.Items.Clear();
             _packageMenuCommands.Clear();
-            foreach (var package in _vm.Packages.Packages.OrderBy(p => p.Name))
+            foreach (var package in _vm.Packages.Packages)
             {
                 var command = new UiCommand(() => _vm.AddPackage(package), () => _vm.HasEffectTarget && _vm.Packages.Find(package.Id) is not null);
                 _packageMenuCommands.Add(command);

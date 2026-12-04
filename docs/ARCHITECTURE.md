@@ -97,6 +97,13 @@ Ruler/clip horizontal scroll offsets are synchronized; vertical track scrolling
 moves headers and clips together. Timeline extents grow from the viewport rather
 than a fixed minimum width. Clip drawing is limited to its effective viewport.
 
+Panel widths remain session-only: inspector 200–1200 logical pixels, track
+controls 200–1000, constrained by available window space. A minimum 440-pixel
+timeline area reserves 200 for controls and 240 for the plot. Track controls use
+a full-height Thumb (also Left/Right keyboard adjustable); synchronized ruler,
+track and scrollbar columns retain the default 228-pixel origin. Temporary size
+constraints clamp layout without replacing the requested widths or project state.
+
 Toolbar/menu zoom uses the playhead anchor; left-Alt wheel zoom uses the pointer's
 timeline position. Both apply the new layout extent before assigning the new
 scroll offset. Only physical-left
@@ -514,7 +521,7 @@ Ungroup propagates a disabled wrapper's effective bypass to its leaves before
 removing the wrapper, preserving sound and order.
 
 `EffectPackageLibrary` owns separate source-generated, versioned local JSON and
-session-local library history (100 changes). Save/update/delete/import/duplicate,
+session-local library history (100 changes). Save/update/delete/import/duplicate/reorder,
 undo and redo write/flush a unique temporary file before publishing metadata and
 events; failed validation/I/O leaves live definitions/history unchanged. Imports
 always get new library IDs. Corrupt libraries are reported and never overwritten.
@@ -522,6 +529,21 @@ Exports contain leaf descriptions/plugin snapshots, not executable paths/binarie
 Library/import/export metadata is capped at 16 MB, as is project metadata.
 New exports use the Audio package (`.audiopack`) file type; the import picker also
 accepts legacy `.audionest-effects` / JSON files with the same versioned schema.
+
+`MoveBefore` reorders stable library IDs in the existing schema-v1 array, with
+one atomic publication/history step and no project edits. Manager and Add Effect
+Package menus use that saved array order, not alphabetical sorting. Manager rows
+have separators; search and selected-item actions align with the two panes inside
+one bordered box. Bold Description/Effects headings label the two separated
+detail sections; package names appear only in the list. Header actions are
+vertically centered, and the note shares a footer row with Close. The error
+message occupies space above that row only when present.
+Pointer reordering uses visible-row insertion boundaries, source shading, a guide
+and edge scrolling. Filtered drops insert before a visible ID (or library end),
+leaving hidden entries in their relative order. Filter/revision changes, Escape,
+capture loss, deactivation, closing and outside drops cancel pending moves.
+Manager library subscriptions last only while the window is open; selection
+survives refresh/history by package ID. Errors remain separate from the fixed note.
 
 Save-current presents leaf selection in processing order without changing a target.
 Management uses a detached `MainViewModel` draft and the same inspector/editor

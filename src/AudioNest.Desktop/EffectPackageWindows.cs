@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using AudioNest.Domain;
-using AudioNest.Persistence;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -141,107 +140,5 @@ public sealed class EffectPackageEditorWindow : Window, IDisposable
         _draft.PluginEditorRequested -= OnPluginEditor;
         _draft.PropertyChanged -= OnDraftChanged;
         _draft.Dispose();
-    }
-}
-
-public sealed class EffectPackageManagerWindow : Window
-{
-    private readonly MainViewModel _main;
-    private readonly ListBox _list = new();
-    private readonly TextBox _search = new() { Watermark = "Search packages…" };
-    private readonly TextBlock _details = new() { TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
-    private static readonly FilePickerFileType PackageType = new("Audio package") { Patterns = ["*" + EffectPackageLibrary.FileExtension] };
-    private static readonly FilePickerFileType LegacyPackageType = new("Legacy effect package") { Patterns = ["*.audionest-effects", "*.json"] };
-    public EffectPackageManagerWindow(MainViewModel main)
-    {
-        _main = main;
-        Title = "Effect Packages"; Width = 820; Height = 560; MinWidth = 620; MinHeight = 380;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
-        void Button(string text, Func<Task> action)
-        {
-            var button = new Button { Content = text, Margin = new Thickness(0, 0, 8, 8) };
-            button.Click += async (_, _) =>
-            {
-                try { await action(); Refresh(); }
-                catch (Exception ex) { _status.Text = ex.Message; }
-            };
-            buttons.Children.Add(button);
-        }
-        Button("Import…", async () =>
-        {
-            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import audio packages", FileTypeFilter = [PackageType, LegacyPackageType] });
-            if (files.FirstOrDefault()?.TryGetLocalPath() is { } path) _main.Packages.Import(path);
-        });
-        Button("New…", () => EditAsync(null));
-        Button("Edit…", () => EditAsync(_list.SelectedItem as EffectPackageDefinition, requireSelection: true));
-        Button("Duplicate", () =>
-        {
-            if (_list.SelectedItem is EffectPackageDefinition selected) _main.Packages.Duplicate(selected.Id);
-            return Task.CompletedTask;
-        });
-        Button("Export…", async () =>
-        {
-            if (_list.SelectedItem is not EffectPackageDefinition selected) return;
-            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-            {
-                Title = "Export audio package",
-                SuggestedFileName = "package" + EffectPackageLibrary.FileExtension,
-                DefaultExtension = EffectPackageLibrary.FileExtension[1..],
-                FileTypeChoices = [PackageType],
-                ShowOverwritePrompt = true
-            });
-            if (file?.TryGetLocalPath() is { } path) _main.Packages.Export(selected.Id, path);
-        });
-        Button("Delete", async () =>
-        {
-            if (_list.SelectedItem is EffectPackageDefinition selected &&
-                await PackageDialogs.ConfirmAsync(this, "Delete package", $"Delete “{selected.Name}” from the library? Applied copies in projects will remain intact.", "Delete"))
-                _main.Packages.Delete(selected.Id);
-        });
-        Button("Undo library change", () => { _main.Packages.Undo(); return Task.CompletedTask; });
-        Button("Redo library change", () => { _main.Packages.Redo(); return Task.CompletedTask; });
-        Button("Close", () => { Close(); return Task.CompletedTask; });
-        var split = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 16 };
-        split.Children.Add(_list);
-        var detailsScroll = new ScrollViewer { Content = _details }; Grid.SetColumn(detailsScroll, 1); split.Children.Add(detailsScroll);
-        var grid = new Grid { Margin = new Thickness(18), RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"), RowSpacing = 12 };
-        grid.Children.Add(_search);
-        Grid.SetRow(split, 1); grid.Children.Add(split);
-        Grid.SetRow(buttons, 2); grid.Children.Add(buttons);
-        Grid.SetRow(_status, 3); grid.Children.Add(_status);
-        Content = grid;
-        _search.TextChanged += (_, _) => Refresh();
-        _list.SelectionChanged += (_, _) => ShowDetails();
-        _status.Text = main.Packages.LoadError ?? "Library changes do not update applied copies in projects.";
-        Refresh();
-    }
-    private async Task EditAsync(EffectPackageDefinition? selected, bool requireSelection = false)
-    {
-        if (requireSelection && selected is null) return;
-        var original = selected;
-        selected ??= new EffectPackageDefinition(Guid.NewGuid(), "", "", []);
-        using var dialog = new EffectPackageEditorWindow(_main, selected);
-        if (await dialog.ShowDialog<EffectPackageDefinition?>(this) is not { } result) return;
-        if (original is not null &&
-            !await PackageDialogs.ConfirmAsync(this, "Update saved package", "Replace the saved library configuration? Existing applied instances will not change.", "Update")) return;
-        _main.Packages.Save(result);
-    }
-    private void Refresh()
-    {
-        var id = (_list.SelectedItem as EffectPackageDefinition)?.Id;
-        var query = _search.Text?.Trim() ?? "";
-        var definitions = _main.Packages.Packages.Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            p.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).OrderBy(p => p.Name).ToArray();
-        _list.ItemsSource = definitions;
-        _list.SelectedItem = definitions.FirstOrDefault(p => p.Id == id) ?? definitions.FirstOrDefault();
-        ShowDetails();
-    }
-    private void ShowDetails()
-    {
-        _details.Text = _list.SelectedItem is EffectPackageDefinition package
-            ? $"{package.Name}\n\n{package.Description}\n\n" + string.Join("\n", package.Effects.Select((e, i) =>
-                $"{i + 1}. {EffectPackages.Name(e)}{(e.Bypassed ? " (bypassed)" : "")}")) : "No package selected.";
     }
 }
