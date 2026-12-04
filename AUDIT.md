@@ -1013,6 +1013,57 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-04 — Match visible clip-to-track top and bottom gaps
+
+- Reduced clip top inset from 8 to 6 logical pixels while retaining the bottom
+  inset, compensating for the track separator's two antialiased raster rows.
+  Shared bounds cover stored clips, recording drafts and drag outlines; vertical
+  hit testing matches the revised geometry. Prior uncommitted timeline work retained.
+- Added 4 rendered-pixel tests for stacked tracks of 164/200/260 pixels in both
+  themes and selection states. They measure equal clear top/bottom gaps and verify
+  the new top edge and bottom gap hit tests without metadata changes. Existing
+  header/waveform tests updated for the shifted title separator.
+- Full native-enabled Release suite: **495 passed, 0 failed, 0 skipped**.
+  Screenshots reviewed; formatting and diff whitespace checks pass. Windows x64
+  Native AOT desktop publish passed without warnings; startup/normal close exited 0.
+  README/architecture/testing notes updated. No audio/schema/dependency changes,
+  physical audio I/O, commits or pushes.
+
+## 2026-12-04 — Contain loud waveforms within the clip body
+
+- Added an inset waveform-only drawing clip below the title separator and inside
+  the outer borders for stored clips and live recording drafts. Bounded peak-column
+  coordinates prevent extreme finite samples from creating oversized primitives.
+  Normal waveform scale, audio samples/processing and editing behavior are unchanged.
+- Preserved the previous uncommitted title-strip work. Added 6 rendered-pixel
+  regression cases for over-full-scale positive/negative peaks (including finite
+  float extremes), both themes, selection states, track heights and live recording.
+  Checks verify title/separator/bottom-border preservation and visible body peaks.
+- Full native-enabled Release suite: **491 passed, 0 failed, 0 skipped**.
+  Reviewed loud-waveform screenshots; formatting and diff whitespace checks pass.
+  Windows x64 Native AOT desktop publish completed without warnings, and startup/
+  normal close passed with exit code 0. Updated README/architecture/testing notes.
+- No audio data/schema/dependency changes, physical audio I/O, commits or pushes.
+  Recording tests use fake hardware, not a physical microphone.
+
+## 2026-12-03 — Distinct timeline clip title strips
+
+- Added a 24-logical-pixel title strip to timeline clips with a subtly darker
+  theme/selection-aware background and a thin horizontal separator. Moved label
+  text from 8 to 4 pixels below the clip's top. Live recording drafts use the same
+  presentation. Selection outlines, waveform geometry and move/trim regions remain
+  unchanged; no project metadata or audio behavior changes.
+- Added 4 rendered-pixel cases covering both themes/selection states and default/
+  expanded track heights. Checks verify strip colors, separator, upper text pixels,
+  title click selection, dragging, unchanged playhead and one-step movement undo.
+  Reviewed screenshots; README/architecture/testing updated.
+- Full native-enabled Release rerun: **485 passed, 0 failed, 0 skipped**.
+  The initial run hit an existing Amplifier allocation-test failure; the complete
+  rerun passed without changing audio code or that test.
+- Formatting and diff whitespace checks passed. Windows x64 desktop Native AOT
+  publish passed without warnings; startup and normal close exited successfully
+  with code 0. No physical audio I/O, dependencies, commits or pushes.
+
 ## 2026-12-03 — Right-align plugin-manager footer buttons
 
 - Right-aligned the Enable/Disable, Remove and Close button group, preserving
