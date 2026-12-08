@@ -37,7 +37,8 @@ Microphone capture needs OS permission and an available default input device.
     to that target. Split first to process a segment.
    Track controls update the playing mix without stopping or reopening the output.
 5. **Save** a `.audionest` project; **File → Export…** opens destination/Browse and
-   format options for WAV (PCM16), MP3, AAC (ADTS), OGG (Vorbis), or FLAC.
+   format options for MP3, WAV, AAC, OGG, or FLAC. MP3 is selected by default,
+   with a suggested filename of `Mixdown.mp3`.
    Export renders the same stereo mix as playback.
 
 **Space** toggles playback, **Home / End** skip to the start/end, **Ctrl/Cmd+S** saves,

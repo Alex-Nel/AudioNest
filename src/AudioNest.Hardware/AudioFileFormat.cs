@@ -6,10 +6,10 @@ public sealed record AudioFileType(AudioFileFormat Format, string Name, string E
 {
     public static IReadOnlyList<AudioFileType> All { get; } =
     [
-        new(AudioFileFormat.Wav, "WAV · PCM16", "wav"),
         new(AudioFileFormat.Mp3, "MP3", "mp3"),
-        new(AudioFileFormat.Aac, "AAC · ADTS", "aac"),
-        new(AudioFileFormat.Ogg, "OGG · Vorbis", "ogg"),
+        new(AudioFileFormat.Wav, "WAV", "wav"),
+        new(AudioFileFormat.Aac, "AAC", "aac"),
+        new(AudioFileFormat.Ogg, "OGG", "ogg"),
         new(AudioFileFormat.Flac, "FLAC", "flac")
     ];
     public static AudioFileType For(AudioFileFormat format) => All.First(t => t.Format == format);
