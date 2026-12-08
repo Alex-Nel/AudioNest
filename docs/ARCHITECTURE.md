@@ -422,6 +422,19 @@ an effect into the only surviving source.
 
 ## Persistence and AOT
 
+`KeyboardShortcutsWindow` uses one shared three-column grid for gesture/hyphen/action
+rows, so proportional fonts, wrapping and vertical scrolling do not break alignment.
+Each shortcut has its own row and uses the platform modifier name. `AboutWindow`
+uses the original high-resolution PNG with high-quality scaling above the name
+and tagline, disposing its decoded bitmap on close. Both remain normal modal help
+windows using the shared dialog theme.
+
+The root `icons/AudioNest Icon.ico` and PNG are embedded via linked Avalonia resources
+under `Assets/AudioNest.ico` / `.png`, without modifying the supplied files.
+`ApplicationIcon` embeds the ICO in Windows apphost/Native AOT executables; the
+app-wide Window.Icon style uses the same artwork for window/taskbar icons. Runtime
+loads use `avares://` assets rather than working-directory-dependent files.
+
 Version 8 is source-generated JSON plus a sibling media directory. V1–V7 upgrade
 in memory with neutral defaults and preserved legacy effect
 order; older clip/layout defaults remain neutral.

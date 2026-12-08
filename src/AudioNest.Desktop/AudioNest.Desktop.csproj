@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../../icons/AudioNest Icon.ico</ApplicationIcon>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
@@ -11,6 +12,8 @@
     <NoWarn>$(NoWarn);AVLN3001</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <AvaloniaResource Include="../../icons/AudioNest Icon.ico" Link="Assets/AudioNest.ico" />
+    <AvaloniaResource Include="../../icons/AudioNest Icon.png" Link="Assets/AudioNest.png" />
     <ProjectReference Include="../AudioNest.Application/AudioNest.Application.csproj" />
     <ProjectReference Include="../AudioNest.Audio/AudioNest.Audio.csproj" />
     <ProjectReference Include="../AudioNest.Hardware.SoundFlow/AudioNest.Hardware.SoundFlow.csproj" />

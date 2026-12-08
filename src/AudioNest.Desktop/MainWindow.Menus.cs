@@ -116,11 +116,9 @@ public partial class MainWindow
         Item(tools, "Dark mode", () => _vm.IsDarkMode = !_vm.IsDarkMode, check: () => _vm.IsDarkMode);
 
         var help = Section("Help");
-        AsyncItem(help, "Keyboard shortcuts", () => ShowInformationAsync("Keyboard shortcuts",
-            "Space — Play / pause\nHome / End — Go to start / end\nV / C — Selection / Razor tool\nS — Split selected clip at playhead\nDelete — Delete selected clip\nCtrl/Cmd+C / X / V — Copy / Cut / Paste clip\nCtrl/Cmd+Z — Undo\nCtrl/Cmd+Shift+Z or Ctrl/Cmd+Y — Redo\nCtrl/Cmd+N / O / S — New / Open / Save\nCtrl/Cmd+Shift+S — Save as\nCtrl/Cmd+I — Import audio\n\nLeft Alt + wheel — Zoom under mouse pointer\nToolbar magnifiers — Zoom around playhead\nLeft Shift + ruler drag — Snap to clip boundaries\nSelection tool: drag clip edges to trim, middle to move.\nRight-click clips/tracks for contextual editing.\nRight-click empty track-header space to add tracks.\nDrag the inspector or meter divider to resize it."));
+        AsyncItem(help, "Keyboard shortcuts", () => new KeyboardShortcutsWindow().ShowDialog(this));
         Separate(help);
-        AsyncItem(help, "About AudioNest", () => ShowInformationAsync("About AudioNest",
-            "AudioNest\nNon-destructive multitrack recording and editing.\n\nBuilt with .NET, Avalonia, SoundFlow / MiniAudio, and PluginUI.Host.\nGain, compressor, limiter, peak normalizer, multiband noise reduction, amplifier, reverb, echo, and distortion are included.\nVST 2 / VST 3 mono/stereo audio effects use latency-compensated prepared audio. Register installed plugins in Tools → Plugin manager."));
+        AsyncItem(help, "About AudioNest", () => new AboutWindow().ShowDialog(this));
 
         if (OperatingSystem.IsMacOS()) NativeMenu.SetMenu(this, native);
         RefreshMenus();
@@ -164,31 +162,6 @@ public partial class MainWindow
     {
         try { await action(); }
         catch (Exception ex) { _vm.ReportError(ex); }
-    }
-    private async Task ShowInformationAsync(string title, string text)
-    {
-        var dialog = new Window
-        {
-            Title = title,
-            Width = 470,
-            Height = 440,
-            MinWidth = 350,
-            MinHeight = 250,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        var close = new Button { Content = "Close", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
-        close.Click += (_, _) => dialog.Close();
-        dialog.Content = new DockPanel
-        {
-            Margin = new Avalonia.Thickness(20),
-            Children =
-            {
-                close,
-                new ScrollViewer { Content = new TextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap, LineHeight = 24 } }
-            }
-        };
-        DockPanel.SetDock(close, Dock.Bottom);
-        await dialog.ShowDialog(this);
     }
     private async Task ChangeSampleRateAsync()
     {
