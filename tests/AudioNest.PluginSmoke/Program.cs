@@ -116,6 +116,19 @@ public sealed class SmokeApplication : Avalonia.Application
                     if (!managerDetails.IsVisible || managerDetails.Text != "")
                         throw new InvalidOperationException("Native plugin-manager cleared location reservation failed.");
                     manager.Close();
+                    var shortcuts = new KeyboardShortcutsWindow();
+                    shortcuts.Show(shell);
+                    await Task.Delay(150);
+                    if (shortcuts.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Classes.Contains("shortcutSeparator") && t.Text == "-") != 26)
+                        throw new InvalidOperationException("Native shortcuts columns did not render.");
+                    shortcuts.Close();
+                    var about = new AboutWindow();
+                    about.Show(shell);
+                    await Task.Delay(150);
+                    if (about.GetVisualDescendants().OfType<Image>().Single(i => i.Name == "AboutLogo").Source is not
+                        Avalonia.Media.Imaging.Bitmap { PixelSize.Width: >= 512, PixelSize.Height: >= 512 })
+                        throw new InvalidOperationException("Native About artwork did not load at high resolution.");
+                    about.Close();
                     await PackageSmoke.RunAsync(shell, directory, registry);
                     lifetime.Shutdown(0);
                 }

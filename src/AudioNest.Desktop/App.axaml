@@ -50,6 +50,7 @@
          editor surfaces (including the main window) retain their own brushes. -->
     <Style Selector=":is(Window)">
       <Setter Property="Background" Value="{DynamicResource DialogBackground}" />
+      <Setter Property="Icon" Value="/Assets/AudioNest.ico" />
     </Style>
     <Style Selector="Button">
       <Setter Property="CornerRadius" Value="2" />

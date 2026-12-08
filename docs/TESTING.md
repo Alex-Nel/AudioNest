@@ -75,6 +75,13 @@ preservation of installed files/project metadata at 620/850/1100-pixel widths.
 
 ## Automated checks
 
+`HelpWindowTests` checks one shortcut per row, separated combined shortcuts,
+aligned ASCII hyphens, platform modifier names, wrapping/scrolling and removed
+usage notes at 520/720/1000-pixel widths in both themes. About checks verify the
+high-resolution logo/name/tagline order and sizing, removed implementation text,
+modal Close/Escape and application/window icons. Asset hashes confirm the original
+ICO/PNG are embedded unchanged; native smoke opens both help windows under AOT.
+
 `ClipHeaderVisualTests` samples rendered pixels for the darker title band,
 separator and upper label placement in both themes/selection states at default
 and expanded track heights. It also checks header click/drag selection, unchanged

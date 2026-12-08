@@ -1013,6 +1013,56 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-07 — Remove track-header help entries and refresh artwork
+
+- Removed the final two track-header context-menu rows from shortcut help,
+  leaving 26 keyboard/mouse rows. Actual track-header behavior is unchanged.
+- Rebuilt using the user's updated ICO/PNG at their existing paths without
+  modifying the artwork or prior uncommitted help/icon changes.
+- All 9 targeted help/icon tests pass, including exclusion of track-header
+  entries and hashes proving the updated originals are embedded unchanged.
+  Reviewed the updated About logo; solution/smoke formatting checks pass.
+- Windows x64 Native AOT desktop publish passed without warnings. Inspected its
+  Win32 icon resource and verified an exact match with the updated ICO payload.
+  Updated native-smoke row-count expectations. No dependencies, commits or pushes.
+
+## 2026-12-07 — Clear shortcut columns, branded About and application icons
+
+- Replaced the generic information text windows with dedicated keyboard-shortcut
+  and About windows. Shortcut rows share gesture / ASCII hyphen / action columns,
+  preserving alignment during wrapping and scrolling. Split V/C, Home/End,
+  copy/cut/paste, project commands and alternate Redo bindings into individual
+  rows, using Ctrl or Cmd according to platform. Keyboard and mouse groups retain
+  actual gestures; toolbar and general divider/drag usage notes are removed.
+  Existing shortcut handlers are unchanged.
+- About now shows the original high-resolution PNG at 192 logical pixels, followed
+  by a larger AudioNest name and smaller non-destructive-editing tagline. Removed
+  implementation/framework and feature-list text. Close/Escape and shared dialog
+  styling remain; the logo bitmap is released on close.
+- Used the supplied root `icons/` ICO for Windows executable and app-wide
+  window/taskbar icons. Linked ICO/PNG Avalonia resources embed both originals
+  unchanged; runtime loading does not depend on external image files or the
+  working directory. The user's existing untracked artwork was not edited/moved.
+- Updated README, architecture/testing guidance and native smoke.
+
+### Verification
+
+- Full native-enabled Release suite: **504 passed, 0 failed, 0 skipped**, with no
+  warnings/errors. Added 9 cases for shortcut rows, aligned hyphens, platform
+  modifiers, removed notes, narrow/wide wrapping and scroll behavior; About artwork/
+  hierarchy/content; Close/Escape; and resource hashes/window icons.
+- Reviewed light/dark About at 320/440 pixels and shortcut tables at
+  520/720/1000 pixels, including mouse rows. Formatting and whitespace checks pass.
+- Windows x64 desktop and plugin smoke Native AOT publishes passed without
+  warnings. Native smoke opened both help windows and verified shortcut columns/
+  high-resolution artwork alongside existing plugin/package behavior.
+- Inspected published PE icon resources: the embedded icon payload exactly matches
+  the supplied ICO. Published startup from an unrelated directory exposed a
+  non-null native window/taskbar icon; normal close exited 0. All 3 native tests
+  also passed using the published scan helper.
+- No dependencies, schema/audio behavior changes, physical audio I/O, commits or
+  pushes. Other-platform packaging/vendor/high-DPI acceptance remains manual.
+
 ## 2026-12-04 — Match visible clip-to-track top and bottom gaps
 
 - Reduced clip top inset from 8 to 6 logical pixels while retaining the bottom

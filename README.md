@@ -53,6 +53,12 @@ uses the selected track and playhead. Right-click paste/split uses the clicked t
 - **File / Edit / Effects / Tools / Help** group the available operations.
   macOS exports these to its native menu bar; other platforms use an in-window
   menu, with the same commands and enabled states.
+- **Help → Keyboard shortcuts** lists each keyboard/mouse shortcut on its own
+  row, with aligned gesture, hyphen and action columns (Ctrl on Windows/Linux,
+  Cmd on macOS). General usage notes are not included.
+- **Help → About AudioNest** shows the supplied high-resolution logo, application
+  name and tagline. The original artwork in `icons/` is embedded for window/taskbar
+  icons and the Windows executable; it is not required beside a published build.
 - The application starts **maximized**, with its normal OS title bar. Restore it
   with the usual window controls.
 - One grouped toolbar provides icon-only play (green), pause, stop, skip-to-start,
