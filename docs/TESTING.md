@@ -1,5 +1,17 @@
 # Testing
 
+## Track channel layout
+
+`TrackLayoutTests` checks pointer/keyboard selection, exclusive checked state,
+selection refresh without writes, track-only visibility, unchanged clip controls,
+undo/redo and invalid/no-op history. It verifies rendering with asymmetric stereo
+input, centered mono, saved pan restoration, unchanged media/effects, save/reopen,
+live playback continuity, recording guards, pending slider/effect cancellation,
+plugin cache invalidation and failed-preparation rollback including selector state.
+Screenshots cover both themes at normal and 200-pixel inspector widths.
+Native AOT package smoke also activates the track selector and undoes its edit.
+Physical audio, third-party plugin behavior and other-platform/DPI acceptance remain manual.
+
 ## Effect Package acceptance
 
 - Save a focused clip/track's chain, deselect some effects, cancel/save, and verify

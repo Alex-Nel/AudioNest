@@ -38,6 +38,20 @@ internal static class PackageSmoke
         var window = new MainWindow(vm) { WindowState = WindowState.Normal, Height = 1000 };
         window.Show(owner);
         await Task.Delay(150);
+        var trackId = vm.Project.Tracks[0].Id;
+        vm.Select(trackId, null);
+        await Task.Delay(50);
+        var trackInspector = window.GetVisualDescendants().OfType<ClipInspectorView>().Single();
+        var monoButton = trackInspector.FindControl<RadioButton>("TrackMonoButton")!;
+        monoButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (vm.Project.Tracks[0].Layout != TrackChannelLayout.Mono || monoButton.IsChecked != true ||
+            trackInspector.FindControl<ClipMixSlider>("ClipVolumeSlider")!.IsEffectivelyVisible)
+            throw new InvalidOperationException("Native track channel selector failed.");
+        vm.Undo();
+        if (vm.Project.Tracks[0].Layout != TrackChannelLayout.Stereo)
+            throw new InvalidOperationException("Native track channel layout undo failed.");
+        vm.Select(trackId, vm.Project.Tracks[0].Clips[0].Id);
+        await Task.Delay(50);
         if (!window.GetVisualDescendants().OfType<Button>().Any(b => Equals(b.Content, "Open plugin interface…")))
             throw new InvalidOperationException("Grouped native editor button was not created.");
         ((GainEffectEditorViewModel)group.Effects[0]).Value = 3;

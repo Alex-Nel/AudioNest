@@ -139,8 +139,17 @@ Modal dialogs retain their normal keyboard behavior.
 `ClipInspectorViewModel` owns a permanent `ClipPropertiesViewModel` and an ordered
 observable collection of `ClipEffectEditorViewModel` sections. Global properties
 include immediate name/start text, clip mute/lock, and 5%-stepped clip volume/pan.
-The same view models/templates serve focused tracks (name/mute/solo/volume/pan,
-without timeline-start/lock fields). `EffectTarget` captures an ID plus clip/track
+The same view models/templates serve focused tracks, showing an editable name
+and a segmented Mono/Stereo selector instead of duplicate mixing controls.
+Track mute/solo/volume/pan remain in timeline headers; clip controls are unchanged.
+The selector uses one-way checked bindings and an explicit click handler, so
+selection refresh cannot write edits and failed preparation restores the actual
+checked state. `SetTrackLayout` changes only the existing layout field, cancels
+pending slider/effect gestures and prepares before publishing one history entry,
+keeping playback running. Mono ignores saved pan rather than erasing it; stereo
+restores original channel/pan behavior. No media conversion or schema change is
+required; plugin preparation caches already key on channel layout.
+`EffectTarget` captures an ID plus clip/track
 scope, independently of the remembered import destination. Blank canvas/header
 space clears focus and leaves an empty Clip Inspector. Header clicks focus tracks.
 Invalid text remains local without changing persisted metadata. A text-edit's own

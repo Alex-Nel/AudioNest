@@ -104,6 +104,13 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
         }
         PreviewChanged();
     }
+    public void CancelAdjustment()
+    {
+        if (_previewVolume is null && _previewPan is null) return;
+        _previewVolume = _previewPan = null;
+        _owner.RestoreMixPreview();
+        PreviewChanged();
+    }
     private void PreviewChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
     public void Refresh()
     {

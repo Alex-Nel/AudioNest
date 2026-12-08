@@ -18,6 +18,16 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
     private double? _previewPan;
     private EffectTarget? _adjustingTarget;
     public bool IsTrack => _track is not null;
+    public bool IsMono
+    {
+        get => _track?.Layout == TrackChannelLayout.Mono;
+        set { if (value && CanEdit && _track is { } track && !IsMono) owner.SetTrackLayout(track.Id, TrackChannelLayout.Mono); }
+    }
+    public bool IsStereo
+    {
+        get => _track?.Layout == TrackChannelLayout.Stereo;
+        set { if (value && CanEdit && _track is { } track && !IsStereo) owner.SetTrackLayout(track.Id, TrackChannelLayout.Stereo); }
+    }
     public bool ShowTimelineStart => !IsTrack;
     public string NameLabel => IsTrack ? "Track name" : "Clip name";
     public string VolumeLabel => IsTrack ? "Track volume" : "Clip volume";
@@ -162,6 +172,14 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
             if (CanEdit && Target == target) SetMix(volume, pan);
             else owner.RestoreMixPreview();
         }
+        Changed();
+    }
+    public void CancelAdjustment()
+    {
+        if (_adjustingTarget is null) return;
+        _previewVolume = _previewPan = null;
+        _adjustingTarget = null;
+        owner.RestoreMixPreview();
         Changed();
     }
     public void Refresh(AudioClip? clip, AudioTrack? track = null)

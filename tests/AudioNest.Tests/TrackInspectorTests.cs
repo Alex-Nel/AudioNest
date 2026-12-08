@@ -74,7 +74,9 @@ public sealed class TrackInspectorTests
         Assert.True(vm.IsTrackFocused);
         Assert.Null(vm.SelectedClip);
         Assert.False(inspector.FindControl<TextBox>("ClipStartEditor")!.IsVisible);
-        Assert.Equal("Solo", inspector.FindControl<CheckBox>("ClipLockBox")!.Content);
+        Assert.False(inspector.FindControl<CheckBox>("ClipLockBox")!.IsEffectivelyVisible);
+        Assert.False(inspector.FindControl<ClipMixSlider>("ClipVolumeSlider")!.IsEffectivelyVisible);
+        Assert.True(inspector.FindControl<Avalonia.Controls.Primitives.ToggleButton>("TrackStereoButton")!.IsEffectivelyVisible);
         actions[2].Command!.Execute(null); Layout();
         Assert.Equal(EffectKind.Limiter, vm.SelectedTrack.Effects.Single().Kind);
         Assert.Equal(EffectKind.Compressor, vm.SelectedTrack.Clips[0].Effects.Single().Kind);

@@ -601,6 +601,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Muted = muted }), keepPlaying: true);
     public void SetTrackSolo(Guid id, bool solo) => Edit("Track solo",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Solo = solo }), keepPlaying: true);
+    public void SetTrackLayout(Guid id, TrackChannelLayout layout)
+    {
+        if (!CanEdit || !Enum.IsDefined(layout) || Project.Tracks.FirstOrDefault(t => t.Id == id) is not { } track || track.Layout == layout) return;
+        // Layout is a rendering choice: preserve source media, effects and saved
+        // pan values so returning to Stereo restores the original channel mix.
+        Edit("Track channel layout", p =>
+        {
+            Inspector.Properties.CancelAdjustment();
+            foreach (var header in TrackHeaders) header.CancelAdjustment();
+            foreach (var editor in Inspector.AllEditors.ToArray()) editor.CancelAdjustment();
+            return ProjectEdits.UpdateTrack(p, id, t => t with { Layout = layout });
+        }, keepPlaying: true);
+    }
     public void SetTrackMix(Guid id, double? volume, double? pan) => Edit("Track mix",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Volume = (float)(volume ?? t.Volume), Pan = (float)(pan ?? t.Pan) }), keepPlaying: true);
     public void ChangeClipEffect(Guid clip, int index, EffectSpec expected, EffectSpec? replacement)
