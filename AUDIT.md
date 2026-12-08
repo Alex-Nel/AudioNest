@@ -1013,6 +1013,42 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-07 — Simplify Track Inspector and add channel layout selection
+
+- Removed duplicate track mute/solo/volume/pan controls from the inspector UI,
+  retaining the editable track name and track effects. Timeline mixing controls
+  and all Clip Inspector controls remain unchanged.
+- Added an equal-width, adjoining Mono/Stereo radio-button selector with toggle
+  styling, keyboard activation, accessible labels and source/pan tooltips.
+  One-way bindings prevent selection refresh from writing edits. Explicit click
+  handling restores the checked state after rejected preparation.
+- Layout switching edits only the existing track Layout field, without rewriting
+  media, clips, effect chains, saved pan or other track settings. Existing rendering
+  averages source channels for mono and centers output; returning to stereo
+  restores original channels and saved balance. Existing project persistence and
+  plugin cache layout keys require no schema/DSP changes.
+- Cancelled pending inspector/header mix and effect gestures before layout edits,
+  preventing delayed releases from overwriting saved settings. Valid changes
+  prepare before history publication and retain live playback; no-op/invalid
+  requests preserve history/redo. Existing busy/recording/target guards apply.
+- Updated README, architecture/testing guidance and Native AOT smoke coverage.
+
+### Verification
+
+- Full native-enabled Release suite: **510 passed, 0 failed, 0 skipped**.
+  Six new cases cover pointer/keyboard/exclusive selector state, selection refresh,
+  unchanged clip controls, history, asymmetric stereo/centered mono rendering,
+  restored pan, unchanged source/effects, save/reopen, playback continuity,
+  recording guards, preview cancellation, plugin layout invalidation and
+  preparation-failure rollback including visual selection.
+- Reviewed normal/200-pixel inspector screenshots in both themes. Solution/smoke
+  formatting and whitespace checks pass.
+- Windows x64 Native AOT desktop and plugin-smoke publishes pass. Native smoke
+  activates the selector and undoes the layout edit alongside existing real native
+  plugin and package tests.
+- No dependencies, schema changes, physical audio I/O, commits or pushes.
+  Other-platform/high-DPI and third-party vendor acceptance remain manual.
+
 ## 2026-12-07 — Remove track-header help entries and refresh artwork
 
 - Removed the final two track-header context-menu rows from shortcut help,

@@ -133,9 +133,14 @@ uses the selected track and playhead. Right-click paste/split uses the clicked t
   immediately, without an Apply button; invalid input shows an error and leaves
   the project unchanged. Length/source offset are read-only; trim in the timeline
   to change the source region.
-- Click a track header to switch to **Track Inspector**: name, mute, solo, volume,
-  pan, and effect sections apply to the entire track. It has no timeline-start or
-  lock control. Clicking empty timeline/header space clears focus and shows empty,
+- Click a track header to switch to **Track Inspector**: editable name, a two-sided
+  **Mono / Stereo** channel selector, and track effect sections. Mute, solo, volume
+  and pan remain in the timeline track header, without inspector duplicates.
+  Switching channels is undoable and non-destructive: Mono averages source channels
+  and centers output; Stereo uses the original channels and saved pan settings.
+  Mono source recordings do not gain stereo information. The selector is disabled
+  during recording or busy operations. It has no timeline-start or lock control.
+  Clicking empty timeline/header space clears focus and shows empty,
   disabled clip properties. The last track may still be remembered as an import/
   paste destination; that does not make it an effect target.
 - Clip mute/volume/pan are independent of track controls. Volume is 0–2× and pan

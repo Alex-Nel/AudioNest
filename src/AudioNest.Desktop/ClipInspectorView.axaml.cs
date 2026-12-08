@@ -11,6 +11,17 @@ namespace AudioNest.Desktop;
 
 public partial class ClipInspectorView : UserControl
 {
+    private void TrackLayoutClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { DataContext: ClipPropertiesViewModel properties } button) return;
+        if (button == TrackMonoButton) properties.IsMono = true;
+        else properties.IsStereo = true;
+        // A rejected edit leaves the bound value unchanged, so binding equality
+        // checks alone cannot undo the radio button's optimistic local toggle.
+        TrackMonoButton.SetCurrentValue(Avalonia.Controls.Primitives.ToggleButton.IsCheckedProperty, properties.IsMono);
+        TrackStereoButton.SetCurrentValue(Avalonia.Controls.Primitives.ToggleButton.IsCheckedProperty, properties.IsStereo);
+        e.Handled = true;
+    }
     private void PackageActionsClick(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: PackageEffectEditorViewModel package } button || !package.CanEdit) return;

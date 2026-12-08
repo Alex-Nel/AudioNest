@@ -66,6 +66,14 @@
       <Setter Property="FontSize" Value="12" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
+    <Style Selector="RadioButton.trackLayout">
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
     <Style Selector="Border.effectHeader">
       <Setter Property="Background" Value="{DynamicResource EffectHeaderBackground}" />
     </Style>
@@ -242,7 +250,23 @@
           <TextBlock Text="Name" FontSize="11" />
           <TextBox x:Name="ClipNameEditor" Classes="globalProperty" Text="{Binding Name}" MaxLength="120" IsEnabled="{Binding CanEdit}"
                    a:AutomationProperties.Name="{Binding NameLabel}" />
-          <WrapPanel>
+          <TextBlock Text="Channels" FontSize="11" IsVisible="{Binding IsTrack}" />
+          <Border IsVisible="{Binding IsTrack}" IsEnabled="{Binding CanEdit}" BorderThickness="1"
+                  BorderBrush="{DynamicResource EditorBorder}" CornerRadius="3" Padding="1">
+            <Grid ColumnDefinitions="*,*">
+              <RadioButton x:Name="TrackMonoButton" Classes="trackLayout" Content="Mono"
+                           Theme="{StaticResource {x:Type ToggleButton}}" CornerRadius="2,0,0,2"
+                           IsChecked="{Binding IsMono, Mode=OneWay}" Click="TrackLayoutClick"
+                           a:AutomationProperties.Name="Mono track"
+                           ToolTip.Tip="Average the left and right channels and center the output. Source audio and saved pan settings are preserved." />
+              <RadioButton x:Name="TrackStereoButton" Grid.Column="1" Classes="trackLayout" Content="Stereo"
+                           Theme="{StaticResource {x:Type ToggleButton}}" CornerRadius="0,2,2,0"
+                           IsChecked="{Binding IsStereo, Mode=OneWay}" Click="TrackLayoutClick"
+                           a:AutomationProperties.Name="Stereo track"
+                           ToolTip.Tip="Use the source channels and saved pan settings. Mono source recordings remain mono." />
+            </Grid>
+          </Border>
+          <WrapPanel IsVisible="{Binding !IsTrack}">
             <CheckBox x:Name="ClipMuteBox" Classes="globalProperty" Content="Muted" IsChecked="{Binding Muted}" IsEnabled="{Binding CanEdit}" Margin="0,0,12,0" />
             <CheckBox x:Name="ClipLockBox" Classes="globalProperty" Content="{Binding SecondaryStateLabel}" IsChecked="{Binding SecondaryState}" IsEnabled="{Binding CanEdit}"
                       ToolTip.Tip="{Binding SecondaryStateHint}" />
@@ -251,14 +275,14 @@
           <TextBox x:Name="ClipStartEditor" Classes="globalProperty" Text="{Binding StartText}" IsEnabled="{Binding CanMove}" IsVisible="{Binding ShowTimelineStart}"
                    a:AutomationProperties.Name="Clip start in seconds" />
           <TextBlock Text="{Binding Error}" IsVisible="{Binding HasError}" Foreground="#BA4545" TextWrapping="Wrap" FontSize="11" />
-          <Grid ColumnDefinitions="32,*,45">
+          <Grid ColumnDefinitions="32,*,45" IsVisible="{Binding !IsTrack}">
             <TextBlock Text="Vol" FontSize="11" VerticalAlignment="Center" />
             <local:ClipMixSlider x:Name="ClipVolumeSlider" Grid.Column="1" Value="{Binding Volume}" Minimum="0" Maximum="2"
                    TickFrequency="0.05" IsSnapToTickEnabled="True" SmallChange="0.05" LargeChange="0.25" IsEnabled="{Binding CanEdit}"
                    a:AutomationProperties.Name="{Binding VolumeLabel}" ToolTip.Tip="Volume: 0 is silence, 1 is original, 2 is twice the amplitude" />
             <TextBlock Grid.Column="2" Text="{Binding VolumeText}" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" />
           </Grid>
-          <Grid ColumnDefinitions="32,*,45">
+          <Grid ColumnDefinitions="32,*,45" IsVisible="{Binding !IsTrack}">
             <TextBlock Text="Pan" FontSize="11" VerticalAlignment="Center" />
             <local:ClipMixSlider x:Name="ClipPanSlider" Grid.Column="1" IsPan="True" Value="{Binding Pan}" Minimum="-1" Maximum="1"
                    TickFrequency="0.05" IsSnapToTickEnabled="True" SmallChange="0.05" LargeChange="0.25" IsEnabled="{Binding CanPan}"
