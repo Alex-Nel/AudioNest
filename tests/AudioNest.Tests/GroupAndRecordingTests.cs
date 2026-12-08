@@ -234,7 +234,11 @@ public sealed class GroupAndRecordingTests
     public void ExportOptionsChooseAllFormatsAndValidateDestination()
     {
         using var directory = new TempDirectory();
-        var model = new ExportOptionsViewModel(true) { Path = Path.Combine(directory.Path, "mix.wav") };
+        var model = new ExportOptionsViewModel(true);
+        Assert.Equal(AudioFileType.For(AudioFileFormat.Mp3), model.SelectedFormat);
+        Assert.Equal("Mixdown.mp3", Path.GetFileName(model.Path));
+        Assert.Equal(new[] { "MP3", "WAV", "AAC", "OGG", "FLAC" }, model.Formats.Select(f => f.Name));
+        model.Path = Path.Combine(directory.Path, "mix.mp3");
         Assert.True(model.CanExport);
         foreach (var format in model.Formats)
         {
@@ -253,9 +257,14 @@ public sealed class GroupAndRecordingTests
         using var directory = new TempDirectory();
         var window = new ExportOptionsWindow(true);
         var model = (ExportOptionsViewModel)window.DataContext!;
-        model.Path = Path.Combine(directory.Path, "mix.wav");
+        model.Path = Path.Combine(directory.Path, "mix.mp3");
         window.Show(); Layout();
         var formats = window.FindControl<ComboBox>("FormatBox")!;
+        Assert.Equal(AudioFileType.For(AudioFileFormat.Mp3), formats.SelectedItem);
+        Assert.Contains(formats.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "MP3");
+        formats.SelectedItem = AudioFileType.For(AudioFileFormat.Wav);
+        Layout();
+        Assert.EndsWith(".wav", window.FindControl<TextBox>("OutputPathBox")!.Text);
         formats.SelectedItem = AudioFileType.For(AudioFileFormat.Mp3);
         Layout();
         Assert.EndsWith(".mp3", window.FindControl<TextBox>("OutputPathBox")!.Text);

@@ -7,8 +7,8 @@ public sealed record ExportRequest(string Path, AudioFileFormat Format);
 
 public sealed class ExportOptionsViewModel(bool hasAudio) : INotifyPropertyChanged
 {
-    private string _path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Mixdown.wav");
-    private AudioFileType _format = AudioFileType.For(AudioFileFormat.Wav);
+    private string _path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Mixdown.mp3");
+    private AudioFileType _format = AudioFileType.For(AudioFileFormat.Mp3);
     public IReadOnlyList<AudioFileType> Formats => AudioFileType.All;
     public string Path
     {

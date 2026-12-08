@@ -1013,6 +1013,19 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-08 — Simplify export labels and default to MP3
+
+- Export format labels are now MP3, WAV, AAC, OGG and FLAC, without codec/container
+  qualifiers. Encoder formats/settings are unchanged.
+- Export opens with MP3 selected and the suggested filename `Mixdown.mp3`.
+  MP3 is also first in the format list, followed by WAV, AAC, OGG and FLAC.
+  Format changes continue to update the filename extension and validate it.
+- Updated README and existing export/overwrite tests for the new default, simple
+  labels, visible selected format and extension switching.
+- Full native-enabled Release suite: **510 passed, 0 failed, 0 skipped**.
+  Solution formatting, whitespace checks and Windows x64 Native AOT publish pass.
+  No dependencies, schema changes, commits or pushes.
+
 ## 2026-12-07 — Simplify Track Inspector and add channel layout selection
 
 - Removed duplicate track mute/solo/volume/pan controls from the inspector UI,

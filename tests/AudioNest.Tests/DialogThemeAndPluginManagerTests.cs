@@ -111,7 +111,7 @@ public sealed class DialogThemeAndPluginManagerTests
         Click(confirm, "Cancel");
         Assert.Single(vm.Packages.Packages);
         manager.Close(); Layout();
-        var path = Path.Combine(directory.Path, "existing.wav"); File.WriteAllText(path, "Do not overwrite.");
+        var path = Path.Combine(directory.Path, "existing.mp3"); File.WriteAllText(path, "Do not overwrite.");
         var export = new ExportOptionsWindow(true); export.Show(owner); Layout();
         export.FindControl<TextBox>("OutputPathBox")!.Text = path; Layout();
         Click(export, "Export");
