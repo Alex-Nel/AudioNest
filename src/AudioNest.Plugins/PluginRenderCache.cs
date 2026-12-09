@@ -25,10 +25,13 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
         var buffers = new Dictionary<Guid, AudioBuffer>();
         var staged = new Dictionary<Guid, Cached>();
         var preparedClips = new HashSet<Guid>();
+
+        // Synthetic assets exist only in the prepared graph; the serializable project stays untouched.
         AudioBuffer Resolve(Guid id) => buffers.TryGetValue(id, out var buffer) ? buffer : getBuffer(id);
         static bool HasPlugins(ImmutableArray<EffectSpec> chain) => EffectPackages.Active(chain).Any(e => e.Kind == EffectKind.Plugin);
         Cached PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Func<float[]> render)
         {
+            // Layout/rate/source identity all affect audio, even when effect settings are unchanged.
             if (!_cache.TryGetValue(id, out var cached) || !Equals(cached.Description, description) ||
                 cached.Rate != project.SampleRate || cached.Mono != mono || cached.Duration != duration ||
                 !cached.Sources.AsSpan().SequenceEqual(sources))
@@ -41,6 +44,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
             buffers.Add(cached.Asset, cached.Buffer);
             return cached;
         }
+
         var tracks = ImmutableArray.CreateBuilder<AudioTrack>();
         foreach (var track in project.Tracks)
         {
@@ -48,7 +52,11 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
             var clips = ImmutableArray.CreateBuilder<AudioClip>();
             foreach (var clip in track.Clips)
             {
-                if (!HasPlugins(clip.Effects) || clip.Muted) { clips.Add(clip); continue; }
+                if (!HasPlugins(clip.Effects) || clip.Muted)
+                {
+                    clips.Add(clip);
+                    continue;
+                }
                 var source = getBuffer(clip.AssetId);
                 if (source.Format != format) throw new InvalidDataException("Plugin source format differs from project.");
                 var cached = PrepareBuffer(clip.Id, clip, mono, clip.Length, [source], () =>
@@ -64,6 +72,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
                     return Process(samples, clip.Effects, format);
                 });
                 clips.Add(clip with { AssetId = cached.Asset, SourceOffset = 0, Volume = 1, Effects = [] });
+                // Remember folding was already done; downstream mixing must not average it again.
                 preparedClips.Add(clip.Id);
             }
             var prepared = track with { Clips = clips.ToImmutable() };
@@ -107,6 +116,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
 
     private float[] Process(float[] samples, ImmutableArray<EffectSpec> chain, PcmFormat format)
     {
+        // Preserve serial order across built-in/native boundaries, including normalizer input scans.
         var builtins = new BuiltInEffectFactory();
         foreach (var spec in EffectPackages.Active(chain))
         {

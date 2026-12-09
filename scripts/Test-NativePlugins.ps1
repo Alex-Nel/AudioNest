@@ -6,6 +6,7 @@ $ErrorActionPreference = "Stop"
 $repository = Split-Path $PSScriptRoot -Parent
 $source = Join-Path $Workspace "PluginUI"
 $fixtures = Join-Path $Workspace "fixtures"
+# Pin the upstream native fixtures so test behavior does not drift with PluginUI's default branch.
 $revision = "bc3041461bfbd65e32c8b8bc753f5de56968f1e0"
 function Run([string]$Executable, [string[]]$Arguments) {
     & $Executable @Arguments
@@ -23,6 +24,7 @@ Run "dotnet" @("publish", "$source/tests/PluginUI.Host.TestVst2/PluginUI.Host.Te
 Run "dotnet" @("build", "$repository/AudioNest.sln", "-c", "Release")
 $oldFixtures = $env:AUDIONEST_VST_FIXTURES
 $oldScanner = $env:AUDIONEST_PLUGIN_SCANNER
+# Scope fixture/scanner overrides to this run; keep the caller's environment intact.
 try {
     $env:AUDIONEST_VST_FIXTURES = $fixtures
     if ($Scanner) { $env:AUDIONEST_PLUGIN_SCANNER = (Resolve-Path $Scanner).Path }

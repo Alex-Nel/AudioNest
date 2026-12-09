@@ -83,8 +83,13 @@ public sealed class AudioTransport(IAudioBackend backend) : ITransportClock, IDi
 
     private void Render(Span<float> output)
     {
+        // Read one graph reference per callback. A live edit cannot replace it halfway through a block.
         var plan = Volatile.Read(ref _plan);
-        if (!IsPlaying || plan is null) { output.Clear(); return; }
+        if (!IsPlaying || plan is null)
+        {
+            output.Clear();
+            return;
+        }
         var position = Position;
         if (position >= plan.Duration)
         {
@@ -94,11 +99,13 @@ public sealed class AudioTransport(IAudioBackend backend) : ITransportClock, IDi
         }
         if (!ReferenceEquals(plan, _renderedPlan))
         {
+            // Only this thread may copy envelopes/delays from the previously rendered graph.
             if (_renderedPlan is { } previous) plan.AdoptStateFrom(previous);
             _renderedPlan = plan;
         }
         plan.Render(position, output);
         OutputMeter.Measure(output);
+        // Advance in frames, not interleaved samples, and never beyond the project endpoint.
         var next = Math.Min(plan.Duration, position + output.Length / plan.Format.Channels);
         Interlocked.Exchange(ref _position, next);
         if (next >= plan.Duration) Volatile.Write(ref _playing, 0);

@@ -1,5 +1,11 @@
 # Architecture and extension guide
 
+For a shorter file-by-file entry route, see [CODE_GUIDE.md](CODE_GUIDE.md).
+Large coordinators use responsibility-named partial files while retaining one
+owner and the existing APIs/lifetimes. Domain records have individual source files;
+render preparation and native codec/session wrappers are separated from their
+callback/device entry points. This organization does not change dependency direction.
+
 ## Dependency direction
 
 ```text

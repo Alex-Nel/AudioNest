@@ -135,6 +135,7 @@ public partial class ClipInspectorView : UserControl
     }
     private void UpdateDestination()
     {
+        // Hit-test package membership before insertion order. A package's gutter targets the root.
         ClearPackageHighlight();
         if (_dragged is null || _vm is null) return;
         var sections = EffectSections.GetVisualDescendants().OfType<StackPanel>()
@@ -228,6 +229,7 @@ public partial class ClipInspectorView : UserControl
         if (commit) UpdateDestination();
         var destination = _destination;
         var packageId = _destinationPackage;
+        // Clear capture/visual state before the edit notifies bindings and reconciles editor objects.
         CancelDrag();
         if (commit) editor.MoveToContainer(packageId, destination);
         e.Handled = true;

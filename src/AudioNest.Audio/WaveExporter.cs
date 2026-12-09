@@ -15,6 +15,7 @@ public static class WaveExporter
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
             using (var writer = new BinaryWriter(stream, Encoding.ASCII))
             {
+                // RIFF stores byte counts, while RenderPlan addresses interleaved float frames.
                 writer.Write("RIFF"u8);
                 writer.Write((uint)(36 + dataBytes));
                 writer.Write("WAVEfmt "u8);
@@ -27,6 +28,7 @@ public static class WaveExporter
                 writer.Write((short)16);
                 writer.Write("data"u8);
                 writer.Write((uint)dataBytes);
+
                 var buffer = new float[4096 * plan.Format.Channels];
                 for (long frame = 0; frame < plan.Duration; frame += 4096)
                 {
@@ -38,6 +40,7 @@ public static class WaveExporter
                 }
                 stream.Flush(true);
             }
+            // Failed/cancelled rendering never replaces a previous completed export.
             File.Move(temp, path, true);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

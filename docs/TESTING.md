@@ -1,5 +1,11 @@
 # Testing
 
+For the module/file map and edit-to-audio flow, see [CODE_GUIDE.md](CODE_GUIDE.md).
+Readability-only refactors should retain the existing behavioral assertions,
+including failed-preparation rollback, reference-identity reuse, callback allocation
+limits, capture cancellation and atomic saves. Run the full native-enabled suite,
+format checks and Native AOT smoke/startup checks rather than relying on compilation alone.
+
 ## Track channel layout
 
 `TrackLayoutTests` checks pointer/keyboard selection, exclusive checked state,

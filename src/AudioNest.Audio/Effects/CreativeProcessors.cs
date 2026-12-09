@@ -28,7 +28,11 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
             var silent = true;
             for (var ch = 0; ch < Channels; ch++)
                 if (samples[frame + ch] != 0) silent = false;
-            if (!silent) { _silentFrames = 0; _empty = false; }
+            if (!silent)
+            {
+                _silentFrames = 0;
+                _empty = false;
+            }
             else if (_empty) continue;
             else if (++_silentFrames > TailFrames)
             {
@@ -44,10 +48,12 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
             NextFrame();
         }
     }
+
     protected abstract float Tick(float input, int channel);
     protected abstract void NextFrame();
     protected abstract void ClearBuffers();
     protected abstract void CopyBuffers(DelayEffectProcessor previous);
+
     public void Reset()
     {
         ClearBuffers();
@@ -57,7 +63,12 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
     public void AdvanceSilence(long frames)
     {
         if (frames <= 0 || _empty || _spec.Mix == 0) return;
-        if (frames > TailFrames - _silentFrames) { Reset(); return; }
+        if (frames > TailFrames - _silentFrames)
+        {
+            Reset();
+            return;
+        }
+        // Short gaps still evolve the feedback state; long gaps can discard a fully drained tail.
         Span<float> silence = stackalloc float[256];
         while (frames > 0)
         {
@@ -87,6 +98,7 @@ internal sealed class EchoProcessor : DelayEffectProcessor
     private int _position;
     private static double TailSeconds(EffectSpec spec)
     {
+        // Stop after feedback falls below -80 dB, with a hard cap for predictable preparation cost.
         var repeats = spec.Feedback == 0 ? 1 : 1 + Math.Ceiling(Math.Log(0.0001) / Math.Log(spec.Feedback));
         return Math.Min(30, spec.Value / 1000d * repeats);
     }
@@ -101,8 +113,18 @@ internal sealed class EchoProcessor : DelayEffectProcessor
         _delay[_position + channel] = input + delayed * _feedback;
         return delayed;
     }
-    protected override void NextFrame() { _position += Channels; if (_position == _delay.Length) _position = 0; }
-    protected override void ClearBuffers() { Array.Clear(_delay); _position = 0; }
+    protected override void NextFrame()
+    {
+        _position += Channels;
+        if (_position == _delay.Length) _position = 0;
+    }
+
+    protected override void ClearBuffers()
+    {
+        Array.Clear(_delay);
+        _position = 0;
+    }
+
     protected override void CopyBuffers(DelayEffectProcessor previous)
     {
         var old = (EchoProcessor)previous;
@@ -122,6 +144,7 @@ internal sealed class ReverbProcessor : DelayEffectProcessor
     private readonly float _damping;
     public ReverbProcessor(EffectSpec spec, PcmFormat format) : base(spec, format, spec.Value * 2 + 0.1)
     {
+        // Fixed delay times are converted to frames; feedback reaches -60 dB over the chosen decay.
         double[] seconds = [0.0297, 0.0371, 0.0411, 0.0437, 0.005, 0.0017];
         _buffers = seconds.Select(s => new float[Math.Max(1, (int)Math.Round(s * format.SampleRate)) * format.Channels]).ToArray();
         for (var i = 0; i < 4; i++)
@@ -131,6 +154,7 @@ internal sealed class ReverbProcessor : DelayEffectProcessor
     }
     protected override float Tick(float input, int channel)
     {
+        // Parallel combs build the decay; serial allpasses diffuse their combined output.
         var wet = 0f;
         for (var i = 0; i < 4; i++)
         {

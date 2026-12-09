@@ -1,0 +1,145 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+
+namespace AudioNest.Desktop;
+
+// Dialogs gather user decisions; the view model owns the resulting edits and I/O.
+public partial class MainWindow
+{
+    private async Task RenameTrackAsync(Guid id)
+    {
+        var track = _vm.Project.Tracks.FirstOrDefault(t => t.Id == id);
+        if (track is null) return;
+        var dialog = new Window { Title = "Rename track", Width = 360, Height = 160, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var name = new TextBox { Name = "TrackNameBox", Text = track.Name, MaxLength = 120 };
+        var accept = new Button { Name = "RenameTrackButton", Content = "Rename", IsDefault = true };
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        accept.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(name.Text)) dialog.Close(name.Text.Trim());
+        };
+        cancel.Click += (_, _) => dialog.Close(null);
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(16),
+            Spacing = 12,
+            Children = { name, new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8, Children = { accept, cancel } } }
+        };
+        dialog.Opened += (_, _) =>
+        {
+            name.Focus();
+            name.SelectAll();
+        };
+        var result = await dialog.ShowDialog<string?>(this);
+        if (result is not null) _vm.RenameTrack(id, result);
+    }
+
+    private async Task<bool> ConfirmDiscardAsync()
+    {
+        if (!_vm.IsDirty) return true;
+        var dialog = new Window { Title = "Unsaved changes", Width = 360, Height = 160, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var cancel = new Button { Name = "KeepEditingButton", Content = "Keep editing" };
+        var discard = new Button { Name = "DiscardChangesButton", Content = "Discard changes" };
+        cancel.Click += (_, _) => dialog.Close(false);
+        discard.Click += (_, _) => dialog.Close(true);
+        dialog.Content = new StackPanel
+        {
+            Name = "DiscardDialogContent",
+            Margin = new Avalonia.Thickness(24),
+            Spacing = 18,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock
+                {
+                    Name = "DiscardDialogMessage",
+                    Text = "Discard unsaved project changes?",
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                    TextAlignment = Avalonia.Media.TextAlignment.Center,
+                    TextWrapping = Avalonia.Media.TextWrapping.Wrap
+                },
+                new StackPanel
+                {
+                    Name = "DiscardDialogActions",
+                    Orientation = Avalonia.Layout.Orientation.Horizontal,
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                    Spacing = 12,
+                    Children = { cancel, discard }
+                }
+            }
+        };
+        return await dialog.ShowDialog<bool>(this);
+    }
+
+    private void OnClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (_allowClose) return;
+        e.Cancel = true;
+        if (_confirmingClose) return;
+        _confirmingClose = true;
+        // Never re-enter Close inside the original Closing callback, even when the
+        // confirmation task completes synchronously (e.g. a clean new project).
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                if (_vm.IsBusy) return;
+                if (_vm.IsRecording) await _vm.StopAsync();
+                if (await ConfirmDiscardAsync())
+                {
+                    _allowClose = true;
+                    Close();
+                }
+            }
+            finally { _confirmingClose = false; }
+        });
+    }
+
+    private async Task<string?> PickOpenAsync(FilePickerFileType type)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        { AllowMultiple = false, FileTypeFilter = [type] });
+        return files.FirstOrDefault()?.TryGetLocalPath();
+    }
+
+    private async Task<string?> PickSaveAsync(FilePickerFileType type, string name, string extension)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        { SuggestedFileName = name, DefaultExtension = extension, FileTypeChoices = [type], ShowOverwritePrompt = true });
+        return file?.TryGetLocalPath();
+    }
+
+    private async Task SaveAsync(bool saveAs)
+    {
+        var path = !saveAs ? _vm.ProjectPath : null;
+        path ??= await PickSaveAsync(ProjectType, "Untitled.audionest", "audionest");
+        if (path is not null) await _vm.SaveAsync(path);
+    }
+
+    private async Task NewProjectAsync()
+    {
+        if (_vm.CanEdit && await ConfirmDiscardAsync()) _vm.New();
+    }
+
+    private async Task OpenProjectAsync()
+    {
+        if (!await ConfirmDiscardAsync()) return;
+        var path = await PickOpenAsync(ProjectType);
+        if (path is not null) await _vm.OpenAsync(path);
+    }
+
+    private async Task ImportAudioAsync()
+    {
+        var path = await PickOpenAsync(AudioType);
+        if (path is not null) await _vm.ImportAsync(path);
+    }
+
+    private async Task ExportAudioAsync()
+    {
+        var request = await new ExportOptionsWindow(_vm.Project.Duration > 0).ShowDialog<ExportRequest?>(this);
+        if (request is not null) await _vm.ExportAsync(request.Path, request.Format);
+    }
+}

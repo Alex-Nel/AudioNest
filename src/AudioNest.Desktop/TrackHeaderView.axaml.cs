@@ -28,6 +28,8 @@ public partial class TrackHeaderView : UserControl
         }, RoutingStrategies.Tunnel);
         void Finish()
         {
+            // Let the slider publish its final Value before committing the captured gesture.
+            // EndAdjustment clears preview state, so release plus capture-loss still commits once.
             var track = DataContext as TrackHeaderViewModel;
             Dispatcher.UIThread.Post(() => track?.EndAdjustment());
         }

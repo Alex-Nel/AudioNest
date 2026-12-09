@@ -11,6 +11,7 @@ using PluginUI.Host.Catalog;
 
 namespace AudioNest.Desktop;
 
+/// <summary>Local catalog management. Scans run in a helper process; removal only unregisters files.</summary>
 public sealed class PluginManagerWindow : Window
 {
     private readonly PluginRegistry _registry;
@@ -33,7 +34,10 @@ public sealed class PluginManagerWindow : Window
     {
         _registry = registry;
         Title = "Plugin manager";
-        Width = 850; Height = 580; MinWidth = 620; MinHeight = 400;
+        Width = 850;
+        Height = 580;
+        MinWidth = 620;
+        MinHeight = 400;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         _list.ItemTemplate = new FuncDataTemplate<PluginRegistration>((entry, _) =>
@@ -162,6 +166,7 @@ public sealed class PluginManagerWindow : Window
     }
     private async Task ScanAsync(IEnumerable<string> paths)
     {
+        // Materialize selection before awaiting, and merge results only after a completed scan.
         var selected = paths.ToArray();
         if (selected.Length == 0 || _scan is not null) return;
         using var cancellation = new CancellationTokenSource();

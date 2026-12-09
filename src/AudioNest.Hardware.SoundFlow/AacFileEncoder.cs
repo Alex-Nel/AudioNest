@@ -17,6 +17,7 @@ internal sealed partial class AacFileEncoder : IAudioFileEncoder
     private nint _encoder;
     private Exception? _writeError;
 
+    // Resolve the bundled codec library for both regular and self-contained/AOT deployments.
     static AacFileEncoder()
     {
         NativeLibrary.SetDllImportResolver(typeof(AacFileEncoder).Assembly, (name, assembly, path) =>
@@ -37,8 +38,14 @@ internal sealed partial class AacFileEncoder : IAudioFileEncoder
         _encoder = Create();
         if (_encoder == 0) throw new IOException("Unable to create AAC encoder.");
         var result = Initialize(_encoder, "adts", _writer, 0, SampleFormat.F32, (uint)format.Channels, (uint)format.SampleRate);
-        if (result != 0) { Free(_encoder); _encoder = 0; throw new IOException($"Unable to initialize AAC/ADTS encoder ({result})."); }
+        if (result != 0)
+        {
+            Free(_encoder);
+            _encoder = 0;
+            throw new IOException($"Unable to initialize AAC/ADTS encoder ({result}).");
+        }
     }
+
     public unsafe void Write(Span<float> samples)
     {
         ObjectDisposedException.ThrowIf(_encoder == 0, this);
@@ -50,10 +57,19 @@ internal sealed partial class AacFileEncoder : IAudioFileEncoder
         }
         if (_writeError is not null) throw new IOException("Cannot write AAC output.", _writeError);
     }
+    // Never unwind a managed exception through native FFmpeg frames. Report it on the managed side.
     private unsafe nuint WriteBytes(nint state, nint data, nuint count)
     {
-        try { _stream.Write(new ReadOnlySpan<byte>((void*)data, checked((int)count))); return count; }
-        catch (Exception ex) { _writeError = ex; return 0; }
+        try
+        {
+            _stream.Write(new ReadOnlySpan<byte>((void*)data, checked((int)count)));
+            return count;
+        }
+        catch (Exception ex)
+        {
+            _writeError = ex;
+            return 0;
+        }
     }
     public void Dispose()
     {
@@ -67,7 +83,11 @@ internal sealed partial class AacFileEncoder : IAudioFileEncoder
             if (_writeError is not null) throw new IOException("Cannot finalize AAC output.", _writeError);
             _stream.Flush(true);
         }
-        finally { _stream.Dispose(); GC.SuppressFinalize(this); }
+        finally
+        {
+            _stream.Dispose();
+            GC.SuppressFinalize(this);
+        }
     }
     ~AacFileEncoder() { try { Dispose(); } catch { /* No exception may escape a finalizer. */ } }
 

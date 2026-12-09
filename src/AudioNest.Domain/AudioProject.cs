@@ -3,7 +3,11 @@ using System.Text.Json.Serialization;
 
 namespace AudioNest.Domain;
 
-// Times are integer sample frames in the project clock, never UI pixels or wall time.
+/// <summary>
+/// Immutable project metadata shared by editing, persistence and rendering.
+/// Times are integer sample frames in the project clock, never UI pixels or wall time.
+/// Audio samples and native handles belong to services, not these records.
+/// </summary>
 public sealed record AudioProject
 {
     public const int CurrentVersion = 8;
@@ -23,6 +27,7 @@ public sealed record AudioProject
         if (string.IsNullOrWhiteSpace(Name) || SampleRate is < 8000 or > 192000 ||
             Assets.IsDefault || Tracks.IsDefault)
             throw new InvalidDataException("Invalid project header.");
+        // Identity is unique across assets, tracks and clips, not just within each collection.
         var ids = new HashSet<Guid>();
         foreach (var asset in Assets)
         {
@@ -41,6 +46,7 @@ public sealed record AudioProject
             {
                 if (clip is null) throw new InvalidDataException("Null clip.");
                 var asset = Assets.FirstOrDefault(a => a.Id == clip.AssetId);
+                // Subtract before comparing source bounds to avoid overflowing long values.
                 if (clip.Id == Guid.Empty || !ids.Add(clip.Id) || asset is null ||
                     string.IsNullOrWhiteSpace(clip.Name) || clip.Start < 0 || clip.SourceOffset < 0 ||
                     clip.Length <= 0 || clip.Length > long.MaxValue - clip.Start ||
@@ -59,6 +65,7 @@ public sealed record AudioProject
         var packages = new HashSet<Guid>();
         foreach (var effect in effects)
         {
+            // Packages carry a saved baseline and editable children; nested packages are forbidden.
             if (effect?.Kind == EffectKind.Package)
             {
                 if (!allowPackages || effect.Package is not { } package || package.InstanceId == Guid.Empty ||
@@ -69,6 +76,8 @@ public sealed record AudioProject
                 ValidateEffects(package.Effects, allowPackages: false);
                 continue;
             }
+            // Check every persisted field, even when the current effect kind does not use it.
+            // This keeps malformed settings out of history, JSON and processor construction.
             if (effect is null || !float.IsFinite(effect.Value) ||
                 effect.Package is not null ||
                 !float.IsFinite(effect.Ratio) || effect.Ratio is < 1 or > 20 ||
@@ -95,72 +104,4 @@ public sealed record AudioProject
                 throw new InvalidDataException("Unsupported effect or invalid effect parameter.");
         }
     }
-}
-
-// Paths are absolute in a live session; persistence rebases them to portable relative paths.
-public sealed record AudioAsset(Guid Id, string Path, long FrameCount);
-
-public sealed record AudioTrack
-{
-    [JsonConstructor]
-    public AudioTrack(float volume = 1) => Volume = volume;
-
-    public Guid Id { get; init; } = Guid.NewGuid();
-    public string Name { get; init; } = "Audio track";
-    public bool Muted { get; init; }
-    public bool Solo { get; init; }
-    public TrackChannelLayout Layout { get; init; } = TrackChannelLayout.Stereo;
-    // Stereo balance: -1 is left, 0 preserves both channels, +1 is right.
-    public float Pan { get; init; }
-    public float Volume { get; init; } = 1;
-    public ImmutableArray<EffectSpec> Effects { get; init; } = [];
-    public ImmutableArray<AudioClip> Clips { get; init; } = [];
-}
-
-public enum TrackChannelLayout { Stereo, Mono }
-
-public sealed record AudioClip
-{
-    // An optional constructor parameter preserves unity for absent JSON volume.
-    // Source-generated init-only property setters otherwise supply default(float).
-    [JsonConstructor]
-    public AudioClip(float volume = 1) => Volume = volume;
-
-    public Guid Id { get; init; } = Guid.NewGuid();
-    public Guid AssetId { get; init; }
-    public string Name { get; init; } = "Audio clip";
-    public bool Muted { get; init; }
-    public bool Locked { get; init; }
-    public float Volume { get; init; } = 1;
-    public float Pan { get; init; }
-    public long Start { get; init; }
-    public long SourceOffset { get; init; }
-    public long Length { get; init; }
-    public ImmutableArray<EffectSpec> Effects { get; init; } = [];
-
-    [JsonIgnore]
-    public long End => checked(Start + Length);
-}
-
-public enum EffectKind { Gain, HardLimiter, Compressor, Limiter, Normalizer, NoiseReduction, Amplifier, Reverb, Echo, Distortion, Plugin, Package }
-
-// Ordered, serializable descriptions, not live DSP instances or third-party plugin objects.
-public sealed record EffectSpec(EffectKind Kind, float Value, bool Bypassed = false,
-    float Ratio = 4, float AttackMs = 10, float ReleaseMs = 100, float MakeupDb = 0, float ReductionDb = 12,
-    float Mix = 0.25f, float Feedback = 0.35f, float Damping = 0.5f, float OutputDb = -6, PluginSpec? Plugin = null,
-    AppliedEffectPackage? Package = null);
-
-public enum PluginTechnology { Vst2, Vst3 }
-
-// No executable path in a project: only explicitly registered plugins can load.
-// Immutable base64 snapshots keep applied instances and history independent.
-public sealed record PluginSpec(PluginTechnology Technology, string ClassId, string Name, string Vendor, string State = "")
-{
-    [JsonIgnore]
-    public string Key => $"{Technology}:{ClassId}";
-    [JsonIgnore]
-    public bool IsValid => Enum.IsDefined(Technology) && !string.IsNullOrWhiteSpace(ClassId) &&
-        ClassId.Length <= 128 && !string.IsNullOrWhiteSpace(Name) && Name.Length <= 512 &&
-        Vendor is { Length: <= 512 } && State is { Length: <= 8 * 1024 * 1024 } && ValidState(State);
-    private static bool ValidState(string state) => System.Buffers.Text.Base64.IsValid(state);
 }

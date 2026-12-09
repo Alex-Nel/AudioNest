@@ -11,6 +11,7 @@ public interface IPeakNormalizer : IAudioProcessor
 
 internal sealed class PeakNormalizerProcessor(float target) : IPeakNormalizer
 {
+    // Preparation measures the entire upstream signal once; Process only applies its fixed gain.
     private double _gain = 1;
     public void SetInputPeak(double peak) => _gain = peak > 0 ? target / peak : 1;
     public void Process(Span<float> samples)
@@ -43,6 +44,7 @@ internal sealed class CompressorProcessor : IAudioProcessor
         {
             var peak = 0d;
             for (var ch = 0; ch < _channels; ch++) peak = Math.Max(peak, Math.Abs(samples[frame + ch]));
+            // One envelope drives every channel to avoid shifting the stereo image.
             var level = 20 * Math.Log10(Math.Max(peak, 1e-30));
             var over = Math.Max(0, level - _spec.Value);
             var target = -over * (1 - 1 / _spec.Ratio);
@@ -81,6 +83,7 @@ internal sealed class LimiterProcessor : IAudioProcessor
             var peak = 0d;
             for (var ch = 0; ch < _channels; ch++) peak = Math.Max(peak, Math.Abs(samples[frame + ch]));
             var required = peak > _ceiling ? _ceiling / peak : 1;
+            // Attenuate immediately; only recovery is smoothed, so no lookahead buffer is needed.
             _gain = Math.Min(required, 1 + _release * (_gain - 1));
             for (var ch = 0; ch < _channels; ch++) samples[frame + ch] *= (float)_gain;
         }

@@ -62,6 +62,7 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
                 double input = samples[frame + ch];
                 if (input != 0) silence = false;
                 var previous = 0d;
+                // Differences of lowpasses form complementary bands, plus the high-frequency remainder.
                 for (var cut = 0; cut < _coefficients.Length; cut++)
                 {
                     var index = cut * _channels + ch;
@@ -74,6 +75,7 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
             }
             for (var band = 0; band < _bands; band++)
             {
+                // Stereo-linked suppression with smoothed per-band gains, rather than a hard noise gate.
                 var peak = 0d;
                 if (!silence)
                     for (var ch = 0; ch < _channels; ch++) peak = Math.Max(peak, Math.Abs(bands[band * _channels + ch]));

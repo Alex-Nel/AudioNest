@@ -1013,6 +1013,46 @@ Further implementation and verification entries are appended below.
   No user plugin files/registrations were removed or changed. `TODO.txt` unchanged;
   no commits or pushes created.
 
+## 2026-12-09 — Cross-module readability and source organization
+
+- Reviewed all eight source modules, test/native-smoke entry points and the native
+  verification script. Kept small cohesive helpers and DSP families together rather
+  than introducing new services, interfaces or runtime ownership boundaries.
+- Split the 905-line MainViewModel into core state/lifecycle plus Timeline,
+  Mixing, Effects, Playback and Files partials. Split MainWindow layout/input/
+  dialogs from composition, timeline gestures from drawing, and render preparation/
+  analysis from callback work. The largest production C# file is now 320 lines.
+- Separated inspector lifecycle, numeric parameter handling, built-in editor
+  declarations, plugin editor state and the explicit editor factory. Moved domain
+  records out of Project.cs into individually named files, including AudioProject.cs.
+  Separated SoundFlow codec conversion and native session wrappers from device setup.
+- Retained public types/APIs, member implementations, initialization order, shared
+  ownership, dependency direction, native resource lifetimes and serialization.
+  Added whitespace and focused comments explaining frames/samples, source regions,
+  identity, gestures, callback/control-thread boundaries, normalization cache keys,
+  plugin latency, staged publication, atomic file replacement and failure isolation.
+- Added docs/CODE_GUIDE.md with a module/file map, edit-to-audio walkthrough and
+  invariants for future contributors; linked it from README and architecture docs.
+  Test/script comments explain deterministic fixtures and native acceptance scope.
+
+### Verification
+
+- Full native-enabled Release suite: **510 passed, 0 failed, 0 skipped**, including
+  a final run using the freshly published Native AOT executable as the scan helper.
+  Existing test expectations/logic were not changed.
+- A temporary Roslyn-based source comparison checked all **139 original production
+  types** against HEAD: **zero member-token differences**, excluding comments,
+  whitespace and partial modifiers. New companion files contain moved members,
+  not new processing logic. All XAML structures/values also match after comments
+  are removed. The checker lives outside the repository, not in app dependencies.
+- Solution and native-smoke formatting/whitespace checks pass. Both Windows x64
+  Native AOT publishes pass without warnings. Native smoke verifies VST2/VST3
+  editors, state/processing/disposal, packages, inspector and help windows.
+- Published startup from an unrelated working directory and normal close pass
+  with exit code 0. No physical audio playback/capture was performed; vendor,
+  other-platform and high-DPI acceptance remain manual.
+- No dependencies, schema/UI/encoding changes, source media edits, commits or pushes.
+
 ## 2026-12-08 — Simplify export labels and default to MP3
 
 - Export format labels are now MP3, WAV, AAC, OGG and FLAC, without codec/container

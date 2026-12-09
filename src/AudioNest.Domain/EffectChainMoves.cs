@@ -16,6 +16,7 @@ public static class EffectChainMoves
             expected.Kind == EffectKind.Package && destinationPackage is not null) return root;
         if (sourcePackage == destinationPackage)
         {
+            // Removing the source shifts all later insertion boundaries left by one slot.
             var index = insertion > sourceIndex ? insertion - 1 : insertion;
             return index == sourceIndex ? root : Replace(root, sourcePackage, source.RemoveAt(sourceIndex).Insert(index, expected));
         }

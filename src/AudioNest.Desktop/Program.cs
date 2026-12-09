@@ -9,6 +9,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // The scanner launches this executable in helper mode; do not start UI or audio devices there.
         if (args.FirstOrDefault() == ModuleScanProcess.CommandName)
         {
             Vst2Hosting.Register();

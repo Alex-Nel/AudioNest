@@ -13,6 +13,7 @@ public sealed class RecordingPreview
     private float _min;
     private float _max;
     private long _frames;
+
     public RecordingPreview(PcmFormat format)
     {
         format.Validate();
@@ -23,6 +24,8 @@ public sealed class RecordingPreview
     public int SampleRate { get; }
     public int FramesPerPeak { get; }
     public long Frames => Interlocked.Read(ref _frames);
+
+    // Producer-only path: accumulate a small envelope instead of allocating/copying PCM per callback.
     public void Append(ReadOnlySpan<float> samples)
     {
         for (var frame = 0; frame < samples.Length / _channels; frame++)
@@ -38,6 +41,7 @@ public sealed class RecordingPreview
             if (_published < _peaks.Length)
             {
                 _peaks[_published] = new RecordingPeak(_min, _max);
+                // Publish the slot only after both extrema are written.
                 Volatile.Write(ref _published, _published + 1);
             }
             _partialFrames = 0;
@@ -45,6 +49,8 @@ public sealed class RecordingPreview
         }
         Interlocked.Add(ref _frames, samples.Length / _channels);
     }
+
+    // The UI copies only published, immutable slots; partial peaks stay on the producer thread.
     public RecordingSnapshot Snapshot()
     {
         var count = Volatile.Read(ref _published);

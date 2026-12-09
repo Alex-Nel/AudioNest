@@ -4,6 +4,7 @@ using AudioNest.Hardware;
 
 namespace AudioNest.Tests;
 
+// Small deterministic project/media builders shared by domain, DSP and headless UI tests.
 internal static class TestProjects
 {
     public static readonly Guid AssetId = Guid.Parse("00000000-0000-0000-0000-000000000001");
@@ -32,6 +33,7 @@ internal sealed class TempDirectory : IDisposable
     public void Dispose() => Directory.Delete(Path, true); // Only this test's unique directory.
 }
 
+// No physical devices: tests explicitly pull callback frames and inject decoder/device failures.
 internal sealed class FakeBackend : IAudioBackend
 {
     public FakeOutput? Output { get; private set; }

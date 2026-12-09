@@ -17,6 +17,7 @@ public sealed class ProjectSession
     }
 
     public AudioProject Project { get; private set; }
+    // Saved state is an exact history snapshot; undoing back to it clears the dirty indicator.
     public bool IsDirty => !ReferenceEquals(Project, _saved);
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
@@ -28,6 +29,7 @@ public sealed class ProjectSession
     {
         var next = edit(Project);
         if (next == Project) return;
+        // Do not touch either history stack until validation succeeds.
         next.Validate();
         _undo.Add((label, Project));
         if (_undo.Count > HistoryLimit) _undo.RemoveAt(0);

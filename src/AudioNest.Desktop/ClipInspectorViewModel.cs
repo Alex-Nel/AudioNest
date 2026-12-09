@@ -12,6 +12,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
     internal MainViewModel Owner => _owner;
     private EffectTarget? _target;
     private readonly Dictionary<EffectTarget, List<ClipEffectEditorViewModel>> _editors = [];
+
     public ClipInspectorViewModel(MainViewModel owner)
     {
         _owner = owner;
@@ -33,6 +34,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
         ? new[] { e }.Concat(package.Effects) : new[] { e });
     public bool Contains(ClipEffectEditorViewModel editor) => AllEditors.Contains(editor);
     public event PropertyChangedEventHandler? PropertyChanged;
+
     public void Reset()
     {
         foreach (var editor in Effects) editor.CancelAdjustment();
@@ -40,6 +42,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
         _editors.Clear();
         _target = null;
     }
+
     public void Refresh()
     {
         var clip = _owner.SelectedClip;
@@ -49,6 +52,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
         var previous = AllEditors.ToArray();
         if (_target != target)
             foreach (var editor in previous) editor.CancelAdjustment();
+        // Describe the root and package children first, then match/reparent editors in a second phase.
         var nodes = new List<EditorNode>();
         for (var i = 0; i < effects.Length; i++)
         {
@@ -96,6 +100,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
         Properties.Refresh(clip, track);
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
     }
+
     private sealed class EditorNode(EffectSpec spec, Guid? parent, int index)
     {
         public EffectSpec Spec { get; } = spec;
@@ -105,6 +110,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
     }
     private static void Reconcile(ObservableCollection<ClipEffectEditorViewModel> collection, ClipEffectEditorViewModel[] next)
     {
+        // Move surviving objects instead of resetting the collection, preserving focused controls.
         for (var i = 0; i < next.Length; i++)
         {
             var old = collection.IndexOf(next[i]);

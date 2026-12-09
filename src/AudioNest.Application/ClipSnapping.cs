@@ -18,7 +18,11 @@ public static class ClipSnapping
             foreach (var edge in new[] { clip.Start, clip.End })
             {
                 var delta = Math.Abs(edge - position);
-                if (delta <= tolerance && delta < distance) { best = edge; distance = delta; }
+                if (delta <= tolerance && delta < distance)
+                {
+                    best = edge;
+                    distance = delta;
+                }
             }
         }
         return best;
@@ -67,6 +71,7 @@ public static class ClipSnapping
 
         void Consider(long target)
         {
+            // Align either moving edge to the target; ties keep the first candidate (playhead first).
             foreach (var candidate in new[] { target, target - moving.Length })
             {
                 if (candidate < 0 || candidate > long.MaxValue - moving.Length) continue;

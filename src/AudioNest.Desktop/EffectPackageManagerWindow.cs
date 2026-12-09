@@ -11,6 +11,7 @@ using Avalonia.Styling;
 
 namespace AudioNest.Desktop;
 
+/// <summary>Library-only actions and layout; pointer reordering is in the Drag companion file.</summary>
 public sealed partial class EffectPackageManagerWindow : Window
 {
     private readonly MainViewModel _main;
@@ -35,7 +36,11 @@ public sealed partial class EffectPackageManagerWindow : Window
         {
             if (e.Property == TextBlock.TextProperty) _status.IsVisible = !string.IsNullOrEmpty(_status.Text);
         };
-        Title = "Effect Packages"; Width = 900; Height = 600; MinWidth = 700; MinHeight = 380;
+        Title = "Effect Packages";
+        Width = 900;
+        Height = 600;
+        MinWidth = 700;
+        MinHeight = 380;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         this[!BackgroundProperty] = new DynamicResourceExtension("DialogBackground");
         this[!ForegroundProperty] = new DynamicResourceExtension("EditorText");
@@ -131,7 +136,9 @@ public sealed partial class EffectPackageManagerWindow : Window
 
     private static void Add(Grid grid, Control control, int row, int column = 0)
     {
-        Grid.SetRow(control, row); Grid.SetColumn(control, column); grid.Children.Add(control);
+        Grid.SetRow(control, row);
+        Grid.SetColumn(control, column);
+        grid.Children.Add(control);
     }
     private static Border LineBox(Control child, Thickness thickness)
     {
@@ -156,7 +163,12 @@ public sealed partial class EffectPackageManagerWindow : Window
         button.Click += async (_, _) =>
         {
             CancelDrag();
-            try { _status.Text = ""; await action(); Refresh(); }
+            try
+            {
+                _status.Text = "";
+                await action();
+                Refresh();
+            }
             catch (Exception ex) { _status.Text = ex.Message; }
         };
         if (needsSelection) _selectionActions.Add(button);
@@ -189,6 +201,7 @@ public sealed partial class EffectPackageManagerWindow : Window
     private void OnLibraryChanged() => Refresh();
     private void Refresh()
     {
+        // Filter for display only. Persisted order belongs to the library, not the current search view.
         CancelDrag();
         var id = (_list.SelectedItem as EffectPackageDefinition)?.Id;
         var query = _search.Text?.Trim() ?? "";

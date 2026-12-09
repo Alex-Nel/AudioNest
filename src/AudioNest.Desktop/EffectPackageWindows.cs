@@ -8,6 +8,7 @@ using Avalonia.Media;
 
 namespace AudioNest.Desktop;
 
+// Shared modal helpers; each caller still decides whether to publish returned draft data.
 internal static class PackageDialogs
 {
     public static async Task<bool> ConfirmAsync(Window owner, string title, string message, string action)
@@ -39,11 +40,16 @@ internal static class PackageDialogs
     }
 }
 
+/// <summary>Choose and copy an existing chain into a new library definition without editing its source.</summary>
 public sealed class SaveEffectPackageWindow : Window
 {
     public SaveEffectPackageWindow(ImmutableArray<EffectSpec> effects, string name = "", string description = "")
     {
-        Title = "Save Effect Package"; Width = 480; Height = 500; MinWidth = 360; MinHeight = 320;
+        Title = "Save Effect Package";
+        Width = 480;
+        Height = 500;
+        MinWidth = 360;
+        MinHeight = 320;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var nameBox = new TextBox { Name = "PackageName", Text = name, MaxLength = 120 };
         var descriptionBox = new TextBox { Name = "PackageDescription", Text = description, MaxLength = 2000, AcceptsReturn = true, MinHeight = 60 };
@@ -78,6 +84,7 @@ public sealed class SaveEffectPackageWindow : Window
     }
 }
 
+/// <summary>Independent draft/history; closing without Save never publishes library or project edits.</summary>
 public sealed class EffectPackageEditorWindow : Window, IDisposable
 {
     private readonly MainViewModel _draft;
@@ -88,7 +95,11 @@ public sealed class EffectPackageEditorWindow : Window, IDisposable
     public EffectPackageEditorWindow(MainViewModel main, EffectPackageDefinition definition)
     {
         _draft = main.CreatePackageDraft(definition.Effects);
-        Title = "Edit Effect Package"; Width = 560; Height = 720; MinWidth = 400; MinHeight = 420;
+        Title = "Edit Effect Package";
+        Width = 560;
+        Height = 720;
+        MinWidth = 400;
+        MinHeight = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         this[!BackgroundProperty] = new DynamicResourceExtension("EditorPanel");
         this[!ForegroundProperty] = new DynamicResourceExtension("EditorText");
