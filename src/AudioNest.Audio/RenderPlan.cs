@@ -7,8 +7,9 @@ namespace AudioNest.Audio;
 /// <summary>
 /// Prepared audio-thread-owned graph. No domain editing, I/O, locks, or allocations
 /// in Render. Sample buffers may be shared; processor state and scratch space may not.
+/// Construction and normalization scans live in RenderPlan.Preparation.cs.
 /// </summary>
-public sealed class RenderPlan
+public sealed partial class RenderPlan
 {
     private const int QuantumFrames = 1024;
     private readonly PreparedTrack[] _tracks;
@@ -25,79 +26,6 @@ public sealed class RenderPlan
     private sealed record Analysis(PreparedClip[] Clips, bool Mono, float Volume, EffectSpec[] Prefix, double Peak, long Duration);
     public int NormalizationAnalysisCount { get; private set; }
 
-    public RenderPlan(AudioProject project, Func<Guid, AudioBuffer> getBuffer, IAudioEffectFactory? effects = null, RenderPlan? previous = null,
-        bool limitOutput = true, IReadOnlySet<Guid>? preparedClips = null, bool centerMonoOutput = true)
-    {
-        project.Validate();
-        Format = new PcmFormat(project.SampleRate, 2);
-        Duration = project.Duration;
-        _limitOutput = limitOutput;
-        _preparedClips = preparedClips;
-        _centerMonoOutput = centerMonoOutput;
-        effects ??= new BuiltInEffectFactory();
-        _builtInEffects = effects is BuiltInEffectFactory;
-        _clipScratch = new float[QuantumFrames * Format.Channels];
-        _trackScratch = new float[QuantumFrames * Format.Channels];
-        double PeakFor(Guid id, bool isTrack, PreparedClip[] clips, bool mono, float volume, EffectSpec[] prefix, Func<double> scan)
-        {
-            static bool SameInput(Analysis old, PreparedClip[] clips, bool mono, float volume, EffectSpec[] prefix, bool track)
-            {
-                if (old.Mono != mono || old.Volume != volume || old.Clips.Length != clips.Length || !old.Prefix.AsSpan().SequenceEqual(prefix)) return false;
-                for (var i = 0; i < clips.Length; i++)
-                {
-                    var a = old.Clips[i];
-                    var b = clips[i];
-                    if (!ReferenceEquals(a.Buffer, b.Buffer) || a.Clip.SourceOffset != b.Clip.SourceOffset ||
-                        a.Clip.Length != b.Clip.Length || a.Clip.Volume != b.Clip.Volume) return false;
-                    if (track && (a.Clip.Start != b.Clip.Start || a.Clip.Pan != b.Clip.Pan ||
-                        !a.Descriptions.AsSpan().SequenceEqual(b.Descriptions))) return false;
-                }
-                return true;
-            }
-            var key = (id, isTrack, prefix.Length);
-            double peak;
-            if (_builtInEffects && previous is { _builtInEffects: true } && previous.Format == Format &&
-                previous._analyses.TryGetValue(key, out var old) && (!isTrack || old.Duration == Duration) &&
-                SameInput(old, clips, mono, volume, prefix, isTrack))
-                peak = old.Peak;
-            else { NormalizationAnalysisCount++; peak = scan(); }
-            _analyses[key] = new(clips, mono, volume, prefix, peak, Duration);
-            return peak;
-        }
-        (IAudioProcessor[] Processors, EffectSpec[] Descriptions) Prepare(IEnumerable<EffectSpec> chain, Func<IAudioProcessor[], EffectSpec[], double> analyze)
-        {
-            var processors = new List<IAudioProcessor>();
-            var descriptions = EffectPackages.Active(chain).ToArray();
-            foreach (var description in descriptions)
-            {
-                var processor = effects.Create(description, Format);
-                if (processor is IPeakNormalizer normalizer)
-                    normalizer.SetInputPeak(analyze(processors.ToArray(), descriptions.AsSpan(0, processors.Count).ToArray()));
-                processors.Add(processor);
-            }
-            return (processors.ToArray(), descriptions);
-        }
-        var anySolo = project.Tracks.Any(t => t.Solo);
-        _tracks = project.Tracks.Where(t => !t.Muted && (!anySolo || t.Solo)).Select(t =>
-        {
-            var mono = t.Layout == TrackChannelLayout.Mono;
-            var clips = t.Clips.Where(c => !c.Muted).Select(c =>
-            {
-                var buffer = getBuffer(c.AssetId);
-                if (buffer.Format != Format || c.SourceOffset + c.Length > buffer.FrameCount)
-                    throw new InvalidDataException("Decoded audio does not match the project.");
-                var chain = Prepare(c.Effects, (prefix, descriptions) => PeakFor(c.Id, false,
-                    [new PreparedClip(c, buffer, [], [], 1, 1)], mono, 1, descriptions, () => AnalyzeClip(c, buffer, mono, prefix)));
-                return new PreparedClip(c, buffer, chain.Processors, chain.Descriptions, mono ? 1 : 1 - Math.Max(0, c.Pan), mono ? 1 : 1 + Math.Min(0, c.Pan));
-            }).ToArray();
-            var trackEffects = Prepare(t.Effects, (prefix, descriptions) => PeakFor(t.Id, true, clips, mono, t.Volume,
-                descriptions, () => AnalyzeTrack(clips, mono, t.Volume, prefix)));
-            return new PreparedTrack(t.Id, clips, trackEffects.Processors, trackEffects.Descriptions, mono ? 1 : 1 - Math.Max(0, t.Pan),
-                mono ? 1 : 1 + Math.Min(0, t.Pan), mono, t.Volume);
-        }).ToArray();
-        Reset();
-    }
-
     public PcmFormat Format { get; }
     public long Duration { get; }
 
@@ -106,6 +34,8 @@ public sealed class RenderPlan
         output.Clear();
         if (_nextFrame is { } expected && expected != start) Reset();
         var totalFrames = output.Length / Format.Channels;
+
+        // The device may request any block size; bounded slices reuse the prepared scratch arrays.
         for (var offset = 0; offset < totalFrames; offset += QuantumFrames)
         {
             var frames = Math.Min(QuantumFrames, totalFrames - offset);
@@ -133,6 +63,7 @@ public sealed class RenderPlan
 
     private void FillClip(AudioClip clip, AudioBuffer buffer, bool mono, long offset, Span<float> samples)
     {
+        // Plugin-prepared clips already include mono folding and clip gain.
         mono &= _preparedClips?.Contains(clip.Id) != true;
         for (var i = 0; i < samples.Length; i++)
         {
@@ -141,11 +72,13 @@ public sealed class RenderPlan
             samples[i] = sample * clip.Volume;
         }
     }
+
     private void MixClips(PreparedClip[] clips, bool mono, long start, Span<float> samples)
     {
         var frames = samples.Length / Format.Channels;
         foreach (var clip in clips)
         {
+            // Only the overlap between this render block and the clip contributes samples.
             var from = Math.Max(start, clip.Clip.Start);
             var to = Math.Min(start + frames, clip.Clip.End);
             if (from >= to) continue;
@@ -157,85 +90,15 @@ public sealed class RenderPlan
                 samples[destination + i] += scratch[i] * (i % 2 == 0 ? clip.Left : clip.Right);
         }
     }
+
     private static void Scale(Span<float> samples, float gain)
     {
         for (var i = 0; i < samples.Length; i++) samples[i] *= gain;
     }
-    private static double Peak(ReadOnlySpan<float> samples, double peak)
+
+    private static void Reset(IAudioProcessor[] chain)
     {
-        foreach (var sample in samples)
-        {
-            if (!float.IsFinite(sample)) throw new InvalidDataException("Effects produced non-finite audio. Reduce gain before normalizing.");
-            peak = Math.Max(peak, Math.Abs((double)sample));
-        }
-        return peak;
-    }
-    private static void Reset(IAudioProcessor[] chain) { foreach (var processor in chain) processor.Reset(); }
-    private double AnalyzeClip(AudioClip clip, AudioBuffer buffer, bool mono, IAudioProcessor[] prefix)
-    {
-        Reset(prefix);
-        var peak = 0d;
-        try
-        {
-            for (long at = 0; at < clip.Length;)
-            {
-                var frames = (int)Math.Min(QuantumFrames, clip.Length - at);
-                var samples = _clipScratch.AsSpan(0, frames * Format.Channels);
-                FillClip(clip, buffer, mono, at, samples);
-                Process(samples, prefix);
-                peak = Peak(samples, peak);
-                at += frames;
-            }
-            return peak;
-        }
-        finally { Reset(prefix); }
-    }
-    private double AnalyzeTrack(PreparedClip[] clips, bool mono, float volume, IAudioProcessor[] prefix)
-    {
-        void ClearState()
-        {
-            Reset(prefix);
-            foreach (var clip in clips) Reset(clip.Effects);
-        }
-        ClearState();
-        var peak = 0d;
-        long previousEnd = 0;
-        void Scan(long from, long to)
-        {
-            foreach (var effect in prefix) effect.AdvanceSilence(from - previousEnd);
-            for (var at = from; at < to;)
-            {
-                var frames = (int)Math.Min(QuantumFrames, to - at);
-                var samples = _trackScratch.AsSpan(0, frames * Format.Channels);
-                samples.Clear();
-                MixClips(clips, mono, at, samples);
-                Scale(samples, volume);
-                Process(samples, prefix);
-                peak = Peak(samples, peak);
-                at += frames;
-            }
-            previousEnd = to;
-        }
-        try
-        {
-            // Render zero-input tails before skipping truly empty gaps. Sum
-            // bounds for serial delays; never analyze beyond the project end.
-            long tail = 0;
-            foreach (var effect in prefix) tail += Math.Min(effect.TailFrames, Duration - tail);
-            long End(PreparedClip clip) => clip.Clip.End + Math.Min(tail, Duration - clip.Clip.End);
-            var sorted = clips.OrderBy(c => c.Clip.Start).ToArray();
-            if (sorted.Length == 0) return 0;
-            var from = sorted[0].Clip.Start;
-            var to = End(sorted[0]);
-            foreach (var clip in sorted.Skip(1))
-            {
-                if (clip.Clip.Start <= to) to = Math.Max(to, End(clip));
-                else { Scan(from, to); from = clip.Clip.Start; to = End(clip); }
-            }
-            Scan(from, to);
-            return peak;
-        }
-        finally { ClearState(); }
+        foreach (var processor in chain) processor.Reset();
     }
 
     private static void Process(Span<float> samples, IAudioProcessor[] effects)
@@ -251,7 +114,11 @@ public sealed class RenderPlan
         {
             for (var i = 0; i < next.Length; i++)
                 for (var j = 0; j < old.Length; j++)
-                    if (ReferenceEquals(descriptions[i], oldDescriptions[j])) { next[i].CopyStateFrom(old[j]); break; }
+                    if (ReferenceEquals(descriptions[i], oldDescriptions[j]))
+                    {
+                        next[i].CopyStateFrom(old[j]);
+                        break;
+                    }
         }
         foreach (var track in _tracks)
             foreach (var oldTrack in previous._tracks)

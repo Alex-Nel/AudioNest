@@ -23,6 +23,7 @@ public sealed class JsonProjectStore : IProjectStore
         var mediaDirectory = Path.Combine(directory, Path.GetFileName(path) + ".media");
         Directory.CreateDirectory(mediaDirectory);
         var assets = ImmutableArray.CreateBuilder<AudioAsset>();
+        // Content hashes let split clips and repeated saves reuse media without rewriting originals.
         foreach (var asset in project.Assets)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -49,6 +50,7 @@ public sealed class JsonProjectStore : IProjectStore
             assets.Add(asset with { Path = Path.GetRelativePath(directory, destination).Replace('\\', '/') });
         }
         var portable = project with { Assets = assets.ToImmutable() };
+        // Publish JSON last: the previous project remains valid even if media copy/serialization fails.
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -81,6 +83,7 @@ public sealed class JsonProjectStore : IProjectStore
         project.Validate();
         var directory = Path.GetDirectoryName(path)!;
         var assets = ImmutableArray.CreateBuilder<AudioAsset>();
+        // Resolve only paths within this project's directory; JSON must not redirect arbitrary I/O.
         foreach (var asset in project.Assets)
         {
             if (Path.IsPathRooted(asset.Path))
@@ -96,6 +99,7 @@ public sealed class JsonProjectStore : IProjectStore
     }
 }
 
+// Explicit serialization metadata keeps persistence compatible with trimming and Native AOT.
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(AudioProject))]
 internal partial class ProjectJsonContext : JsonSerializerContext;

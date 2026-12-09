@@ -17,6 +17,7 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
     private double? _previewVolume;
     private double? _previewPan;
     private EffectTarget? _adjustingTarget;
+
     public bool IsTrack => _track is not null;
     public bool IsMono
     {
@@ -89,6 +90,7 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
     public bool CanEdit => owner.HasEffectTarget && owner.FocusedTarget == Target;
     public bool CanMove => CanEdit && !IsTrack && !Locked;
     public bool CanPan => CanEdit && owner.SelectedTrack?.Layout == TrackChannelLayout.Stereo;
+
     public double Volume
     {
         get => _previewVolume ?? Math.Clamp(_track?.Volume ?? _clip?.Volume ?? 1, 0, 2);
@@ -154,12 +156,15 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
         !IsTrack && !TryStart(out _) ? "Enter a valid, non-negative start time in seconds." : "";
     public bool HasError => Error.Length > 0;
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    // Capture scope before a slider gesture so a later selection change cannot commit to a new target.
     public void BeginAdjustment(bool pan)
     {
         if (pan ? !CanPan : !CanEdit) return;
         _adjustingTarget = Target;
         if (pan) _previewPan = Pan; else _previewVolume = Volume;
     }
+
     public void EndAdjustment()
     {
         var volume = _previewVolume;
@@ -182,6 +187,7 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
         owner.RestoreMixPreview();
         Changed();
     }
+
     public void Refresh(AudioClip? clip, AudioTrack? track = null)
     {
         EffectTarget? nextTarget = track is not null ? new(track.Id, true) : clip is not null ? new(clip.Id) : null;
@@ -192,6 +198,7 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
             _adjustingTarget = null;
             owner.RestoreMixPreview();
         }
+        // Keep invalid local text/caret intact on unrelated refreshes; replace it when the target changes.
         if (selectionChanged || (track?.Name ?? clip?.Name) != (_track?.Name ?? _clip?.Name)) _name = track?.Name ?? clip?.Name ?? "";
         if (selectionChanged || clip?.Start != _clip?.Start && !_writingStart)
             _startText = clip is null ? "" : ((decimal)clip.Start / owner.Project.SampleRate).ToString("0.######", CultureInfo.CurrentCulture);

@@ -21,6 +21,7 @@ public static class ProjectEdits
         var index = project.Tracks.FindIndex(t => t.Id == id);
         if (index < 0) throw new ArgumentException("Track not found.", nameof(id));
         var next = edit(project.Tracks[index]);
+        // Returning the original graph for a no-op avoids a spurious history/dirty-state change.
         return next == project.Tracks[index] ? project : project with { Tracks = project.Tracks.SetItem(index, next) };
     }
 
@@ -57,6 +58,7 @@ public static class ProjectEdits
         var track = FindTrack(project, clipId);
         var clip = track.Clips.First(c => c.Id == clipId);
         if (at <= clip.Start || at >= clip.End) return project;
+        // Both halves share the asset. The right half advances its source window, not the media.
         var leftLength = at - clip.Start;
         var left = clip with { Length = leftLength };
         var right = clip with
@@ -109,9 +111,11 @@ public static class ProjectEdits
         var selected = project.Tracks.SelectMany((t, i) => t.Clips.Where(c => ids.Contains(c.Id)).Select(c => (Clip: c, Track: i))).ToArray();
         // A locked member anchors the whole group; never silently change spacing.
         if (selected.Length == 0 || selected.Any(c => c.Clip.Locked)) return project;
+        // Clamp one shared delta for the whole group so relative time/track spacing cannot drift.
         frameDelta = Math.Clamp(frameDelta, -selected.Min(c => c.Clip.Start), long.MaxValue - selected.Max(c => c.Clip.End));
         trackDelta = Math.Clamp(trackDelta, -selected.Min(c => c.Track), project.Tracks.Length - 1 - selected.Max(c => c.Track));
         if (frameDelta == 0 && trackDelta == 0) return project;
+        // Remove the group first, then reinsert it into the new immutable track records.
         var tracks = project.Tracks.Select(t => t with { Clips = t.Clips.RemoveAll(c => ids.Contains(c.Id)) }).ToArray();
         foreach (var item in selected)
         {

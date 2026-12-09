@@ -49,6 +49,7 @@ public sealed class EffectParameterValue : TextBox
     }
     private void OnParameterChanged(object? sender, PropertyChangedEventArgs e)
     {
+        // Abandon typed input if its effect revision changed elsewhere; never overwrite a newer edit.
         if (_committing) return;
         if (!_editing || _parameter?.CanEdit != true || !ReferenceEquals(_revision, _parameter.EditRevision)) Cancel();
     }
@@ -99,6 +100,7 @@ public sealed class EffectParameterValue : TextBox
         if (!_editing || _parameter?.CanEdit != true || !ReferenceEquals(_revision, _parameter.EditRevision)) { Cancel(); return; }
         if (Text == _initialText) { Cancel(); return; }
         const NumberStyles style = NumberStyles.Float;
+        // Accept local decimal conventions and invariant numbers, but never units or non-finite values.
         if (!(double.TryParse(Text, style, CultureInfo.CurrentCulture, out var value) ||
             double.TryParse(Text, style, CultureInfo.InvariantCulture, out value)) || !double.IsFinite(value))
         {

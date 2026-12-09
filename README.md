@@ -385,7 +385,8 @@ is not yet implemented. No source audio is rewritten.
 
 ## Architecture
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for dependency rules and extension
+Start with [docs/CODE_GUIDE.md](docs/CODE_GUIDE.md) for a module map, file guide and
+an edit-to-audio walkthrough. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for dependency rules and extension
 guidance, [docs/ROADMAP.md](docs/ROADMAP.md) for feature status, and
 [AUDIT.md](AUDIT.md) for the implementation/change/verification record.
 

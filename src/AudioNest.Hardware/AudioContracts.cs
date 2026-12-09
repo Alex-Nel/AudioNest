@@ -1,5 +1,6 @@
 namespace AudioNest.Hardware;
 
+/// <summary>SampleRate counts frames per second; Channels counts samples in each frame.</summary>
 public readonly record struct PcmFormat(int SampleRate, int Channels)
 {
     public void Validate()
@@ -23,6 +24,7 @@ public delegate void RenderAudio(Span<float> output);
 public interface IAudioOutput : IDisposable
 {
     void Start();
+    // Return only after callbacks have quiesced; transport may then reset or replace their state.
     void Stop();
 }
 
@@ -34,6 +36,10 @@ public interface IAudioRecording : IDisposable
     void Stop();
 }
 
+/// <summary>
+/// Replaceable boundary for devices and codecs. Framework/native types must stay in adapters.
+/// Decode returns data in targetFormat, not the source file's rate or channel layout.
+/// </summary>
 public interface IAudioBackend : IDisposable
 {
     IReadOnlyList<AudioDevice> GetOutputDevices();

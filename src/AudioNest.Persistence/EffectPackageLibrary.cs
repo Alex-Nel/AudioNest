@@ -16,6 +16,7 @@ public sealed class EffectPackageLibrary
     private ImmutableArray<EffectPackageDefinition> _packages = [];
     private readonly List<ImmutableArray<EffectPackageDefinition>> _undo = [];
     private readonly Stack<ImmutableArray<EffectPackageDefinition>> _redo = [];
+
     public EffectPackageLibrary(string directory)
     {
         _path = Path.Combine(directory, "effect-packages.json");
@@ -30,6 +31,7 @@ public sealed class EffectPackageLibrary
     public IReadOnlyList<EffectPackageDefinition> Packages => _packages;
     public event Action? Changed;
     public EffectPackageDefinition? Find(Guid id) => _packages.FirstOrDefault(p => p.Id == id);
+
     public void Save(EffectPackageDefinition definition)
     {
         definition.Validate();
@@ -39,6 +41,7 @@ public sealed class EffectPackageLibrary
         Publish(index < 0 ? _packages.Add(definition) : _packages.SetItem(index, definition));
     }
     public void Delete(Guid id) => Publish(_packages.RemoveAll(p => p.Id == id));
+
     public void MoveBefore(Guid id, Guid? beforeId)
     {
         if (id == beforeId) return;
@@ -57,6 +60,7 @@ public sealed class EffectPackageLibrary
         Save(copy);
         return copy;
     }
+
     public void Import(string path)
     {
         // Imported IDs never overwrite the local library, even if a file was
@@ -69,6 +73,9 @@ public sealed class EffectPackageLibrary
         var package = Find(id) ?? throw new InvalidOperationException("Package no longer exists.");
         Write(path, [package]);
     }
+
+    // Disk publication precedes in-memory/history updates, including undo/redo.
+    // A failed write must not make the UI report a library state that was never saved.
     private void Publish(ImmutableArray<EffectPackageDefinition> packages)
     {
         if (LoadError is not null) throw new InvalidDataException(LoadError);
@@ -81,6 +88,7 @@ public sealed class EffectPackageLibrary
         Revision++;
         Changed?.Invoke();
     }
+
     public void Undo()
     {
         if (!CanUndo) return;
@@ -92,6 +100,7 @@ public sealed class EffectPackageLibrary
         Revision++;
         Changed?.Invoke();
     }
+
     public void Redo()
     {
         if (!CanRedo) return;
@@ -103,6 +112,7 @@ public sealed class EffectPackageLibrary
         Revision++;
         Changed?.Invoke();
     }
+
     private static void Validate(EffectPackageDocument document)
     {
         if (document.Version != FileVersion || document.Packages.IsDefault || document.Packages.Length > 1024)
@@ -123,6 +133,7 @@ public sealed class EffectPackageLibrary
         Validate(document);
         return document.Packages;
     }
+
     private static void Write(string path, ImmutableArray<EffectPackageDefinition> packages)
     {
         var document = new EffectPackageDocument(FileVersion, packages);

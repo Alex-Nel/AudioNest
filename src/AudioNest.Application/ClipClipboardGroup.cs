@@ -4,6 +4,7 @@ using AudioNest.Domain;
 namespace AudioNest.Application;
 
 public sealed record ClipboardClip(ClipClipboardItem Item, int TrackOffset);
+/// <summary>Metadata snapshot preserving relative time, intervening tracks and their layouts.</summary>
 public sealed record ClipClipboardGroup(ImmutableArray<ClipboardClip> Clips,
     ImmutableArray<TrackChannelLayout> Layouts, long Origin, int SampleRate)
 {

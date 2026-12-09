@@ -7,6 +7,7 @@ using PluginUI.Host.Vst2;
 
 namespace AudioNest.Plugins;
 
+// Installation paths and scan diagnostics are local catalog data, never embedded in project effects.
 public sealed record PluginRegistration(PluginDescription Description, bool Enabled = true)
 {
     public PluginSpec Specification => new(Description.Format == PluginFormat.Vst2 ? PluginTechnology.Vst2 : PluginTechnology.Vst3,
@@ -28,6 +29,7 @@ public sealed class PluginRegistry
 {
     private readonly string _path;
     private List<PluginRegistration> _entries = [];
+
     public PluginRegistry(string directory)
     {
         Vst2Hosting.Register();
@@ -54,6 +56,8 @@ public sealed class PluginRegistry
     public void SetEnabled(PluginRegistration entry, bool enabled) =>
         Publish(_entries.Select(e => e.Key == entry.Key ? e with { Enabled = enabled && e.Supported } : e).ToList());
     public void Remove(PluginRegistration entry) => Publish(_entries.Where(e => e.Key != entry.Key).ToList());
+
+    // One native module may expose several effect classes; replace a module's results as a group.
     public void Merge(IEnumerable<PluginDescription> descriptions)
     {
         var next = _entries.ToList();
@@ -100,6 +104,8 @@ public sealed class PluginRegistry
         }
         Publish(next);
     }
+
+    // Notify consumers only after the replacement registry has reached disk.
     private void Publish(List<PluginRegistration> entries)
     {
         if (LoadError is not null) throw new InvalidDataException(LoadError);

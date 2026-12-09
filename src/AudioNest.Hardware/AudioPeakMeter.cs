@@ -11,6 +11,7 @@ public sealed class AudioPeakMeter
         foreach (var sample in samples)
             if (float.IsFinite(sample)) peak = Math.Max(peak, Math.Abs(sample));
         var observed = Volatile.Read(ref _peak);
+        // Retry if a UI reset races this callback; retain the maximum seen since the last read.
         while (peak > observed)
         {
             var previous = Interlocked.CompareExchange(ref _peak, peak, observed);

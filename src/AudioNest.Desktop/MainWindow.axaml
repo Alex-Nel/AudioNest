@@ -6,6 +6,7 @@
         Title="{Binding Title}" Width="1280" Height="800" MinWidth="760" MinHeight="480" WindowState="Maximized"
         Background="{DynamicResource EditorBackground}" Foreground="{DynamicResource EditorText}">
   <Grid RowDefinitions="Auto,Auto,*,26">
+    <!-- One command model feeds this menu and the platform-native menu where supported. -->
     <Menu x:Name="EditorMenuBar" Height="24" Background="{DynamicResource EditorPanel}" />
     <Border Grid.Row="1" Padding="10,7" Background="{DynamicResource EditorPanel}"
             BorderBrush="{DynamicResource EditorBorder}" BorderThickness="0,1,0,1">
@@ -69,6 +70,7 @@
         </Grid>
       </Grid>
     </Border>
+    <!-- Separate ruler/header/clip surfaces share scroll offsets through MainWindow.Timeline.cs. -->
     <Grid x:Name="EditorBody" Grid.Row="2" ColumnDefinitions="*,5,310">
       <Grid x:Name="TimelineArea" RowDefinitions="32,*,Auto" MinWidth="0">
         <Grid x:Name="TimelineRulerRow" ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
@@ -94,6 +96,7 @@
             <ScrollViewer x:Name="TimelineScroll" Grid.Column="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
               <Grid Width="{Binding TimelineWidth}" Height="{Binding TimelineHeight}">
                 <local:TimelineControl x:Name="TimelineClips" />
+                <!-- Clock ticks invalidate only the overlay, not cached clip/waveform drawing. -->
                 <local:PlayheadControl IsHitTestVisible="False" />
               </Grid>
             </ScrollViewer>

@@ -20,6 +20,7 @@ internal static class Program
         .StartWithClassicDesktopLifetime(args);
 }
 
+// Real desktop/native windows complement headless tests and catch trimming/AOT integration failures.
 public sealed class SmokeApplication : Avalonia.Application
 {
     public override void Initialize() => Styles.Add(new FluentTheme());
@@ -35,6 +36,7 @@ public sealed class SmokeApplication : Avalonia.Application
                 try
                 {
                     var registry = new PluginRegistry(directory);
+                    // Exercise Cancel and Apply separately, then load the saved state into a fresh instance.
                     foreach (var (module, format) in new[]
                     {
                         ("vst2/TestVst2.dll", PluginFormat.Vst2),
@@ -95,6 +97,7 @@ public sealed class SmokeApplication : Avalonia.Application
                             throw new InvalidOperationException("Native processing did not apply the edited gain.");
                         Console.WriteLine($"{format}: native window, {(format == PluginFormat.Vst2 ? "attached editor" : "generic editor")}, Cancel/Apply, state restore, processing, disposal passed.");
                     }
+                    // Verify native-created UI surfaces before running project/package integration checks.
                     var manager = new PluginManagerWindow(registry);
                     manager.Show(shell);
                     await Task.Delay(150);

@@ -9,6 +9,8 @@
     <x:Double x:Key="SliderHorizontalHeight">28</x:Double>
     <GridLength x:Key="SliderPreContentMargin">8</GridLength>
     <GridLength x:Key="SliderPostContentMargin">8</GridLength>
+    <!-- Shared section chrome; typed templates below supply only each effect's parameter body.
+         Class names are also drag hit-test anchors used by the code-behind. -->
     <DataTemplate x:Key="EffectSectionTemplate" x:DataType="local:ClipEffectEditorViewModel">
       <StackPanel Classes="effectSection" Margin="0,0,0,12">
         <Border Classes="effectContainer" Classes.package="{Binding IsPackage}" Margin="8,0" CornerRadius="3">
@@ -46,6 +48,7 @@
       </StackPanel>
     </DataTemplate>
   </UserControl.Resources>
+  <!-- Inspector-local sizing and state styles; colors come from app-wide theme resources. -->
   <UserControl.Styles>
     <Style Selector="Border.inspectorDivider">
       <Setter Property="Height" Value="5" />
@@ -250,6 +253,7 @@
           <TextBlock Text="Name" FontSize="11" />
           <TextBox x:Name="ClipNameEditor" Classes="globalProperty" Text="{Binding Name}" MaxLength="120" IsEnabled="{Binding CanEdit}"
                    a:AutomationProperties.Name="{Binding NameLabel}" />
+          <!-- Track layout replaces duplicate mixing controls; clip-only fields remain below. -->
           <TextBlock Text="Channels" FontSize="11" IsVisible="{Binding IsTrack}" />
           <Border IsVisible="{Binding IsTrack}" IsEnabled="{Binding CanEdit}" BorderThickness="1"
                   BorderBrush="{DynamicResource EditorBorder}" CornerRadius="3" Padding="1">
@@ -299,6 +303,7 @@
       <ItemsControl x:Name="EffectSections" ItemsSource="{Binding Effects}" ItemTemplate="{StaticResource EffectSectionTemplate}" />
     </StackPanel>
   </ScrollViewer>
+  <!-- Overlay rather than a list item, so insertion feedback never shifts the drop targets. -->
   <Border x:Name="EffectDropIndicator" Background="{DynamicResource EditorAccent}" IsVisible="False"
           IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top" ZIndex="10" />
   </Grid>

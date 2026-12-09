@@ -12,6 +12,8 @@ public static class ProjectSampleRate
         if (rate is < 8000 or > 192000)
             throw new ArgumentOutOfRangeException(nameof(rate), "Sample rate must be between 8,000 and 192,000 Hz.");
     }
+
+    // Wide intermediate arithmetic rounds once without overflowing long project-frame values.
     private static Int128 Scaled(long frame, int from, int to)
     {
         Validate(from);
@@ -19,8 +21,10 @@ public static class ProjectSampleRate
         if (frame < 0) throw new ArgumentOutOfRangeException(nameof(frame));
         return ((Int128)frame * to + from / 2) / from;
     }
+
     public static long Frame(long frame, int from, int to) => checked((long)Scaled(frame, from, to));
     public static long Cursor(long frame, int from, int to) => (long)Int128.Min(long.MaxValue, Scaled(frame, from, to));
+
     public static AudioProject Change(AudioProject project, int rate, IReadOnlyDictionary<Guid, long> decodedFrames)
     {
         Validate(rate);
@@ -39,6 +43,7 @@ public static class ProjectSampleRate
         var lengths = assets.ToDictionary(a => a.Id, a => a.FrameCount);
         AudioClip Convert(AudioClip clip)
         {
+            // Scale endpoints, not length alone, so adjacent boundaries round consistently.
             var start = Scale(clip.Start);
             var end = Scale(clip.End);
             var offset = Math.Min(Scale(clip.SourceOffset), lengths[clip.AssetId] - 1);

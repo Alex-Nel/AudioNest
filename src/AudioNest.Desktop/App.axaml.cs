@@ -32,6 +32,7 @@ public partial class App : Avalonia.Application
                 p.GetRequiredService<IProjectStore>()));
             _services = services.BuildServiceProvider();
             desktop.MainWindow = new MainWindow(_services.GetRequiredService<MainViewModel>());
+            // Dispose session/transport/backend services only after the desktop lifetime ends.
             desktop.Exit += (_, _) => _services.Dispose();
         }
         base.OnFrameworkInitializationCompleted();

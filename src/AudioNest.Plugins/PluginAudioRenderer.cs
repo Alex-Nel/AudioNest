@@ -26,6 +26,8 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
         var mainInputs = plugin.InputBuses.First(b => !b.IsAuxiliary).ChannelCount;
         var frames = input.Length / 2;
         var result = new float[input.Length];
+        // Render extra zero-input frames, then discard the reported latency from the front.
+        // The prepared result retains the original timeline length.
         for (long at = 0; at < (long)frames + latency; at += block)
         {
             var count = (int)Math.Min(block, (long)frames + latency - at);

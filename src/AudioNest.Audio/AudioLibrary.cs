@@ -19,6 +19,7 @@ public sealed class AudioBuffer
             throw new InvalidDataException("Audio contains no complete frames.");
         Format = audio.Format;
         _samples = audio.Samples;
+        // Precompute display envelopes off the audio thread. Mono peaks reflect channel cancellation.
         _peaks = new WavePeak[(FrameCount + PeakFrames - 1) / PeakFrames];
         _monoPeaks = new WavePeak[_peaks.Length];
         for (var i = 0; i < _peaks.Length; i++)
@@ -41,6 +42,7 @@ public sealed class AudioBuffer
         while (from < to)
         {
             var end = Math.Min(to, ((from / PeakFrames) + 1) * PeakFrames);
+            // Whole blocks use the cache; partial endpoints scan only the requested source region.
             var peak = from % PeakFrames == 0 && end - from == PeakFrames
                 ? (mono ? _monoPeaks : _peaks)[from / PeakFrames] : Scan(from, end, mono);
             min = Math.Min(min, peak.Minimum);

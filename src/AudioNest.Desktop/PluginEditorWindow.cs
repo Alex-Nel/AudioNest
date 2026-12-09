@@ -10,6 +10,7 @@ using PluginUI.Host;
 
 namespace AudioNest.Desktop;
 
+/// <summary>Edits a private native session; Apply returns state rather than touching the playing graph.</summary>
 public sealed class PluginEditorWindow : Window, IDisposable
 {
     private readonly PluginSession _session;
@@ -23,7 +24,10 @@ public sealed class PluginEditorWindow : Window, IDisposable
         var plugin = session.Instance;
         Title = plugin.Name;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Width = 640; Height = 500; MinWidth = 360; MinHeight = 180;
+        Width = 640;
+        Height = 500;
+        MinWidth = 360;
+        MinHeight = 180;
         plugin.Prepare(sampleRate, 1024, realtime: true);
         const double contentPadding = 8;
         var layout = new DockPanel { LastChildFill = true, Margin = new Thickness(contentPadding) };
@@ -73,6 +77,7 @@ public sealed class PluginEditorWindow : Window, IDisposable
         layout.Children.Add(footer);
         if (plugin.CreateEditor() is { } editor)
         {
+            // Native sizes are physical pixels; Avalonia layout uses logical pixels.
             _native = new NativePluginControl(editor, error =>
             {
                 _status.Text = error;
@@ -108,13 +113,18 @@ public sealed class PluginEditorWindow : Window, IDisposable
         }
         else
         {
+            // Fall back to host controls only for writable, visible plugin parameters.
             var parameters = new StackPanel { Spacing = 8 };
             parameters.Children.Add(new TextBlock { Text = "This plugin has no native editor. Its parameters are shown below.", TextWrapping = TextWrapping.Wrap });
             foreach (var parameter in plugin.Parameters.Where(p => (p.Flags & (ParameterFlags.IsHidden | ParameterFlags.IsReadOnly)) == 0))
             {
                 var value = new TextBlock { Text = plugin.FormatParameter(parameter.Id, plugin.GetParameter(parameter.Id)) };
                 var slider = new Slider { Minimum = 0, Maximum = 1, Value = plugin.GetParameter(parameter.Id) };
-                if (parameter.StepCount > 0) { slider.TickFrequency = 1d / parameter.StepCount; slider.IsSnapToTickEnabled = true; }
+                if (parameter.StepCount > 0)
+                {
+                    slider.TickFrequency = 1d / parameter.StepCount;
+                    slider.IsSnapToTickEnabled = true;
+                }
                 Avalonia.Automation.AutomationProperties.SetName(slider, parameter.Title);
                 slider.ValueChanged += (_, _) =>
                 {
@@ -131,13 +141,23 @@ public sealed class PluginEditorWindow : Window, IDisposable
         _idle = new DispatcherTimer(TimeSpan.FromMilliseconds(30), DispatcherPriority.Background, (_, _) =>
         {
             try { Pump(); }
-            catch (Exception ex) { _idle!.Stop(); _status.Text = ex.Message; _apply.IsEnabled = false; }
+            catch (Exception ex)
+            {
+                _idle!.Stop();
+                _status.Text = ex.Message;
+                _apply.IsEnabled = false;
+            }
         });
         _idle.Stop();
         Opened += (_, _) => _idle.Start();
         Closed += (_, _) => Dispose();
     }
-    public void Dispose() { _idle.Stop(); _native?.ReleaseEditor(); }
+    public void Dispose()
+    {
+        _idle.Stop();
+        _native?.ReleaseEditor();
+    }
+
     private void Pump()
     {
         var plugin = _session.Instance;
@@ -148,6 +168,7 @@ public sealed class PluginEditorWindow : Window, IDisposable
         plugin.Process(256);
     }
 
+    // Avalonia and window shutdown may both release the host; detach the editor exactly once.
     private sealed class NativePluginControl(PluginEditor editor, Action<string> error) : NativeControlHost
     {
         private bool _released;
