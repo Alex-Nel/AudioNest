@@ -46,9 +46,26 @@ internal sealed class FakeBackend : IAudioBackend
     public Func<string, PcmFormat, DecodedAudio>? DecodeAudio { get; set; }
     public PcmFormat? OutputFormat { get; private set; }
     public PcmFormat? RecordingFormat { get; private set; }
+    public string? OutputDeviceId { get; private set; }
+    public string? InputDeviceId { get; private set; }
+    public IReadOnlyList<AudioDevice> OutputDevices { get; set; } = [new("0", "Test output", true)];
+    public IReadOnlyList<AudioDevice> InputDevices { get; set; } = [new("0", "Test input", true)];
+    public bool FailEnumeration { get; set; }
+    public int InputEnumerations { get; private set; }
+    public int OutputEnumerations { get; private set; }
     public FakeRecording? Recording { get; private set; }
-    public IReadOnlyList<AudioDevice> GetOutputDevices() => [new("0", "Test output", true)];
-    public IReadOnlyList<AudioDevice> GetInputDevices() => [new("0", "Test input", true)];
+    public IReadOnlyList<AudioDevice> GetOutputDevices()
+    {
+        OutputEnumerations++;
+        if (FailEnumeration) throw new InvalidOperationException("Test enumeration failure.");
+        return OutputDevices;
+    }
+    public IReadOnlyList<AudioDevice> GetInputDevices()
+    {
+        InputEnumerations++;
+        if (FailEnumeration) throw new InvalidOperationException("Test enumeration failure.");
+        return InputDevices;
+    }
     public DecodedAudio Decode(string path, PcmFormat targetFormat, CancellationToken cancellationToken = default)
     {
         DecodeCalls++;
@@ -60,13 +77,19 @@ internal sealed class FakeBackend : IAudioBackend
     public IAudioOutput OpenOutput(PcmFormat format, RenderAudio render, string? deviceId = null)
     {
         if (FailOutput) throw new InvalidOperationException("Test device unavailable.");
+        if (deviceId is not null && OutputDevices.Count(d => d.Id == deviceId) != 1)
+            throw new InvalidOperationException("Selected test output is unavailable.");
         OutputOpens++;
         OutputFormat = format;
+        OutputDeviceId = deviceId;
         return Output = new FakeOutput(render);
     }
     public IAudioRecording StartRecording(PcmFormat format, string path, string? deviceId = null)
     {
+        if (deviceId is not null && InputDevices.Count(d => d.Id == deviceId) != 1)
+            throw new InvalidOperationException("Selected test input is unavailable.");
         RecordingFormat = format;
+        InputDeviceId = deviceId;
         File.WriteAllText(path, "fake recording decoded by fake backend");
         return Recording = new FakeRecording(() => RecordingStops++, format);
     }

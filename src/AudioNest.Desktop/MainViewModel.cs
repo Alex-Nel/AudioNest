@@ -54,7 +54,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Wire project, audio, plugin, package, and inspector services to the UI session.</summary>
     public MainViewModel(ProjectSession session, AudioLibrary library, AudioTransport transport,
         IAudioBackend backend, IProjectStore store, string? workspace = null, PluginRegistry? plugins = null,
-        IPluginAudioRenderer? pluginRenderer = null, EffectPackageLibrary? packages = null)
+        IPluginAudioRenderer? pluginRenderer = null, EffectPackageLibrary? packages = null, AudioDeviceSettingsStore? audioDevices = null)
     {
         _session = session;
         _library = library;
@@ -63,6 +63,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _store = store;
         _workspace = workspace ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest", "Media");
+        AudioDevices = audioDevices ?? new AudioDeviceSettingsStore(Path.Combine(Path.GetDirectoryName(_workspace)!, "Settings"));
+        _transport.SetOutputDevice(AudioDevices.Current.Output?.Id);
+        if (AudioDevices.LoadError is { } deviceError) _status = deviceError;
         Plugins = plugins ?? new PluginRegistry(Path.Combine(Path.GetDirectoryName(_workspace)!, "Plugins"));
         _pluginAudio = new PluginRenderCache(pluginRenderer ?? new PluginAudioRenderer(Plugins));
         Plugins.Changed += OnPluginsChanged;
@@ -84,6 +87,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public event Action<Guid>? ClipExportRequested;
     public PluginRegistry Plugins { get; }
     public EffectPackageLibrary Packages { get; }
+    public AudioDeviceSettingsStore AudioDevices { get; }
     public event Action<PackageEffectEditorViewModel, PackageAction>? PackageActionRequested;
 
     public ObservableCollection<TrackHeaderViewModel> TrackHeaders { get; } = [];

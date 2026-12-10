@@ -15,7 +15,7 @@ All paths below are relative to `src/`.
 | `AudioNest.Hardware.SoundFlow` | SoundFlow/MiniAudio devices and codec adaptation. Native types stop at this boundary. | `SoundFlowBackend.cs`, `.Codecs.cs`, `.Sessions.cs`, `AacFileEncoder.cs` |
 | `AudioNest.Audio` | Shared decoded PCM, prepared DSP graphs, transport and offline export. | `AudioLibrary.cs`, `RenderPlan.cs`, `RenderPlan.Preparation.cs`, `AudioTransport.cs`, `Effects/` |
 | `AudioNest.Plugins` | Local registrations, native instance lifetimes and offline plugin preparation. | `PluginRegistry.cs`, `PluginSession.cs`, `PluginAudioRenderer.cs`, `PluginRenderCache.cs` |
-| `AudioNest.Persistence` | Portable project/media storage and the independent effect-package library. | `JsonProjectStore.cs`, `EffectPackageLibrary.cs` |
+| `AudioNest.Persistence` | Portable project/media storage, the independent effect-package library, and application audio-device preferences. | `JsonProjectStore.cs`, `EffectPackageLibrary.cs`, `AudioDeviceSettingsStore.cs` |
 | `AudioNest.Desktop` | Avalonia composition, presentation state, commands, dialogs and pointer gestures. | `Program.cs`, `App.axaml.cs`, `MainViewModel.cs`, `MainWindow.axaml` |
 
 Small cohesive helpers remain together rather than adding a service/interface for
@@ -34,6 +34,8 @@ not each assignment.
 - **`.Effects.cs`**: effect/package/plugin commands, expected-description guards
   and prepared-plan caching.
 - **`.Playback.cs`**: transport buttons, recording lifetime and UI meter/clock polling.
+- **`.Devices.cs`**: detached audio-device options and app-level settings publication;
+  `AudioDeviceOptionsViewModel` and `AudioDevicesWindow` own the draft/dialog.
 - **`.Files.cs`**: project/media I/O, sample-rate conversion and prepared undo/redo.
   Clip export uses `AudioNest.Application/ClipExport.cs` to build a detached
   single-clip project before using the same processing/encoding path as mixdown.

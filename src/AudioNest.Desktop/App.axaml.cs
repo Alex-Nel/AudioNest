@@ -24,13 +24,15 @@ public partial class App : Avalonia.Application
             var services = new ServiceCollection();
             services.AddSingleton<IAudioBackend>(_ => new SoundFlowBackend());
             services.AddSingleton<IProjectStore>(_ => new JsonProjectStore());
+            services.AddSingleton(_ => new AudioDeviceSettingsStore(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest", "Settings")));
             services.AddSingleton(_ => new ProjectSession());
             services.AddSingleton(p => new AudioLibrary(p.GetRequiredService<IAudioBackend>()));
             services.AddSingleton(p => new AudioTransport(p.GetRequiredService<IAudioBackend>()));
             services.AddSingleton(p => new MainViewModel(
                 p.GetRequiredService<ProjectSession>(), p.GetRequiredService<AudioLibrary>(),
                 p.GetRequiredService<AudioTransport>(), p.GetRequiredService<IAudioBackend>(),
-                p.GetRequiredService<IProjectStore>()));
+                p.GetRequiredService<IProjectStore>(), audioDevices: p.GetRequiredService<AudioDeviceSettingsStore>()));
             _services = services.BuildServiceProvider();
             desktop.MainWindow = new MainWindow(_services.GetRequiredService<MainViewModel>());
             // Dispose session/transport/backend services only after the desktop lifetime ends.

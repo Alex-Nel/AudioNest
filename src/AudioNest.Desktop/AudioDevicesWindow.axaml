@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:AudioNest.Desktop"
+        xmlns:a="using:Avalonia.Automation"
+        x:Class="AudioNest.Desktop.AudioDevicesWindow" x:DataType="local:AudioDeviceOptionsViewModel"
+        Title="Audio devices" Width="540" Height="440" MinWidth="400" MinHeight="400"
+        WindowStartupLocation="CenterOwner">
+  <Grid Margin="20" RowDefinitions="*,Auto">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Spacing="10">
+        <TextBlock Text="Audio devices" FontSize="20" FontWeight="SemiBold" />
+        <TextBlock Text="Input device (recording)" />
+        <ComboBox x:Name="InputDeviceBox" ItemsSource="{Binding Inputs}" SelectedItem="{Binding Input, Mode=TwoWay}"
+                  HorizontalAlignment="Stretch" a:AutomationProperties.Name="Recording input device" />
+        <TextBlock x:Name="OutputDeviceLabel" Text="Output device (playback)" Margin="0,16,0,0" />
+        <ComboBox x:Name="OutputDeviceBox" ItemsSource="{Binding Outputs}" SelectedItem="{Binding Output, Mode=TwoWay}"
+                  HorizontalAlignment="Stretch" a:AutomationProperties.Name="Playback output device" />
+        <TextBlock x:Name="AudioDevicesNote" Text="Note: System default uses the OS device. These application settings are shared by all projects. Changing the output pauses playback without moving the playhead."
+                   Margin="0,16,0,0" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
+        <TextBlock Text="{Binding Availability}" TextWrapping="Wrap" Foreground="#BA4545" />
+        <TextBlock Text="{Binding Error}" TextWrapping="Wrap" Foreground="#BA4545" />
+      </StackPanel>
+    </ScrollViewer>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,14,0,0">
+      <Button x:Name="RefreshDevicesButton" Content="Refresh" Click="RefreshClick" HorizontalAlignment="Left" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button x:Name="CancelDevicesButton" Content="Cancel" Click="CancelClick" IsCancel="True" />
+        <Button x:Name="ApplyDevicesButton" Content="Apply" Click="ApplyClick" IsEnabled="{Binding CanApply}" IsDefault="True" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

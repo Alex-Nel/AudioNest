@@ -1,4 +1,3 @@
-using System.Globalization;
 using AudioNest.Hardware;
 using SoundFlow.Abstracts;
 using SoundFlow.Abstracts.Devices;
@@ -36,9 +35,9 @@ public sealed partial class SoundFlowBackend : IAudioBackend
         return Map(Engine.CaptureDevices);
     }
 
-    /// <summary>Use the current device-list index as an adapter-local selection ID.</summary>
-    private static Hardware.AudioDevice[] Map(DeviceInfo[] devices) =>
-        devices.Select((d, i) => new Hardware.AudioDevice(i.ToString(CultureInfo.InvariantCulture), d.Name, d.IsDefault)).ToArray();
+    /// <summary>Copy persistent native identities before any later enumeration invalidates pointers.</summary>
+    private Hardware.AudioDevice[] Map(DeviceInfo[] devices) =>
+        devices.Select(d => new Hardware.AudioDevice(AudioDeviceIdentity.Create(Engine.ActiveBackend, d), d.Name, d.IsDefault)).ToArray();
 
     /// <summary>Resolve the requested input or output device against a fresh enumeration.</summary>
     private DeviceInfo? Select(bool input, string? deviceId)
@@ -51,10 +50,10 @@ public sealed partial class SoundFlowBackend : IAudioBackend
         // With no explicit choice, prefer the system default and fall back to the first device.
         if (deviceId is null) return devices.FirstOrDefault(d => d.IsDefault, devices[0]);
 
-        if (!int.TryParse(deviceId, CultureInfo.InvariantCulture, out var index) || index < 0 || index >= devices.Length)
-            throw new InvalidOperationException("The selected audio device is no longer available.");
-
-        return devices[index];
+        var matches = devices.Where(d => AudioDeviceIdentity.Create(Engine.ActiveBackend, d) == deviceId).ToArray();
+        if (matches.Length != 1)
+            throw new InvalidOperationException("The selected audio device is unavailable or ambiguous. Choose a device in Edit → Audio devices.");
+        return matches[0];
     }
 
     /// <summary>Translate supported PCM clocks and layouts to native float audio format.</summary>
@@ -120,7 +119,7 @@ public sealed partial class SoundFlowBackend : IAudioBackend
             device.Start();
             return new Recording(device, recorder, meter, preview, observe);
         }
-        
+
         // Undo subscriptions and native resources in reverse order if startup fails.
         catch
         {

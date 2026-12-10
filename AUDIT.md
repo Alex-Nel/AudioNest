@@ -1,5 +1,60 @@
 # AudioNest implementation audit
 
+## 2026-12-10 — Matching device-dialog section and note spacing
+
+- Increased the input-selector-to-output-label gap to 26 logical pixels and
+  matched it between the output selector and explanatory text. Prefixed that
+  otherwise unchanged text with "Note: ".
+- Both light/dark dialog tests pass, checking both gaps and the note prefix.
+  Native AOT publishing was not repeated for this presentation-only adjustment.
+
+## 2026-12-10 — Audio device section spacing
+
+- Added 12 logical pixels above the playback-device label, increasing the
+  input-selector-to-output-label gap from 10 to 22 pixels without changing controls
+  or device behavior. Preserved the user's revised explanatory text.
+- Both dark/light dialog tests pass, including a new section-gap assertion.
+  Native AOT publishing was not repeated for this spacing-only adjustment.
+
+## 2026-12-10 — Application-level recording and playback device selection
+
+- Added Edit → Audio devices… to shared in-window/native menus, with independent
+  input/output selectors, System default, Refresh, Cancel and Apply. The owned
+  themed dialog edits a draft, retains unavailable choices, validates refreshed
+  availability and is guarded while busy/recording.
+- Saved preferences outside project metadata in local
+  `AudioNest/Settings/audio-devices.json`, using versioned source-generated JSON
+  and flushed temporary-file replacement. Invalid files report errors and remain
+  untouched; write failure cannot change current settings or pause playback.
+- Replaced SoundFlow's enumeration-index selection with backend-qualified copied
+  native device identities. Known backend members are decoded without pointer/
+  padding dependence; legacy backends fall back to exact names and reject
+  ambiguity. Explicit missing choices fail rather than redirecting capture.
+- Playback and recording use the saved output/input. Output changes quiesce and
+  release the previous stream while retaining the playhead; Play opens the new
+  device. Input-only/no-op changes retain playback. Startup/dialog enumeration
+  never starts capture/playback; recording remains mono without monitoring.
+- New/Open/rate/history/export do not alter preferences or include them in project
+  files. No source-media, schema or dependency changes. Added persistence,
+  transport/routing, invalid/missing/reordered/ambiguous devices, UI/draft/guards,
+  failure-isolation and native identity regressions, plus Native AOT dialog/JSON
+  smoke coverage with synthetic devices. Updated current usage/architecture/testing.
+- Verification: **564 passed, 0 failed, 0 skipped** in the full Release suite
+  with native VST fixtures (25 new cases), with no build warnings/errors. The
+  published desktop AOT scan helper also passes all three native plugin tests.
+- Windows x64 desktop and plugin-smoke Native AOT publication pass using the
+  machine's now-installed .NET SDK 10.0.405, without suppressing security checks.
+  Native smoke verifies the real device dialog, selectors, saved JSON and project
+  independence alongside native plugin/package flows. The combined verification
+  script reached its tool time limit during AOT generation; publication and smoke
+  execution completed successfully as separate commands with a longer timeout.
+- Inspected light/dark device-window captures. Changed-code solution/standalone
+  smoke formatting and diff whitespace checks pass. Published desktop startup
+  from an unrelated working directory and normal close pass with exit code 0.
+- No physical audio capture/playback was started. Physical device routing,
+  hot-unplug behavior, vendor/OS permissions, non-Windows and DPI acceptance remain
+  manual. No changes to `TODO.txt`, commits or pushes.
+
 ## 2026-12-10 — Individual timeline clip export
 
 - Added **Export clip…** to timeline clip context menus, using the captured clip
