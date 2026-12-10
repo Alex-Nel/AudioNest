@@ -136,6 +136,17 @@ them and reports misleading `FileNotFoundException` errors even when the DLLs
 are present. Keep the macOS runner on Intel until compatible upstream packages
 are available; switching runners does not establish Apple Silicon support.
 
+The separate `macos-arm64` job runs Debug and Release on Apple Silicon, retaining
+test logs and assembly/native-library inventories even when tests fail. Inspect
+native Mach-O libraries with `lipo "$library" -verify_arch arm64`; the input must
+precede the variable-length architecture list. A failed architecture check must
+not stop the inventory before the remaining libraries have been inspected.
+
+Original icon files are copied into the test output's `test-assets/` directory
+for embedded-resource hash checks. Tests must not infer repository paths from a
+fixed number of parent directories: RID-specific builds add another output
+directory, and custom artifact layouts can change the depth entirely.
+
 Persistence failure tests must not rely on `FileShare.Read` preventing atomic
 file replacement: Unix permits renaming over open files. `BlockedFileReplacement`
 temporarily substitutes a nonempty directory at the destination, preserving the
