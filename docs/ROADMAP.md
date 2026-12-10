@@ -12,7 +12,8 @@
 | Reverb/echo/distortion | Implemented: bounded algorithmic reverb/feedback delay and soft saturation; clip/project edges truncate tails |
 | Independent pitch, tempo, speed | Not implemented |
 | VST 2.x / 3.x | Registered mono/stereo effects; isolated scans, native/generic editors, saved state, latency-compensated prepared audio; Windows x64 verified |
-| Microphone recording | Default mono input, live waveform draft, finalized WAV imported as a clip |
+| Microphone recording | Selected mono input, live waveform draft, finalized WAV imported as a clip |
+| Audio device selection | Edit-menu input/output window; app-wide persistent preferences, System default, Refresh and missing-device diagnostics |
 | Effects automatically applied while recording | Not implemented; raw capture preserved |
 | Save/open projects | Versioned JSON and portable sibling media folder |
 | Multiple formats/rates | WAV/MP3/FLAC through MiniAudio; AAC/M4A/OGG through FFmpeg; normalized to project rate |
@@ -25,7 +26,7 @@
 ## Suggested sequence
 
 1. **Recording reliability and larger projects**
-   - Bounded capture queue/background encoder, device settings, dropout reporting.
+   - Bounded capture queue/background encoder, buffer/latency settings, dropout reporting.
    - Peak-cache persistence, disk-backed source streaming, visible-range timeline
      rendering, cancellation/progress, and session CPU/memory budgets.
    - Autosave/recovery, relinking, media cache management, project rename UI.

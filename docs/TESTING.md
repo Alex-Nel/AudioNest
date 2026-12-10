@@ -93,6 +93,17 @@ preservation of installed files/project metadata at 620/850/1100-pixel widths.
 
 ## Automated checks
 
+`AudioDeviceSettingsTests` covers independent persistent input/output preferences,
+System default, restart/New/Open/history/rate/export isolation, missing/ambiguous/
+reordered devices, refresh and draft cancellation, enumeration/empty-list errors,
+recording/busy guards, selected playback/capture routing, output-switch position/
+pause semantics, input-only continuity, invalid/oversized settings, atomic write
+failure and no hardware access on startup/dialog display. Headless menu/dialog
+tests capture both themes. `AudioDeviceIdentityTests` verifies native identity
+copying independent of pointer location, padding and display-name changes, plus
+legacy name fallback. Native AOT package smoke also applies the actual device
+dialog and reloads its settings JSON, using a fake backend that cannot open devices.
+
 `ClipExportTests` checks isolated source-region snapshots, zero-based duration,
 clip/track mix and ordered effects, centered mono, bypass, packages/plugins,
 clip-only track normalization, exact delay cutoff, independent dynamics/playback,
@@ -310,6 +321,16 @@ Use disposable test material first:
 - Confirm maximized startup with normal OS decorations, and restore the window.
   Start the app with no default audio device: editing should still work; Play or
   Record should show an actionable error without crashing.
+- Open Edit → Audio devices… and choose distinct playback/capture devices. Verify
+  names, System default, Refresh after connecting/removing hardware, Cancel/Escape,
+  Apply, keyboard access and both themes. Do not start capture merely by opening
+  the dialog. Check routing through physical speakers/headphones/microphones,
+  supported project rates, permission failures, long/duplicate device names and DPI.
+  Output changes pause without moving the playhead; input-only changes do not
+  interrupt playback. The next recording uses the selected input in mono.
+  Change/New/Open projects and restart the app: choices must persist independently.
+  Disconnect a saved device: no silent fallback to a different microphone. Reconnect
+  and Refresh, or explicitly choose System default. Verify recording/busy guards.
 - Import WAV/MP3/AAC/M4A/OGG/FLAC at 44.1/48/96 kHz. Confirm timing, channels, waveform, and
   correct speed/pitch after normalization.
 - Play multiple overlapping clips. Pause, resume, seek, restart at end, and stop.

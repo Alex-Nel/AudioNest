@@ -88,7 +88,7 @@ public sealed partial class MainViewModel
         var path = _recordingPath!;
         var track = _recordingTrack;
         var at = _recordingStart;
-        
+
         await RunAsync(async () =>
         {
             // Finalize the take before decoding it into the normal non-destructive media path.
@@ -118,7 +118,7 @@ public sealed partial class MainViewModel
             _recordingStart = Position;
             _recordingTrack = SelectedTrackId!.Value;
             // Mono capture avoids assuming a stereo microphone; decode normalizes for the project.
-            _recording = _backend.StartRecording(new PcmFormat(Project.SampleRate, 1), _recordingPath);
+            _recording = _backend.StartRecording(new PcmFormat(Project.SampleRate, 1), _recordingPath, AudioDevices.Current.Input?.Id);
             LiveRecording = _recording.Preview.Snapshot();
             _status = "Recording microphone. Press Stop to finish. Live monitoring is off.";
             Notify();

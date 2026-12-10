@@ -89,6 +89,8 @@ public partial class MainWindow
         Item(edit, "Delete selected track", _vm.DeleteSelectedTrack, Track);
         Separate(edit);
         AsyncItem(edit, "Project sample rate…", ChangeSampleRateAsync, Editable);
+        Separate(edit);
+        AsyncItem(edit, "Audio devices…", () => new AudioDevicesWindow(_vm.CreateAudioDeviceOptions()).ShowDialog(this), Editable);
 
         var effects = Section("Effects");
         _pluginMenu = new MenuItem { Header = "Plugins" };
@@ -177,7 +179,7 @@ public partial class MainWindow
         try { await action(); }
         catch (Exception ex) { _vm.ReportError(ex); }
     }
-    
+
     /// <summary>Prompt for a new clock rate and delegate conversion to the view model.</summary>
     private async Task ChangeSampleRateAsync()
     {

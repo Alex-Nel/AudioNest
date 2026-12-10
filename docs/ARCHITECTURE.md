@@ -409,8 +409,33 @@ promise that arbitrary stateful effects work without those additions.
 `IAudioBackend` abstracts float PCM decoding/encoding, device discovery, output
 callbacks, and file-backed recording. Only `Hardware.SoundFlow` imports SoundFlow types.
 Native initialization is lazy, allowing projects/UI to open without audio hardware.
-Current device selection uses defaults; adapter IDs are enumeration-scoped, not
-stable identifiers to persist.
+Edit → Audio devices… stores input/output choices outside project metadata using
+`AudioDeviceSettingsStore`, a versioned, source-generated JSON settings file under
+the application's local `AudioNest/Settings` directory. Writes flush a unique
+temporary file before atomic replacement; failures leave previous preferences
+and running playback intact. Invalid/unsupported settings report a load error,
+use defaults for the session and cannot silently overwrite the original file.
+
+Null preferences follow System default. SoundFlow copies backend-qualified native
+device identities (WASAPI UTF-16 endpoint ID, DirectSound GUID, or ALSA/PulseAudio/
+CoreAudio/sndio/OSS name-string ID), not list indices, pointer addresses or padded
+union bytes. Identity copying happens immediately after enumeration, before a
+later native refresh can invalidate pointers. Legacy/index-only backends use the
+exact device name and reject ambiguous matches. Renames/backend/driver changes
+can still require reselection; native device identities are not portable hardware
+serial numbers. Re-enumeration at Apply/open rejects missing/ambiguous explicit
+choices instead of silently selecting a different microphone.
+
+The owned dialog edits a detached draft, supports Refresh/Cancel/Apply, retains
+unavailable saved/draft choices, and never opens an audio stream. Both in-window
+and native Edit menus share the command and busy/recording guards. Startup loads
+only JSON, without device enumeration or microphone access. Input changes take
+effect on the next recording. Output changes pause/quiesce/dispose the previous
+session without moving the cursor or changing project/history; the next Play
+opens the chosen output at the current project format. Input-only/no-op changes
+leave playback running. New/Open/Save/rate changes/history do not reset preferences;
+offline export has no relationship to device selection. Existing physical-device
+disconnect/dropout recovery and live seamless switching remain outside this feature.
 
 Capture records mono WAV without monitoring and imports the finished take at the
 cursor on the selected track. Its true length comes from decoding the finalized

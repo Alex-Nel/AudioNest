@@ -18,7 +18,7 @@ public sealed record DecodedAudio(PcmFormat Format, float[] Samples)
     public long FrameCount => Samples.LongLength / Format.Channels;
 }
 
-/// <summary>Backend-reported device identity and its system-default status.</summary>
+/// <summary>Backend-owned persistent device identity and its system-default status.</summary>
 public sealed record AudioDevice(string Id, string Name, bool IsDefault);
 
 // Callbacks run on the device thread: no UI, I/O, blocking, or unbounded allocation.
@@ -54,16 +54,16 @@ public interface IAudioBackend : IDisposable
 
     /// <summary>Enumerate devices available for recording.</summary>
     IReadOnlyList<AudioDevice> GetInputDevices();
-    
+
     /// <summary>Open an output device that fills buffers using the supplied callback.</summary>
     IAudioOutput OpenOutput(PcmFormat format, RenderAudio render, string? deviceId = null);
-    
+
     /// <summary>Capture microphone audio into a file in the requested format.</summary>
     IAudioRecording StartRecording(PcmFormat format, string path, string? deviceId = null);
-    
+
     /// <summary>Read a media file as interleaved PCM in the target clock and layout.</summary>
     DecodedAudio Decode(string path, PcmFormat targetFormat, CancellationToken cancellationToken = default);
-    
+
     /// <summary>Create a streaming encoder for the requested file and PCM formats.</summary>
     IAudioFileEncoder OpenEncoder(string path, PcmFormat format, AudioFileFormat fileFormat);
 }

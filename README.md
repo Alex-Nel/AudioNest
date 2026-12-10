@@ -18,6 +18,8 @@ A digital audio workstation with non-destructive multitrack editing.
 - **Recording and formats:** mono microphone capture with a live waveform;
   WAV/MP3/AAC/M4A/OGG/FLAC import, WAV/MP3/AAC/OGG/FLAC export, and undoable
   project-rate conversion from 8–192 kHz.
+- **Audio device preferences:** Edit → Audio devices… selects recording input and
+  playback output independently, with System default and persistent app-wide choices.
 - **Individual clip export:** right-click a timeline clip → **Export clip…** to
   export its trimmed audio with clip and track effects, without mixing other clips.
 - **Portable projects:** versioned project files with a sibling media folder,
@@ -67,7 +69,19 @@ dotnet run --project src/AudioNest.Desktop
 ```
 
 Compatible on Windows, macOS, and Linux.
-Microphone capture needs OS permission and an available default input device.
+Microphone capture needs OS permission and an available input device.
+
+Choose **Edit → Audio devices…** to select recording/playback devices. **Apply**
+saves choices for every project and future application launches; **Cancel** leaves
+them unchanged. **Refresh** rescans connected devices without starting playback or
+recording. **System default** uses the OS-selected device.
+
+Changing output pauses playback without moving the playhead; press Play to use
+the new output. Input-only changes apply to the next recording. Device settings
+are disabled while recording or busy. Missing saved devices remain selected and
+show an error rather than silently switching to another microphone; reconnect,
+Refresh, or explicitly choose System default. Preferences are stored separately
+from projects in the app's local `AudioNest/Settings/audio-devices.json`.
 
 ## Publish
 
@@ -137,8 +151,8 @@ clip's name; whole-project export remains available from File → Export….
   still safety-clamped, not loudness-normalized. Unchanged dynamics retain envelopes
   across live mix edits; newly edited/bypassed effects and seeks restart their
   envelopes without pre-roll or parameter crossfades.
-- Capture uses the default microphone in mono with a live peak-envelope preview,
-  but no monitoring, overdub playback, device-settings UI, or recording-time effects.
+- Capture uses the selected input in mono with a live peak-envelope preview,
+  but no monitoring, overdub playback, or recording-time effects.
   The envelope retains at most ten minutes; longer takes still exceed the import cap.
 - Pitch/tempo/speed processing, learned-profile/AI denoising, convolution reverb,
   and oversampled distortion are

@@ -38,6 +38,7 @@ internal static class PackageSmoke
         var window = new MainWindow(vm) { WindowState = WindowState.Normal, Height = 1000 };
         window.Show(owner);
         await Task.Delay(150);
+        await VerifyAudioDevicesAsync(window, vm, directory);
         var trackId = vm.Project.Tracks[0].Id;
         vm.Select(trackId, null);
         await Task.Delay(50);
@@ -153,10 +154,29 @@ internal static class PackageSmoke
         Console.WriteLine("Effect packages: Native AOT .audiopack import/export, project/native state, grouped controls/reparenting, detached editor, manager, reset, ungroup and undo passed.");
     }
 
+    private static async Task VerifyAudioDevicesAsync(MainWindow window, MainViewModel vm, string directory)
+    {
+        var project = vm.Project;
+        var edit = window.FindControl<Menu>("EditorMenuBar")!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Edit"));
+        edit.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Audio devices…")).Command!.Execute(null);
+        await Task.Delay(100);
+        var dialog = window.OwnedWindows.OfType<AudioDevicesWindow>().Single();
+        var draft = (AudioDeviceOptionsViewModel)dialog.DataContext!;
+        dialog.FindControl<ComboBox>("InputDeviceBox")!.SelectedItem = draft.Inputs[1];
+        dialog.FindControl<ComboBox>("OutputDeviceBox")!.SelectedItem = draft.Outputs[1];
+        dialog.FindControl<Button>("ApplyDevicesButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(50);
+        var loaded = new AudioDeviceSettingsStore(Path.Combine(directory, "Settings"));
+        if (loaded.LoadError is not null || loaded.Current.Input?.Id != "smoke-input" ||
+            loaded.Current.Output?.Id != "smoke-output" || !ReferenceEquals(project, vm.Project) || dialog.IsVisible)
+            throw new InvalidOperationException("Native AOT application audio device settings did not apply/persist independently.");
+        Console.WriteLine("Audio devices: Native AOT Edit-menu dialog, selectors, settings JSON and project independence passed without physical audio.");
+    }
+
     private sealed class PreparationBackend : IAudioBackend
     {
-        public IReadOnlyList<AudioDevice> GetOutputDevices() => [];
-        public IReadOnlyList<AudioDevice> GetInputDevices() => [];
+        public IReadOnlyList<AudioDevice> GetOutputDevices() => [new("smoke-output", "Smoke output", true)];
+        public IReadOnlyList<AudioDevice> GetInputDevices() => [new("smoke-input", "Smoke input", true)];
         public DecodedAudio Decode(string path, PcmFormat targetFormat, CancellationToken cancellationToken = default) =>
             new(targetFormat, Enumerable.Range(0, 1024).Select(i => 0.1f * MathF.Sin(i / 2 * 0.04f)).ToArray());
         public IAudioOutput OpenOutput(PcmFormat format, RenderAudio render, string? deviceId = null) =>

@@ -20,6 +20,7 @@ public sealed class AudioTransport(IAudioBackend backend) : ITransportClock, IDi
     private RenderPlan? _renderedPlan;
     private long _position;
     private int _playing;
+    public string? OutputDeviceId { get; private set; }
     public long Position => Interlocked.Read(ref _position);
     public bool IsPlaying => Volatile.Read(ref _playing) != 0;
     public AudioPeakMeter OutputMeter { get; } = new();
@@ -59,9 +60,9 @@ public sealed class AudioTransport(IAudioBackend backend) : ITransportClock, IDi
             Interlocked.Exchange(ref _position, 0);
         }
 
-        _output ??= backend.OpenOutput(_plan.Format, Render);
+        _output ??= backend.OpenOutput(_plan.Format, Render, OutputDeviceId);
         Volatile.Write(ref _playing, 1);
-        
+
         // If starting the output fails, do not report an active transport.
         try { _output.Start(); }
         catch { Volatile.Write(ref _playing, 0); throw; }
@@ -74,6 +75,16 @@ public sealed class AudioTransport(IAudioBackend backend) : ITransportClock, IDi
         _output?.Stop();
         _renderedPlan = null;
         OutputMeter.Clear();
+    }
+
+    /// <summary>Pause and release the previous device without changing position or opening hardware.</summary>
+    public void SetOutputDevice(string? deviceId)
+    {
+        if (deviceId == OutputDeviceId) return;
+        Pause();
+        _output?.Dispose();
+        _output = null;
+        OutputDeviceId = deviceId;
     }
 
     /// <summary>Move the cursor safely, restarting playback if the new position is playable.</summary>
