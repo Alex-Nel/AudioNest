@@ -311,6 +311,7 @@ public sealed class CreativeEffectsTests
     [InlineData(EffectKind.Distortion)]
     public void BypassAndLiveGraphHandoffPreserveExpectedAudio(EffectKind kind)
     {
+        using var diagnostics = AudioAllocationDiagnostics.Create(kind);
         var (project, buffer) = TailProject(kind);
         using var backend = new FakeBackend();
         using var transport = new AudioTransport(backend);
@@ -326,9 +327,15 @@ public sealed class CreativeEffectsTests
         expectedPlan.Render(2000, expected);
         transport.UpdatePlan(new RenderPlan(changed, _ => buffer));
         var actual = new float[1000];
+        diagnostics?.Begin("transport-first", 0);
         var before = GC.GetAllocatedBytesForCurrentThread();
         backend.Output.Pull(actual);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        var after = GC.GetAllocatedBytesForCurrentThread();
+        diagnostics?.Record("transport-first", 0, before, after);
+        // Collect all diagnostic rows before asserting; the original zero-allocation requirement is unchanged.
+        if (diagnostics is not null)
+            DiagnoseFreshHandoffs(diagnostics, changed, buffer, transport, backend.Output, expectedPlan);
+        Assert.Equal(before, after);
         Assert.Equal(expected, actual);
         Assert.Equal(1, backend.OutputOpens);
         var bypassed = project with
@@ -342,6 +349,58 @@ public sealed class CreativeEffectsTests
         new RenderPlan(bypassed, _ => buffer).Render(0, actual);
         Assert.Equal(0.5f, actual[0]);
         Assert.All(actual.Skip(962), sample => Assert.Equal(0, sample));
+    }
+
+    private static void DiagnoseFreshHandoffs(AudioAllocationDiagnostics diagnostics, AudioProject project,
+        AudioBuffer buffer, AudioTransport transport, FakeBackend.FakeOutput output, RenderPlan reference)
+    {
+        var actual = new float[1000];
+        var expected = new float[1000];
+        for (var iteration = 1; iteration <= 7; iteration++)
+        {
+            var changed = project with
+            {
+                Tracks = project.Tracks.SetItem(0, project.Tracks[0] with { Pan = iteration % 2 == 0 ? 0.2f : -0.2f })
+            };
+            var expectedPlan = new RenderPlan(changed, _ => buffer);
+            expectedPlan.AdoptStateFrom(reference);
+            expectedPlan.Render(transport.Position, expected);
+            // Each measured callback really adopts a new graph; preparation is outside the byte-count window.
+            transport.UpdatePlan(new RenderPlan(changed, _ => buffer));
+            diagnostics.Begin("transport-fresh", iteration);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            output.Pull(actual);
+            var after = GC.GetAllocatedBytesForCurrentThread();
+            diagnostics.Record("transport-fresh", iteration, before, after);
+            Assert.Equal(expected, actual);
+            reference = expectedPlan;
+        }
+
+        // Localize recurring allocations without changing the production callback or the ordinary test.
+        for (var iteration = 0; iteration < 8; iteration++)
+        {
+            var next = new RenderPlan(project, _ => buffer);
+            diagnostics.Begin("copy-only", iteration);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            next.AdoptStateFrom(reference);
+            var after = GC.GetAllocatedBytesForCurrentThread();
+            diagnostics.Record("copy-only", iteration, before, after);
+            reference = next;
+        }
+
+        var position = transport.Position;
+        for (var iteration = 0; iteration < 8; iteration++)
+        {
+            var next = new RenderPlan(project, _ => buffer);
+            next.AdoptStateFrom(reference);
+            diagnostics.Begin("render-only", iteration);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            next.Render(position, actual);
+            var after = GC.GetAllocatedBytesForCurrentThread();
+            diagnostics.Record("render-only", iteration, before, after);
+            position += actual.Length / next.Format.Channels;
+            reference = next;
+        }
     }
 
     [Fact]
