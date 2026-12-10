@@ -9,7 +9,9 @@ namespace AudioNest.Audio.Effects;
 /// </summary>
 public interface IAudioProcessor
 {
+    /// <summary>Transform an interleaved block on the audio thread.</summary>
     void Process(Span<float> interleavedSamples);
+    /// <summary>Clear any envelope, delay, or filter state before a new render.</summary>
     void Reset();
     // Maximum zero-input drain before the processor guarantees empty state.
     long TailFrames => 0;
@@ -22,11 +24,14 @@ public interface IAudioProcessor
 /// <summary>Control-thread factory. Future DSP adapters are constructed outside callbacks.</summary>
 public interface IAudioEffectFactory
 {
+    /// <summary>Create a fresh processor for a description and output format.</summary>
     IAudioProcessor Create(EffectSpec description, PcmFormat format);
 }
 
+/// <summary>Maps built-in effect descriptions to prepared DSP processors.</summary>
 public sealed class BuiltInEffectFactory : IAudioEffectFactory
 {
+    /// <summary>Construct the requested processor outside the audio callback.</summary>
     public IAudioProcessor Create(EffectSpec description, PcmFormat format) => description.Kind switch
     {
         EffectKind.Gain => new GainProcessor(description.Value),
@@ -44,6 +49,7 @@ public sealed class BuiltInEffectFactory : IAudioEffectFactory
 
     private sealed class GainProcessor(float gain) : IAudioProcessor
     {
+        /// <summary>Apply a constant linear gain to each sample.</summary>
         public void Process(Span<float> samples)
         {
             for (var i = 0; i < samples.Length; i++) samples[i] *= gain;
@@ -53,6 +59,7 @@ public sealed class BuiltInEffectFactory : IAudioEffectFactory
 
     private sealed class HardLimiterProcessor(float ceiling) : IAudioProcessor
     {
+        /// <summary>Clip each sample independently to a fixed amplitude ceiling.</summary>
         public void Process(Span<float> samples)
         {
             for (var i = 0; i < samples.Length; i++) samples[i] = Math.Clamp(samples[i], -ceiling, ceiling);

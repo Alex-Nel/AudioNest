@@ -8,6 +8,7 @@ namespace AudioNest.Desktop;
 // Dialogs gather user decisions; the view model owns the resulting edits and I/O.
 public partial class MainWindow
 {
+    /// <summary>Prompt for a track name, then rename the captured track ID.</summary>
     private async Task RenameTrackAsync(Guid id)
     {
         var track = _vm.Project.Tracks.FirstOrDefault(t => t.Id == id);
@@ -16,10 +17,12 @@ public partial class MainWindow
         var name = new TextBox { Name = "TrackNameBox", Text = track.Name, MaxLength = 120 };
         var accept = new Button { Name = "RenameTrackButton", Content = "Rename", IsDefault = true };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
+
         accept.Click += (_, _) =>
         {
             if (!string.IsNullOrWhiteSpace(name.Text)) dialog.Close(name.Text.Trim());
         };
+
         cancel.Click += (_, _) => dialog.Close(null);
         dialog.Content = new StackPanel
         {
@@ -27,23 +30,29 @@ public partial class MainWindow
             Spacing = 12,
             Children = { name, new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8, Children = { accept, cancel } } }
         };
+
         dialog.Opened += (_, _) =>
         {
             name.Focus();
             name.SelectAll();
         };
+
         var result = await dialog.ShowDialog<string?>(this);
         if (result is not null) _vm.RenameTrack(id, result);
     }
 
+    /// <summary>Ask before losing a dirty project; clean projects need no dialog.</summary>
     private async Task<bool> ConfirmDiscardAsync()
     {
         if (!_vm.IsDirty) return true;
+
         var dialog = new Window { Title = "Unsaved changes", Width = 360, Height = 160, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var cancel = new Button { Name = "KeepEditingButton", Content = "Keep editing" };
         var discard = new Button { Name = "DiscardChangesButton", Content = "Discard changes" };
+
         cancel.Click += (_, _) => dialog.Close(false);
         discard.Click += (_, _) => dialog.Close(true);
+
         dialog.Content = new StackPanel
         {
             Name = "DiscardDialogContent",
@@ -71,15 +80,18 @@ public partial class MainWindow
                 }
             }
         };
+
         return await dialog.ShowDialog<bool>(this);
     }
 
+    /// <summary>Defer close until recording and unsaved-change decisions complete.</summary>
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
         if (_allowClose) return;
         e.Cancel = true;
         if (_confirmingClose) return;
         _confirmingClose = true;
+        
         // Never re-enter Close inside the original Closing callback, even when the
         // confirmation task completes synchronously (e.g. a clean new project).
         Dispatcher.UIThread.Post(async () =>
@@ -98,6 +110,7 @@ public partial class MainWindow
         });
     }
 
+    /// <summary>Return the local path chosen by the single-file open picker.</summary>
     private async Task<string?> PickOpenAsync(FilePickerFileType type)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -105,6 +118,7 @@ public partial class MainWindow
         return files.FirstOrDefault()?.TryGetLocalPath();
     }
 
+    /// <summary>Return a save path after the platform's overwrite prompt.</summary>
     private async Task<string?> PickSaveAsync(FilePickerFileType type, string name, string extension)
     {
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -112,6 +126,7 @@ public partial class MainWindow
         return file?.TryGetLocalPath();
     }
 
+    /// <summary>Reuse the project path unless Save As requests a new destination.</summary>
     private async Task SaveAsync(bool saveAs)
     {
         var path = !saveAs ? _vm.ProjectPath : null;
@@ -119,11 +134,13 @@ public partial class MainWindow
         if (path is not null) await _vm.SaveAsync(path);
     }
 
+    /// <summary>Create a new project only after the discard decision.</summary>
     private async Task NewProjectAsync()
     {
         if (_vm.CanEdit && await ConfirmDiscardAsync()) _vm.New();
     }
 
+    /// <summary>Confirm unsaved changes, pick a project, and load it.</summary>
     private async Task OpenProjectAsync()
     {
         if (!await ConfirmDiscardAsync()) return;
@@ -131,12 +148,14 @@ public partial class MainWindow
         if (path is not null) await _vm.OpenAsync(path);
     }
 
+    /// <summary>Pick a supported audio file for import.</summary>
     private async Task ImportAudioAsync()
     {
         var path = await PickOpenAsync(AudioType);
         if (path is not null) await _vm.ImportAsync(path);
     }
 
+    /// <summary>Collect format and path before starting the offline export.</summary>
     private async Task ExportAudioAsync()
     {
         var request = await new ExportOptionsWindow(_vm.Project.Duration > 0).ShowDialog<ExportRequest?>(this);

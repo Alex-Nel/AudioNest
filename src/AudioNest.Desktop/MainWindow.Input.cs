@@ -13,6 +13,7 @@ public partial class MainWindow
     private static bool LeftShift(KeyEventArgs e) => e.PhysicalKey == PhysicalKey.None
         ? e.Key == Key.LeftShift : e.PhysicalKey == PhysicalKey.ShiftLeft;
 
+    /// <summary>Release modifier state and prevent a spacebar button click on key-up.</summary>
     private void OnKeyUp(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Space)
@@ -30,13 +31,14 @@ public partial class MainWindow
         if (LeftShift(e)) _vm.IsLeftShiftDown = false;
     }
 
-    private static bool IsTextInput(object? source) => source is TextBox ||
-        source is Visual visual && visual.GetVisualAncestors().Any(v => v is TextBox);
+    private static bool IsTextInput(object? source) => source is TextBox || source is Visual visual && visual.GetVisualAncestors().Any(v => v is TextBox);
 
+    /// <summary>Handle transport and editor shortcuts while leaving text inputs alone.</summary>
     private async void OnKeyDown(object? sender, KeyEventArgs e)
     {
         if (LeftAlt(e)) _vm.IsLeftAltDown = true;
         if (LeftShift(e)) _vm.IsLeftShiftDown = true;
+
         if (e.Key == Key.Space && !IsTextInput(e.Source))
         {
             e.Handled = true;
@@ -44,7 +46,9 @@ public partial class MainWindow
             _spacePressed = true;
             return;
         }
+        
         if (e.Handled || IsTextInput(e.Source) || !_vm.CanEdit) return;
+
         var control = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
         if (control && e.Key == Key.S) await SaveAsync(e.KeyModifiers.HasFlag(KeyModifiers.Shift));
         else if (control && e.Key == Key.N) await NewProjectAsync();

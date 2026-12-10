@@ -9,6 +9,8 @@ namespace AudioNest.Desktop;
 public sealed class EffectParameterSlider : Slider
 {
     protected override Type StyleKeyOverride => typeof(Slider);
+
+    /// <summary>Capture a parameter drag and commit after the slider's final value event.</summary>
     public EffectParameterSlider()
     {
         AddHandler(PointerPressedEvent, (_, e) =>
@@ -17,6 +19,7 @@ public sealed class EffectParameterSlider : Slider
             if (DataContext is ClipEffectEditorViewModel editor) editor.BeginAdjustment();
             else if (DataContext is EffectParameterViewModel parameter) parameter.BeginAdjustment();
         }, RoutingStrategies.Tunnel);
+
         void Finish()
         {
             var context = DataContext;
@@ -26,6 +29,7 @@ public sealed class EffectParameterSlider : Slider
                 else if (context is EffectParameterViewModel parameter) parameter.EndAdjustment();
             });
         }
+        
         AddHandler(PointerReleasedEvent, (_, _) => Finish(), RoutingStrategies.Tunnel, true);
         AddHandler(PointerCaptureLostEvent, (_, _) => Finish(), RoutingStrategies.Direct, true);
     }

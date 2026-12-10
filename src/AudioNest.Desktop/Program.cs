@@ -6,6 +6,7 @@ namespace AudioNest.Desktop;
 
 internal static class Program
 {
+    /// <summary>Start either the isolated plugin scanner or the desktop application.</summary>
     [STAThread]
     public static int Main(string[] args)
     {
@@ -15,8 +16,10 @@ internal static class Program
             Vst2Hosting.Register();
             return ModuleScanProcess.Run(args.Skip(1).ToArray());
         }
+
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
+    /// <summary>Configure the Avalonia application with platform services and tracing.</summary>
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace();
 }

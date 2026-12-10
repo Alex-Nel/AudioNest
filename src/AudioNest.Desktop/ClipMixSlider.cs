@@ -12,6 +12,8 @@ public sealed class ClipMixSlider : Slider
     public static readonly StyledProperty<bool> IsPanProperty = AvaloniaProperty.Register<ClipMixSlider, bool>(nameof(IsPan));
     public bool IsPan { get => GetValue(IsPanProperty); set => SetValue(IsPanProperty, value); }
     protected override Type StyleKeyOverride => typeof(Slider);
+
+    /// <summary>Preview volume or balance during pointer capture and commit on release.</summary>
     public ClipMixSlider()
     {
         AddHandler(PointerPressedEvent, (_, e) =>
@@ -19,11 +21,13 @@ public sealed class ClipMixSlider : Slider
             if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && DataContext is ClipPropertiesViewModel properties)
                 properties.BeginAdjustment(IsPan);
         }, RoutingStrategies.Tunnel);
+
         void Finish()
         {
             var properties = DataContext as ClipPropertiesViewModel;
             Dispatcher.UIThread.Post(() => properties?.EndAdjustment());
         }
+        
         AddHandler(PointerReleasedEvent, (_, _) => Finish(), RoutingStrategies.Tunnel, true);
         AddHandler(PointerCaptureLostEvent, (_, _) => Finish(), RoutingStrategies.Direct, true);
     }

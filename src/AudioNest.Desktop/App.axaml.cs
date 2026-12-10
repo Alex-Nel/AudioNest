@@ -15,6 +15,7 @@ public partial class App : Avalonia.Application
     private ServiceProvider? _services;
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
+    /// <summary>Build desktop services and release them when the application exits.</summary>
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)

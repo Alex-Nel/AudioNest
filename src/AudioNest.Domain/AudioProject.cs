@@ -17,16 +17,21 @@ public sealed record AudioProject
     public ImmutableArray<AudioAsset> Assets { get; init; } = [];
     public ImmutableArray<AudioTrack> Tracks { get; init; } = [];
 
+    /// <summary>End frame of the last clip, or zero when the project has no clips.</summary>
     [JsonIgnore]
     public long Duration => Tracks.SelectMany(t => t.Clips).Select(c => c.End).DefaultIfEmpty().Max();
 
+    /// <summary>Reject malformed project metadata before it enters history, persistence, or rendering.</summary>
     public void Validate()
     {
+        // Check the schema and project clock before inspecting nested collections.
         if (Version != CurrentVersion)
             throw new InvalidDataException($"Unsupported project version {Version}.");
+
         if (string.IsNullOrWhiteSpace(Name) || SampleRate is < 8000 or > 192000 ||
             Assets.IsDefault || Tracks.IsDefault)
             throw new InvalidDataException("Invalid project header.");
+
         // Identity is unique across assets, tracks and clips, not just within each collection.
         var ids = new HashSet<Guid>();
         foreach (var asset in Assets)
@@ -35,16 +40,21 @@ public sealed record AudioProject
                 asset.FrameCount <= 0)
                 throw new InvalidDataException("Invalid or duplicate audio asset.");
         }
+
         foreach (var track in Tracks)
         {
+            // Validate track-level mix and effects even when the track contains no clips.
             if (track is null || track.Id == Guid.Empty || !ids.Add(track.Id) || string.IsNullOrWhiteSpace(track.Name) ||
                 track.Clips.IsDefault || !float.IsFinite(track.Pan) || track.Pan is < -1 or > 1 ||
                 !Enum.IsDefined(track.Layout) || !float.IsFinite(track.Volume) || track.Volume is < 0 or > 16)
                 throw new InvalidDataException("Invalid or duplicate track.");
+
             ValidateEffects(track.Effects);
+
             foreach (var clip in track.Clips)
             {
                 if (clip is null) throw new InvalidDataException("Null clip.");
+                // Each clip must refer to a known asset and fit within both source and timeline bounds.
                 var asset = Assets.FirstOrDefault(a => a.Id == clip.AssetId);
                 // Subtract before comparing source bounds to avoid overflowing long values.
                 if (clip.Id == Guid.Empty || !ids.Add(clip.Id) || asset is null ||
@@ -54,14 +64,17 @@ public sealed record AudioProject
                     !float.IsFinite(clip.Volume) || clip.Volume is < 0 or > 2 ||
                     !float.IsFinite(clip.Pan) || clip.Pan is < -1 or > 1)
                     throw new InvalidDataException("Invalid clip bounds or missing asset reference.");
+
                 ValidateEffects(clip.Effects);
             }
         }
     }
 
+    /// <summary>Validate an ordered effect chain, including any non-nested package children.</summary>
     public static void ValidateEffects(ImmutableArray<EffectSpec> effects, bool allowPackages = true)
     {
         if (effects.IsDefault || effects.Length > 1024) throw new InvalidDataException("Missing or oversized effect chain.");
+
         var packages = new HashSet<Guid>();
         foreach (var effect in effects)
         {
@@ -71,11 +84,15 @@ public sealed record AudioProject
                 if (!allowPackages || effect.Package is not { } package || package.InstanceId == Guid.Empty ||
                     !packages.Add(package.InstanceId) || effect.Plugin is not null)
                     throw new InvalidDataException("Invalid, duplicate, or nested effect package.");
+
                 if (package.Saved is null) throw new InvalidDataException("Missing saved package configuration.");
                 package.Saved.Validate();
+                
+                // Child chains use the same parameter checks, but cannot contain another wrapper.
                 ValidateEffects(package.Effects, allowPackages: false);
                 continue;
             }
+
             // Check every persisted field, even when the current effect kind does not use it.
             // This keeps malformed settings out of history, JSON and processor construction.
             if (effect is null || !float.IsFinite(effect.Value) ||
@@ -90,6 +107,8 @@ public sealed record AudioProject
                 !float.IsFinite(effect.Damping) || effect.Damping is < 0 or > 0.95f ||
                 !float.IsFinite(effect.OutputDb) || effect.OutputDb is < -36 or > 0 || effect.Kind switch
                 {
+                    // Value uses different units and limits for each effect; an unknown
+                    // kind (or invalid plugin identity) is never accepted by default.
                     EffectKind.Gain => effect.Value is < 0 or > 16,
                     EffectKind.HardLimiter or EffectKind.Limiter or EffectKind.Normalizer => effect.Value is <= 0 or > 1,
                     EffectKind.Compressor => effect.Value is < -60 or > 0,

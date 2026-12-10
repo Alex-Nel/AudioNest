@@ -9,26 +9,33 @@ namespace AudioNest.Desktop;
 // Capture one gesture, preview it without edits, then commit once on a valid release.
 public sealed partial class TimelineControl
 {
+    // Convert captured pointer deltas to project frames before preview or commit.
     private ClipSnap DragPosition() => _vm!.ResolveClipMove(_dragClip!,
         Math.Max(0, _dragClip!.Start + FrameDelta(_pointer.X - _press.X)), _bypassSnapping);
     private ClipTrimSnap TrimPosition() => _vm!.ResolveClipTrim(_dragClip!,
         (_gesture == Gesture.TrimStart ? _dragClip!.Start : _dragClip!.End) + FrameDelta(_pointer.X - _press.X),
         _gesture == Gesture.TrimStart, _bypassSnapping);
 
+    /// <summary>Find the visible clip under the pointer, with a small edge-resize halo.</summary>
     private AudioClip? HitClip(Point point)
     {
         if (_vm is null || point.Y < 0) return null;
+
         var row = _vm.TrackIndexAt(point.Y);
+
         if (row < 0 || point.Y - _vm.TrackTop(row) < ClipTopInset ||
             point.Y - _vm.TrackTop(row) >= _vm.TrackHeight(_vm.Project.Tracks[row].Id) - ClipBottomInset)
             return null;
+
         var clips = _vm.Project.Tracks[row].Clips;
+
         // Prefer the visible interior so a neighboring clip's resize halo cannot
         // steal clicks just inside an adjoining edge.
         return clips.LastOrDefault(c => point.X >= X(c.Start) && point.X < Math.Max(X(c.End), X(c.Start) + 2))
             ?? clips.LastOrDefault(c => point.X >= X(c.Start) - 3 && point.X <= Math.Max(X(c.End), X(c.Start) + 2) + 3);
     }
 
+    /// <summary>Choose an edge trim near either edge, otherwise move the clip.</summary>
     private Gesture GestureAt(AudioClip clip, double x)
     {
         var left = Math.Abs(x - X(clip.Start));
@@ -38,18 +45,22 @@ public sealed partial class TimelineControl
         return left <= right ? Gesture.TrimStart : Gesture.TrimEnd;
     }
 
+    /// <summary>Clamp a drag destination above or below all tracks to the nearest row.</summary>
     private int TargetRow(double y) => y < 0 ? 0 : _vm!.TrackIndexAt(y) is var row && row >= 0 ? row : _vm!.Project.Tracks.Length - 1;
 
+    /// <summary>Capture the selected clip and defer all edits until pointer release.</summary>
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
         if (_vm is null || !_vm.CanEdit || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         Focus();
+
         _press = _pointer = e.GetPosition(this);
         _dragClip = null;
         _dragging = false;
         _toggleSelectionOnClick = false;
         _bypassSnapping = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+
         var row = _vm.TrackIndexAt(_press.Y);
         if (row >= 0)
         {
@@ -65,35 +76,41 @@ public sealed partial class TimelineControl
                     (_gesture != Gesture.Move || !_vm.Project.Tracks.SelectMany(t => t.Clips)
                         .Any(c => c.Locked && _vm.IsClipSelected(c.Id)));
             }
+
             if (clip is null) _vm.ClearSelection(track.Id);
-            else _vm.Select(track.Id, clip.Id, _vm.IsSelectionTool && _vm.IsLeftShiftDown && !_toggleSelectionOnClick,
-                preserveGroup: _vm.IsClipSelected(clip.Id), focusTrack: false);
+            else _vm.Select(track.Id, clip.Id, _vm.IsSelectionTool && _vm.IsLeftShiftDown && !_toggleSelectionOnClick, preserveGroup: _vm.IsClipSelected(clip.Id), focusTrack: false);
+
             if (_vm.IsRazorTool)
             {
                 if (clip is not null) _vm.SplitAt(clip.Id, Frame(_press.X));
                 e.Handled = true;
                 return;
             }
+
             _dragClip = clip;
             if (clip is not null && !_vm.IsClipSelected(clip.Id))
             {
                 e.Handled = true;
                 return;
             }
-            if (clip is not null && (clip.Locked ||
-                _gesture == Gesture.Move && _vm.Project.Tracks.SelectMany(t => t.Clips).Any(c => c.Locked && _vm.IsClipSelected(c.Id))))
+
+            if (clip is not null && (clip.Locked || _gesture == Gesture.Move && _vm.Project.Tracks.SelectMany(t => t.Clips).Any(c => c.Locked && _vm.IsClipSelected(c.Id))))
             {
                 _dragClip = null;
                 e.Handled = true;
                 return;
             }
+
             if (clip is not null) e.Pointer.Capture(this);
         }
+
         else _vm.ClearSelection();
+
         // Deliberately never seek here: only the ruler owns cursor gestures.
         e.Handled = true;
     }
 
+    /// <summary>Update the drag preview or hover cursor without committing metadata.</summary>
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
@@ -104,20 +121,26 @@ public sealed partial class TimelineControl
                 clip is { Locked: false } && GestureAt(clip, e.GetPosition(this).X) != Gesture.Move ? StandardCursorType.SizeWestEast : StandardCursorType.Arrow);
             return;
         }
+
         _pointer = e.GetPosition(this);
         _bypassSnapping = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        
+        // Wait for a small motion threshold so clicking does not accidentally move a clip.
         _dragging = _dragging || Math.Abs(_pointer.X - _press.X) > 4 || Math.Abs(_pointer.Y - _press.Y) > 4;
         Refresh();
     }
 
+    /// <summary>Commit one trim or group move, or toggle a Shift-click selection.</summary>
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
         if (e.InitialPressMouseButton != MouseButton.Left) return;
+
         if (_vm is not null && _dragging && _dragClip is not null && _vm.Project.Tracks.Length > 0)
         {
             _pointer = e.GetPosition(this);
             _bypassSnapping = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+
             if (_gesture != Gesture.Move) _vm.Trim(_dragClip.Id, TrimPosition().Frame, _gesture == Gesture.TrimStart);
             else
             {
@@ -129,13 +152,16 @@ public sealed partial class TimelineControl
         }
         else if (_vm is not null && _dragClip is not null && _toggleSelectionOnClick)
             _vm.Select(ProjectEdits.FindTrack(_vm.Project, _dragClip.Id).Id, _dragClip.Id, additive: true, focusTrack: false);
+
         _dragClip = null;
         _dragging = false;
         _toggleSelectionOnClick = false;
+
         e.Pointer.Capture(null);
         Refresh();
     }
 
+    /// <summary>Discard an interrupted gesture without making an edit.</summary>
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
@@ -145,11 +171,13 @@ public sealed partial class TimelineControl
         Refresh();
     }
 
+    /// <summary>Build a menu for the track, clip, and timeline frame under the pointer.</summary>
     private void OnContextRequested(object? sender, ContextRequestedEventArgs e)
     {
         ContextMenu?.Close();
         ContextMenu = null;
         e.Handled = true;
+
         if (_vm is null || !_vm.CanEdit || !e.TryGetPosition(this, out var point) || point.Y < 0) return;
         var row = _vm.TrackIndexAt(point.Y);
         if (row < 0)
@@ -157,10 +185,12 @@ public sealed partial class TimelineControl
             _vm.ClearSelection();
             return;
         }
+
         var track = _vm.Project.Tracks[row];
         var clip = HitClip(point);
         if (clip is null) _vm.ClearSelection(track.Id);
         else _vm.Select(track.Id, clip.Id, preserveGroup: _vm.IsClipSelected(clip.Id));
+        
         ContextMenu = TimelineContextMenus.Clip(_vm, track.Id, clip, Frame(point.X));
         ContextMenu.Open(this);
     }

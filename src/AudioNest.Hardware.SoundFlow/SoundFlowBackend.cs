@@ -17,35 +17,47 @@ namespace AudioNest.Hardware.SoundFlow;
 public sealed partial class SoundFlowBackend : IAudioBackend
 {
     private MiniAudioEngine? _engine;
+
+    // Device enumeration and session creation initialize the native engine on first use.
     private MiniAudioEngine Engine => _engine ??= new MiniAudioEngine();
     private const int MaximumAssetSeconds = 600;
 
+    /// <summary>Refresh and expose available playback devices through hardware contracts.</summary>
     public IReadOnlyList<Hardware.AudioDevice> GetOutputDevices()
     {
         Engine.UpdateAudioDevicesInfo();
         return Map(Engine.PlaybackDevices);
     }
 
+    /// <summary>Refresh and expose available capture devices through hardware contracts.</summary>
     public IReadOnlyList<Hardware.AudioDevice> GetInputDevices()
     {
         Engine.UpdateAudioDevicesInfo();
         return Map(Engine.CaptureDevices);
     }
 
+    /// <summary>Use the current device-list index as an adapter-local selection ID.</summary>
     private static Hardware.AudioDevice[] Map(DeviceInfo[] devices) =>
         devices.Select((d, i) => new Hardware.AudioDevice(i.ToString(CultureInfo.InvariantCulture), d.Name, d.IsDefault)).ToArray();
 
+    /// <summary>Resolve the requested input or output device against a fresh enumeration.</summary>
     private DeviceInfo? Select(bool input, string? deviceId)
     {
         Engine.UpdateAudioDevicesInfo();
         var devices = input ? Engine.CaptureDevices : Engine.PlaybackDevices;
+
         if (devices.Length == 0) throw new InvalidOperationException($"No {(input ? "input" : "output")} audio device is available.");
+
+        // With no explicit choice, prefer the system default and fall back to the first device.
         if (deviceId is null) return devices.FirstOrDefault(d => d.IsDefault, devices[0]);
+
         if (!int.TryParse(deviceId, CultureInfo.InvariantCulture, out var index) || index < 0 || index >= devices.Length)
             throw new InvalidOperationException("The selected audio device is no longer available.");
+
         return devices[index];
     }
 
+    /// <summary>Translate supported PCM clocks and layouts to native float audio format.</summary>
     private static AudioFormat Convert(PcmFormat format)
     {
         format.Validate();
@@ -58,6 +70,7 @@ public sealed partial class SoundFlowBackend : IAudioBackend
         };
     }
 
+    /// <summary>Open a playback device and attach the application's render callback as its source.</summary>
     public IAudioOutput OpenOutput(PcmFormat format, RenderAudio render, string? deviceId = null)
     {
         var nativeFormat = Convert(format);
@@ -65,12 +78,16 @@ public sealed partial class SoundFlowBackend : IAudioBackend
         try
         {
             var source = new CallbackSource(Engine, nativeFormat, render);
+
             // SoundFlow's equal-power centered panning applies sqrt(0.5) per stage.
             // Compensate at the source and master so export and playback have unity gain.
             if (format.Channels == 2) device.MasterMixer.Volume = MathF.Sqrt(2);
             device.MasterMixer.AddComponent(source);
+
             return new Output(device, source);
         }
+
+        // A partially created source must not leave the device open on failure.
         catch
         {
             device.Dispose();
@@ -78,17 +95,22 @@ public sealed partial class SoundFlowBackend : IAudioBackend
         }
     }
 
+    /// <summary>Start recording while publishing input peaks and a bounded waveform preview.</summary>
     public IAudioRecording StartRecording(PcmFormat format, string path, string? deviceId = null)
     {
         var device = Engine.InitializeCaptureDevice(Select(true, deviceId), Convert(format));
         var meter = new AudioPeakMeter();
         var preview = new RecordingPreview(format);
+
+        // The device callback only measures samples; the recorder owns file output.
         AudioProcessCallback observe = (samples, _) =>
         {
             meter.Measure(samples);
             preview.Append(samples);
         };
+
         Recorder? recorder = null;
+
         try
         {
             device.OnAudioProcessed += observe;
@@ -98,6 +120,8 @@ public sealed partial class SoundFlowBackend : IAudioBackend
             device.Start();
             return new Recording(device, recorder, meter, preview, observe);
         }
+        
+        // Undo subscriptions and native resources in reverse order if startup fails.
         catch
         {
             device.OnAudioProcessed -= observe;
@@ -107,6 +131,7 @@ public sealed partial class SoundFlowBackend : IAudioBackend
         }
     }
 
+    /// <summary>Release the lazily created native engine when the backend is disposed.</summary>
     public void Dispose()
     {
         _engine?.Dispose();

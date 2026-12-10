@@ -16,8 +16,7 @@ public sealed partial class TimelineControl : Control
     // the top so the visible clear gap on either side of that line matches.
     private const double ClipTopInset = 6;
     private const double ClipBottomInset = 8;
-    private static Rect ClipBounds(double x, double top, double width, double trackHeight) =>
-        new(x, top + ClipTopInset, Math.Max(2, width), trackHeight - ClipTopInset - ClipBottomInset);
+    private static Rect ClipBounds(double x, double top, double width, double trackHeight) => new(x, top + ClipTopInset, Math.Max(2, width), trackHeight - ClipTopInset - ClipBottomInset);
     private MainViewModel? _vm;
     private AudioClip? _dragClip;
     private Point _press;
@@ -29,6 +28,7 @@ public sealed partial class TimelineControl : Control
     private enum Gesture { Move, TrimStart, TrimEnd }
     private Gesture _gesture;
 
+    /// <summary>Subscribe to view-model changes while the canvas is attached.</summary>
     public TimelineControl()
     {
         Focusable = true;
@@ -39,6 +39,8 @@ public sealed partial class TimelineControl : Control
         EffectiveViewportChanged += (_, e) => { _viewport = e.EffectiveViewport; Refresh(); };
         ContextRequested += OnContextRequested;
     }
+
+    /// <summary>Rebind redraw events when the control's data context changes.</summary>
     private void Bind()
     {
         if (_vm is not null) _vm.TimelineChanged -= Refresh;
@@ -46,11 +48,13 @@ public sealed partial class TimelineControl : Control
         if (_vm is not null) _vm.TimelineChanged += Refresh;
         Refresh();
     }
+
     private void Refresh() => InvalidateVisual();
     private double X(long frame) => (double)frame / _vm!.Project.SampleRate * _vm.PixelsPerSecond;
     private long Frame(double x) => Math.Max(0, (long)Math.Round(x / _vm!.PixelsPerSecond * _vm.Project.SampleRate));
     private long FrameDelta(double pixels) => (long)Math.Round(pixels / _vm!.PixelsPerSecond * _vm.Project.SampleRate);
 
+    /// <summary>Paint the visible track grid, clip waveforms, recording, and gesture guides.</summary>
     public override void Render(DrawingContext context)
     {
         base.Render(context);
@@ -59,6 +63,7 @@ public sealed partial class TimelineControl : Control
         var trim = _dragging && _dragClip is not null && _gesture != Gesture.Move ? TrimPosition() : (ClipTrimSnap?)null;
         var palette = TimelinePalette.For(vm);
         var visible = _viewport.Width > 0 ? _viewport : new Rect(Bounds.Size);
+
         // Paint only visible rows/grid columns; the canvas can be much larger than the viewport.
         context.FillRectangle(palette.Surface, new Rect(Bounds.Size));
         for (var i = 1; i < vm.Project.Tracks.Length; i += 2)
@@ -68,28 +73,32 @@ public sealed partial class TimelineControl : Control
             if (top + height >= visible.Top && top <= visible.Bottom)
                 context.FillRectangle(palette.Alternate, new Rect(0, top, Bounds.Width, height));
         }
+
         var gridPen = new Pen(palette.Grid, 1);
         var step = TimelineRulerControl.TickStep(vm.PixelsPerSecond);
         var first = Math.Floor(visible.Left / vm.PixelsPerSecond / step) * step;
+
         for (var seconds = first; seconds <= visible.Right / vm.PixelsPerSecond; seconds += step)
         {
             var x = seconds * vm.PixelsPerSecond;
             context.DrawLine(gridPen, new Point(x, 0), new Point(x, Bounds.Height));
         }
+
         for (var i = 0; i < vm.Project.Tracks.Length; i++)
         {
             var track = vm.Project.Tracks[i];
             var top = vm.TrackTop(i);
             var height = vm.TrackHeight(track.Id);
             if (top + height < visible.Top || top > visible.Bottom) continue;
-            context.DrawLine(gridPen, new Point(0, top + height - 1),
-                new Point(Bounds.Width, top + height - 1));
+            context.DrawLine(gridPen, new Point(0, top + height - 1), new Point(Bounds.Width, top + height - 1));
+
             foreach (var original in track.Clips)
             {
-                var clip = trim is { } preview && _dragClip?.Id == original.Id
-                    ? vm.PreviewTrim(original, preview.Frame, _gesture == Gesture.TrimStart) : original;
+                var clip = trim is { } preview && _dragClip?.Id == original.Id ? vm.PreviewTrim(original, preview.Frame, _gesture == Gesture.TrimStart) : original;
                 var rect = ClipBounds(X(clip.Start), top, X(clip.End) - X(clip.Start), height);
+
                 if (!rect.Intersects(visible)) continue;
+
                 using (context.PushClip(rect))
                 {
                     var selected = vm.IsClipSelected(clip.Id);
@@ -112,6 +121,7 @@ public sealed partial class TimelineControl : Control
                     var center = rect.Y + 30 + (rect.Height - 30) / 2;
                     var amplitude = Math.Max(8, (rect.Height - 44) / 2);
                     var waveform = WaveformBounds(rect);
+
                     // Waveforms use cached source extrema, not the post-effect output.
                     var firstPixel = Math.Max(0, (int)(visible.Left - rect.X));
                     var lastPixel = Math.Min(rect.Width, visible.Right - rect.X);
@@ -130,12 +140,16 @@ public sealed partial class TimelineControl : Control
                 }
             }
         }
+
         DrawRecording(context, vm, palette, visible);
+
         // Drag outlines and snap guides are presentation-only until pointer release.
         if (trim?.Target is { } trimTarget)
             context.DrawLine(new Pen(palette.Accent, 1), new Point(X(trimTarget), 0), new Point(X(trimTarget), Bounds.Height));
+
         if (vm.Project.Duration == 0 && !vm.IsRecording)
             Text(context, "Import audio or record a take to begin.", new Point(visible.Left + 24, 54), palette.Muted, 13);
+
         if (_dragging && _gesture == Gesture.Move && _dragClip is not null && vm.Project.Tracks.Length > 0)
         {
             var snap = DragPosition();
@@ -150,6 +164,7 @@ public sealed partial class TimelineControl : Control
         }
     }
 
+    /// <summary>Draw a separated title strip inside a clip's visible bounds.</summary>
     private static void DrawClipHeader(DrawingContext context, Rect rect, TimelinePalette palette, bool selected)
     {
         context.FillRectangle(selected ? palette.ClipHeaderSelected : palette.ClipHeader,
@@ -157,16 +172,21 @@ public sealed partial class TimelineControl : Control
         var y = rect.Y + ClipHeaderHeight - 0.5;
         context.DrawLine(new Pen(palette.Grid, 1), new Point(rect.Left, y), new Point(rect.Right, y));
     }
+
+    /// <summary>Reserve the clip title strip and border outside the waveform area.</summary>
     private static Rect WaveformBounds(Rect clip) => new(clip.Left + 2, clip.Top + ClipHeaderHeight + 1,
         Math.Max(0, clip.Width - 4), Math.Max(0, clip.Height - ClipHeaderHeight - 3));
-    private static void DrawWaveformColumn(DrawingContext context, Pen pen, Rect bounds, double x, double center,
-        double amplitude, float minimum, float maximum)
+
+    /// <summary>Draw a source peak column clipped to the waveform's visible region.</summary>
+    private static void DrawWaveformColumn(DrawingContext context, Pen pen, Rect bounds, double x, double center, double amplitude, float minimum, float maximum)
     {
         // Bound coordinates too: over-full-scale peaks must never produce huge
         // drawing primitives. The clip also contains stroke caps/antialiasing.
         context.DrawLine(pen, new Point(x, Math.Clamp(center - maximum * amplitude, bounds.Top, bounds.Bottom)),
             new Point(x, Math.Clamp(center - minimum * amplitude + 1, bounds.Top, bounds.Bottom)));
     }
+
+    /// <summary>Paint the in-progress take from its lightweight peak snapshot.</summary>
     private void DrawRecording(DrawingContext context, MainViewModel vm, TimelinePalette palette, Rect visible)
     {
         var snapshot = vm.LiveRecording;
@@ -174,6 +194,7 @@ public sealed partial class TimelineControl : Control
         if (snapshot is null || row < 0) return;
         var rect = ClipBounds(X(vm.RecordingStart), vm.TrackTop(row), X(snapshot.Frames), vm.TrackHeight(vm.RecordingTrackId));
         if (!rect.Intersects(visible)) return;
+
         using (context.PushClip(rect))
         {
             context.FillRectangle(palette.ClipSelected, rect);
@@ -184,6 +205,7 @@ public sealed partial class TimelineControl : Control
             var amplitude = Math.Max(8, (rect.Height - 44) / 2);
             var waveform = WaveformBounds(rect);
             var pen = new Pen(palette.Wave, 1);
+
             using (context.PushClip(waveform))
             {
                 for (var pixel = Math.Max(0, (int)(visible.Left - rect.Left)); pixel < Math.Min(rect.Width, visible.Right - rect.Left); pixel += 2)
@@ -202,6 +224,8 @@ public sealed partial class TimelineControl : Control
             }
         }
     }
+    
+    /// <summary>Draw a culture-aware label with the shared timeline typeface.</summary>
     internal static void Text(DrawingContext context, string value, Point point, IBrush brush, double size)
     {
         var text = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,

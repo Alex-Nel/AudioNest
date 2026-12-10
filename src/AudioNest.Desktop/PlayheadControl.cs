@@ -8,12 +8,16 @@ namespace AudioNest.Desktop;
 public sealed class PlayheadControl : Control
 {
     private MainViewModel? _vm;
+
+    /// <summary>Subscribe to lightweight clock ticks rather than clip-canvas redraws.</summary>
     public PlayheadControl()
     {
         DataContextChanged += (_, _) => Bind();
         AttachedToVisualTree += (_, _) => Bind();
         DetachedFromVisualTree += (_, _) => { if (_vm is not null) _vm.ClockChanged -= Refresh; };
     }
+
+    /// <summary>Rebind the overlay to its current view model's clock event.</summary>
     private void Bind()
     {
         if (_vm is not null) _vm.ClockChanged -= Refresh;
@@ -21,7 +25,10 @@ public sealed class PlayheadControl : Control
         if (_vm is not null) _vm.ClockChanged += Refresh;
         Refresh();
     }
+
     private void Refresh() => InvalidateVisual();
+    
+    /// <summary>Draw the current frame as one vertical timeline guide.</summary>
     public override void Render(DrawingContext context)
     {
         base.Render(context);

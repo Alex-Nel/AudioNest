@@ -6,6 +6,7 @@ namespace AudioNest.Desktop;
 // Mix previews replace only the playing graph. Release commits metadata through Edit.
 public sealed partial class MainViewModel
 {
+    /// <summary>Validate and commit a trimmed track display name.</summary>
     public void RenameTrack(Guid id, string name)
     {
         name = name.Trim();
@@ -22,6 +23,7 @@ public sealed partial class MainViewModel
     public void SetTrackVolume(Guid id, float volume) => Edit("Track volume",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Volume = float.IsFinite(volume) ? Math.Clamp(volume, 0, 2) : 1 }), keepPlaying: true);
 
+    /// <summary>Publish a temporary mix graph while the track controls are dragged.</summary>
     public void PreviewTrackMix(Guid id, double? volume, double? pan)
     {
         if (!CanEdit) return;
@@ -41,6 +43,7 @@ public sealed partial class MainViewModel
     public void SetClipLocked(Guid clip, bool locked) => Edit("Clip lock",
         p => ProjectEdits.UpdateClip(p, clip, c => c with { Locked = locked }), keepPlaying: true);
 
+    /// <summary>Replace only supplied clip mix fields, leaving all other metadata intact.</summary>
     private static AudioClip ClipMix(AudioClip clip, double? volume, double? pan) => clip with
     {
         Volume = (float)(volume ?? clip.Volume),
@@ -50,6 +53,7 @@ public sealed partial class MainViewModel
     public void SetClipMix(Guid clip, double? volume, double? pan) => Edit("Clip mix",
         p => ProjectEdits.UpdateClip(p, clip, c => ClipMix(c, volume, pan)), keepPlaying: true);
 
+    /// <summary>Preview clip volume or balance without committing an undo step.</summary>
     public void PreviewClipMix(Guid clip, double? volume, double? pan)
     {
         if (!CanEdit) return;
@@ -64,6 +68,7 @@ public sealed partial class MainViewModel
     public void SetTrackSolo(Guid id, bool solo) => Edit("Track solo",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Solo = solo }), keepPlaying: true);
 
+    /// <summary>Switch mono/stereo rendering after cancelling outstanding mix adjustments.</summary>
     public void SetTrackLayout(Guid id, TrackChannelLayout layout)
     {
         if (!CanEdit || !Enum.IsDefined(layout) || Project.Tracks.FirstOrDefault(t => t.Id == id) is not { } track || track.Layout == layout) return;
@@ -81,6 +86,7 @@ public sealed partial class MainViewModel
     public void SetTrackMix(Guid id, double? volume, double? pan) => Edit("Track mix",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Volume = (float)(volume ?? t.Volume), Pan = (float)(pan ?? t.Pan) }), keepPlaying: true);
 
+    /// <summary>Rebuild playback from committed metadata after a preview is cancelled.</summary>
     public void RestoreMixPreview()
     {
         if (CanEdit) _transport.UpdatePlan(PreparePlan(Project));

@@ -15,11 +15,15 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
 {
     private sealed record Cached(object Description, int Rate, bool Mono, long Duration, AudioBuffer[] Sources, Guid Asset, AudioBuffer Buffer);
     private readonly Dictionary<Guid, Cached> _cache = [];
+
+    /// <summary>Invalidate prepared audio when plugin availability or registry state changes.</summary>
     public void Clear() => _cache.Clear();
 
+    /// <summary>Bake plugin-containing chains into managed buffers before building a playback graph.</summary>
     public RenderPlan Prepare(AudioProject project, Func<Guid, AudioBuffer> getBuffer, RenderPlan? previous = null)
     {
         project.Validate();
+
         var format = new PcmFormat(project.SampleRate, 2);
         var assets = project.Assets.ToBuilder();
         var buffers = new Dictionary<Guid, AudioBuffer>();
@@ -29,6 +33,8 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
         // Synthetic assets exist only in the prepared graph; the serializable project stays untouched.
         AudioBuffer Resolve(Guid id) => buffers.TryGetValue(id, out var buffer) ? buffer : getBuffer(id);
         static bool HasPlugins(ImmutableArray<EffectSpec> chain) => EffectPackages.Active(chain).Any(e => e.Kind == EffectKind.Plugin);
+
+        // Reuse unchanged audio or stage a replacement without changing the working cache yet.
         Cached PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Func<float[]> render)
         {
             // Layout/rate/source identity all affect audio, even when effect settings are unchanged.
@@ -39,6 +45,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
                 var audio = new AudioBuffer(new DecodedAudio(format, render()));
                 cached = new(description, project.SampleRate, mono, duration, sources, Guid.NewGuid(), audio);
             }
+
             staged.Add(id, cached);
             assets.Add(new AudioAsset(cached.Asset, "prepared-plugin-audio", cached.Buffer.FrameCount));
             buffers.Add(cached.Asset, cached.Buffer);
@@ -50,6 +57,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
         {
             var mono = track.Layout == TrackChannelLayout.Mono;
             var clips = ImmutableArray.CreateBuilder<AudioClip>();
+
             foreach (var clip in track.Clips)
             {
                 if (!HasPlugins(clip.Effects) || clip.Muted)
@@ -57,10 +65,13 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
                     clips.Add(clip);
                     continue;
                 }
+
                 var source = getBuffer(clip.AssetId);
                 if (source.Format != format) throw new InvalidDataException("Plugin source format differs from project.");
+
                 var cached = PrepareBuffer(clip.Id, clip, mono, clip.Length, [source], () =>
                 {
+                    // Clip gain and mono folding precede its effect chain; pan stays in the live mixer.
                     var samples = Allocate(clip.Length);
                     for (long i = 0; i < clip.Length; i++)
                     {
@@ -69,18 +80,26 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
                         samples[(int)i * 2] = (mono ? left * 0.5f + right * 0.5f : left) * clip.Volume;
                         samples[(int)i * 2 + 1] = (mono ? left * 0.5f + right * 0.5f : right) * clip.Volume;
                     }
+
                     return Process(samples, clip.Effects, format);
                 });
+
+                // The baked source already includes clip effects and gain, so remove
+                // those from the prepared record to avoid applying them a second time.
                 clips.Add(clip with { AssetId = cached.Asset, SourceOffset = 0, Volume = 1, Effects = [] });
+
                 // Remember folding was already done; downstream mixing must not average it again.
                 preparedClips.Add(clip.Id);
             }
+
             var prepared = track with { Clips = clips.ToImmutable() };
+
             // Effects can be inserted on an empty track before any media exists.
             // Keep their descriptions in the domain, but no native/built-in chain
             // should be instantiated for a zero-duration prepared project.
             if (HasPlugins(track.Effects) && project.Duration == 0)
                 prepared = prepared with { Effects = [] };
+
             if (HasPlugins(track.Effects) && project.Duration > 0)
             {
                 var cached = PrepareBuffer(track.Id, track, mono, project.Duration, prepared.Clips.Select(c => Resolve(c.AssetId)).ToArray(), () =>
@@ -91,11 +110,16 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
                         Assets = assets.ToImmutable(),
                         Tracks = [prepared with { Muted = false, Solo = false, Pan = 0, Effects = [] }]
                     };
+
                     var sourcePlan = new RenderPlan(sourceProject, Resolve, limitOutput: false, preparedClips: preparedClips, centerMonoOutput: false);
                     var samples = Allocate(project.Duration);
                     sourcePlan.Render(0, samples);
+
                     return Process(samples, track.Effects, format);
                 });
+
+                // Replace the baked track mix with one synthetic full-duration clip.
+                // Track pan and final mono centering still belong to the live render plan.
                 prepared = prepared with
                 {
                     Volume = 1,
@@ -103,10 +127,12 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
                     Clips = [new AudioClip { Id = Guid.NewGuid(), AssetId = cached.Asset, Length = project.Duration, Name = track.Name }]
                 };
             }
+
             tracks.Add(prepared);
         }
-        var plan = new RenderPlan(project with { Assets = assets.ToImmutable(), Tracks = tracks.ToImmutable() }, Resolve,
-            previous: previous, preparedClips: preparedClips);
+
+        var plan = new RenderPlan(project with { Assets = assets.ToImmutable(), Tracks = tracks.ToImmutable() }, Resolve, previous: previous, preparedClips: preparedClips);
+
         // Publish the cache only after the entire graph succeeds; failed native
         // preparation must not retain partial buffers or evict the working ones.
         _cache.Clear();
@@ -114,6 +140,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
         return plan;
     }
 
+    /// <summary>Process active built-in and native effects in their original serial order.</summary>
     private float[] Process(float[] samples, ImmutableArray<EffectSpec> chain, PcmFormat format)
     {
         // Preserve serial order across built-in/native boundaries, including normalizer input scans.
@@ -121,26 +148,34 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
         foreach (var spec in EffectPackages.Active(chain))
         {
             if (spec.Bypassed) continue;
+            
             if (spec.Kind == EffectKind.Plugin)
             {
                 samples = renderer.Render(spec.Plugin!, samples, format.SampleRate);
                 continue;
             }
+
             var effect = builtins.Create(spec, format);
             if (effect is IPeakNormalizer normalizer)
             {
+                // This array contains the actual output of every preceding effect,
+                // including plugins, so normalization measures the correct input.
                 double peak = 0;
                 foreach (var sample in samples) peak = Math.Max(peak, Math.Abs((double)sample));
                 normalizer.SetInputPeak(peak);
             }
+
             for (var at = 0; at < samples.Length; at += 2048)
                 effect.Process(samples.AsSpan(at, Math.Min(2048, samples.Length - at)));
+
             foreach (var sample in samples)
                 if (!float.IsFinite(sample)) throw new InvalidDataException("Effect chain produced non-finite audio.");
         }
+
         return samples;
     }
 
+    /// <summary>Allocate stereo preparation storage only when its sample count fits a managed array.</summary>
     private static float[] Allocate(long frames)
     {
         if (frames > Array.MaxLength / 2) throw new InvalidDataException("This plugin chain is too long to prepare in memory.");

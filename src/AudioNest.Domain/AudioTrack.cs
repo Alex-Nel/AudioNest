@@ -24,4 +24,5 @@ public sealed record AudioTrack
     public ImmutableArray<AudioClip> Clips { get; init; } = [];
 }
 
+/// <summary>Stereo preserves channels; mono folds them for track rendering.</summary>
 public enum TrackChannelLayout { Stereo, Mono }

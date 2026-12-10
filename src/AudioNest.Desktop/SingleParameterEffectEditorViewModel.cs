@@ -5,8 +5,7 @@ namespace AudioNest.Desktop;
 /// <summary>Reusable one-parameter gesture handling, separate from the section contract.</summary>
 public abstract class SingleParameterEffectEditorViewModel : ClipEffectEditorViewModel, IEffectNumericParameter
 {
-    protected SingleParameterEffectEditorViewModel(MainViewModel owner, Guid clip, int index, EffectSpec spec, bool isTrack = false)
-        : base(owner, clip, index, spec, isTrack) { }
+    protected SingleParameterEffectEditorViewModel(MainViewModel owner, Guid clip, int index, EffectSpec spec, bool isTrack = false) : base(owner, clip, index, spec, isTrack) { }
 
     protected abstract double Minimum { get; }
     protected abstract double Maximum { get; }
@@ -24,6 +23,7 @@ public abstract class SingleParameterEffectEditorViewModel : ClipEffectEditorVie
         Set((spec, v) => spec with { Value = v }, (float)(UsesDecibels ? Math.Pow(10, value / 20) : value));
     }
 
+    /// <summary>Snap slider edits to steps while retaining exact typed-entry support.</summary>
     public double Value
     {
         get => Current.Value;
