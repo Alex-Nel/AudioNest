@@ -148,7 +148,15 @@ public sealed partial class TimelineControl : Control
             context.DrawLine(new Pen(palette.Accent, 1), new Point(X(trimTarget), 0), new Point(X(trimTarget), Bounds.Height));
 
         if (vm.Project.Duration == 0 && !vm.IsRecording)
-            Text(context, "Import audio or record a take to begin.", new Point(visible.Left + 24, 54), palette.Muted, 13);
+        {
+            var hint = new FormattedText("Import audio or record a take to begin.", CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI, sans-serif"), 13, palette.Muted);
+            var trackHeight = vm.Project.Tracks.Length > 0
+                ? vm.TrackHeight(vm.Project.Tracks[0].Id) : TimelineMetrics.TrackHeight;
+
+            // Center the measured text in the first track, including after a row resize.
+            context.DrawText(hint, new Point(visible.Left + 24, (trackHeight - hint.Height) / 2));
+        }
 
         if (_dragging && _gesture == Gesture.Move && _dragClip is not null && vm.Project.Tracks.Length > 0)
         {
