@@ -483,7 +483,9 @@ owned. The package manager uses the shared dialog brush rather than its own dark
 background override.
 
 `AudioNest.Plugins` isolates PluginUI.Host / PluginUI.Host.Vst2 0.5.0 from the
-domain and live audio engine. These MIT packages implement native ABI calls with
+domain and live audio engine. These MIT libraries are built as AnyCPU from the
+pinned compatibility sources under `third_party/PluginUI` on every platform
+(see `docs/DEPENDENCIES.md`). They implement native ABI calls with
 function pointers and AOT-safe host callbacks. There is no dynamic managed plugin
 assembly loading or requirement for a locally installed Steinberg SDK.
 
