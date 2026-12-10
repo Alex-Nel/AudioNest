@@ -71,12 +71,26 @@ jobs:
           output="tests/AudioNest.Tests/bin/${{ matrix.configuration }}/net10.0/osx-arm64"
           # file also exposes the current x64-only PluginUI managed assemblies.
           find "$output" -type f \( -name 'PluginUI.Host*.dll' -o -name '*.dylib' \) -print0 |
-            while IFS= read -r -d '' library; do
-              file "$library"
-              if [[ "$library" == *.dylib ]]; then
-                lipo -verify_arch arm64 "$library"
+            {
+              status=0
+              native_count=0
+              while IFS= read -r -d '' library; do
+                file "$library"
+                if [[ "$library" == *.dylib ]]; then
+                  native_count=$((native_count + 1))
+                  # Put the input first: -verify_arch consumes the remaining architecture arguments.
+                  if ! lipo "$library" -verify_arch arm64; then
+                    status=1
+                  fi
+                fi
+              done
+              # Inspect every library even if one fails, but do not let a missing inventory pass.
+              if [[ "$native_count" -eq 0 ]]; then
+                echo "No native dylibs found in $output" >&2
+                status=1
               fi
-            done 2>&1 | tee "$DIAGNOSTICS/architectures.log"
+              exit "$status"
+            } 2>&1 | tee "$DIAGNOSTICS/architectures.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
