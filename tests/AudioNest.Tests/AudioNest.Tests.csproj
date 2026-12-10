@@ -4,6 +4,9 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Copy original artwork so hash tests work with RID-specific and custom output directories. -->
+    <None Include="../../icons/AudioNest Icon.ico;../../icons/AudioNest Icon.png"
+          Link="test-assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/AudioNest.Application/AudioNest.Application.csproj" />
     <ProjectReference Include="../../src/AudioNest.Audio/AudioNest.Audio.csproj" />
     <ProjectReference Include="../../src/AudioNest.Persistence/AudioNest.Persistence.csproj" />
