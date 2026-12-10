@@ -65,6 +65,18 @@ state are preserved. Graphs are never concurrently mutated. Output-format change
 are rejected on the live path. Export creates a separate graph, so it never shares
 processor state with playback.
 
+`ClipExport.Create` builds a detached metadata snapshot containing only the
+requested clip and its parent track. It keeps the source offset/length, processing,
+mix settings and layout, shifts the clip to zero, and clears clip/track mute/solo.
+Assets/PCM/effect descriptions remain shared immutable data; session/history are
+never replaced. The captured clip ID, not later selection or group membership,
+drives the context-menu dialog and export, with existence/busy/recording guards.
+The normal plugin preparation and exporter paths build private processors and
+analyze only the isolated clip. Track effects start fresh; earlier/overlapping
+clips and their tails cannot contribute. Duration is exactly the clip length,
+without pre-roll or post-clip tail expansion. File-menu export still starts at
+project frame zero and ends at the latest clip end.
+
 At the callback boundary, `AdoptStateFrom` transfers compressor/limiter envelopes
 and noise-reduction filter/gain and echo/reverb delay state
 for unchanged immutable effect records on the same track/clip. Only the audio

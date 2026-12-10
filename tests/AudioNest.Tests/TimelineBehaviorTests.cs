@@ -142,7 +142,7 @@ public sealed class TimelineBehaviorTests
         Assert.NotNull(canvas.ContextMenu);
         var menu = canvas.ContextMenu!;
         var items = menu.Items.OfType<MenuItem>().ToArray();
-        Assert.Equal(new[] { "Cut", "Copy", "Paste", "Split here", "Mute track" }, items.Select(i => i.Header));
+        Assert.Equal(new[] { "Cut", "Copy", "Paste", "Split here", "Export clip…", "Mute track" }, items.Select(i => i.Header));
         items.Single(i => (string)i.Header! == "Copy").Command!.Execute(null);
         items.Single(i => (string)i.Header! == "Split here").Command!.Execute(null);
         menu.Close();

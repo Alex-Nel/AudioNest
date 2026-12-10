@@ -1,4 +1,6 @@
 using AudioNest.Audio;
+using AudioNest.Application;
+using AudioNest.Domain;
 using AudioNest.Hardware;
 using AudioNest.Hardware.SoundFlow;
 using Xunit;
@@ -26,5 +28,43 @@ public sealed class CodecTests
         var decoded = backend.Decode(path, new PcmFormat(48000, 2));
         Assert.InRange(decoded.FrameCount, 46000, 53000);
         Assert.Contains(decoded.Samples, sample => Math.Abs(sample) > 0.1);
+    }
+
+    [Theory]
+    [Trait("Category", "NativeCodec")]
+    [InlineData(AudioFileFormat.Wav)]
+    [InlineData(AudioFileFormat.Mp3)]
+    [InlineData(AudioFileFormat.Aac)]
+    [InlineData(AudioFileFormat.Ogg)]
+    [InlineData(AudioFileFormat.Flac)]
+    public void NativeFormatsExportOnlyTrimmedClipWithClipAndTrackEffects(AudioFileFormat format)
+    {
+        using var directory = new TempDirectory();
+        using var backend = new SoundFlowBackend();
+        var project = TestProjects.Create(96000, 480000);
+        var clip = project.Tracks[0].Clips[0] with
+        {
+            SourceOffset = 48000,
+            Length = 48000,
+            Volume = 0.5f,
+            Effects = [new(EffectKind.Gain, 2)]
+        };
+        project = project with
+        {
+            Tracks = [project.Tracks[0] with
+        {
+            Clips = [clip, clip with { Id = Guid.NewGuid() }],
+            Volume = 0.5f, Effects = [new(EffectKind.Gain, 0.5f)]
+        }]
+        };
+        var samples = Enumerable.Range(0, 96000 * 2)
+            .Select(i => i < 96000 ? 0f : 0.4f * MathF.Sin(i / 2 * 2 * MathF.PI * 440 / 48000)).ToArray();
+        var buffer = new AudioBuffer(new DecodedAudio(new(48000, 2), samples));
+        var path = Path.Combine(directory.Path, "clip." + AudioFileType.For(format).Extension);
+        AudioExporter.Export(new RenderPlan(ClipExport.Create(project, clip.Id), _ => buffer), path, format, backend);
+        var decoded = backend.Decode(path, new(48000, 2));
+        Assert.InRange(decoded.FrameCount, 46000, 53000);
+        var peak = decoded.Samples.Max(s => Math.Abs(s));
+        Assert.InRange(peak, 0.08f, 0.13f);
     }
 }

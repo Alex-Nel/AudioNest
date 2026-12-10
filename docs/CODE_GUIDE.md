@@ -35,6 +35,8 @@ not each assignment.
   and prepared-plan caching.
 - **`.Playback.cs`**: transport buttons, recording lifetime and UI meter/clock polling.
 - **`.Files.cs`**: project/media I/O, sample-rate conversion and prepared undo/redo.
+  Clip export uses `AudioNest.Application/ClipExport.cs` to build a detached
+  single-clip project before using the same processing/encoding path as mixdown.
 
 These are organization boundaries, not new runtime objects. Shared fields and
 initialization stay in the core file; method moves do not introduce extra state,

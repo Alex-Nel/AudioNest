@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         _vm.PropertyChanged += OnViewModelChanged;
         _vm.PluginEditorRequested += OnPluginEditorRequested;
         _vm.PackageActionRequested += OnPackageActionRequested;
+        _vm.ClipExportRequested += OnClipExportRequested;
         ApplyTheme();
 
         // Panel widths are view state; resizing never edits the project or its undo history.
@@ -107,7 +108,7 @@ public partial class MainWindow : Window
         {
             if (e.Property == ScrollViewer.ViewportProperty || e.Property == ScrollViewer.ExtentProperty) SynchronizeTimeline();
         };
-        
+
         TracksVerticalScroll.PropertyChanged += (_, e) =>
         {
             if (e.Property == ScrollViewer.ViewportProperty)
@@ -137,7 +138,7 @@ public partial class MainWindow : Window
             _vm.IsLeftAltDown = _vm.IsLeftShiftDown = false;
             _altZoomUsed = _spacePressed = false;
         };
-        
+
         Closing += OnClosing;
         Closed += (_, _) =>
         {
@@ -145,6 +146,7 @@ public partial class MainWindow : Window
             _vm.PropertyChanged -= OnViewModelChanged;
             _vm.PluginEditorRequested -= OnPluginEditorRequested;
             _vm.PackageActionRequested -= OnPackageActionRequested;
+            _vm.ClipExportRequested -= OnClipExportRequested;
         };
     }
 

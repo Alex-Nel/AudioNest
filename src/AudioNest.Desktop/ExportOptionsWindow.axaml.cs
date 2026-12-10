@@ -9,10 +9,10 @@ public partial class ExportOptionsWindow : Window
     private readonly ExportOptionsViewModel _vm;
 
     /// <summary>Bind export format and path validation to the dialog.</summary>
-    public ExportOptionsWindow(bool hasAudio)
+    public ExportOptionsWindow(bool hasAudio, string suggestedName = "Mixdown")
     {
         InitializeComponent();
-        DataContext = _vm = new ExportOptionsViewModel(hasAudio);
+        DataContext = _vm = new ExportOptionsViewModel(hasAudio, suggestedName);
     }
 
     /// <summary>Choose a destination using the selected encoder's extension.</summary>
@@ -58,7 +58,7 @@ public partial class ExportOptionsWindow : Window
             };
             if (!await confirm.ShowDialog<bool>(this)) return;
         }
-        
+
         Close(new ExportRequest(System.IO.Path.GetFullPath(_vm.Path), _vm.SelectedFormat.Format));
     }
 }

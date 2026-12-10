@@ -126,7 +126,7 @@ public sealed partial class MainViewModel
             _transport.Stop();
             Inspector.Reset();
             _library.Clear();
-            
+
             foreach (var item in staged) _library.Add(item.Asset.Id, item.Buffer);
             _projectPath = path;
             _pendingEditPlan = _preparedPlan = prepared;
@@ -153,13 +153,31 @@ public sealed partial class MainViewModel
 
     /// <summary>Render an independent offline graph so exporting does not change playback state.</summary>
     public async Task ExportAsync(string path, AudioFileFormat fileFormat = AudioFileFormat.Wav)
+        => await ExportProjectAsync(Project, path, fileFormat);
+
+    public bool CanExportClip(Guid clipId) => CanEdit && Project.Tracks.Any(t => t.Clips.Any(c => c.Id == clipId));
+
+    /// <summary>Request export options for the captured clip, not the current selection/group.</summary>
+    public void RequestClipExport(Guid clipId)
+    {
+        if (CanExportClip(clipId)) ClipExportRequested?.Invoke(clipId);
+    }
+
+    /// <summary>Export one source-bounded clip through its own and its parent track's processing.</summary>
+    public async Task ExportClipAsync(Guid clipId, string path, AudioFileFormat fileFormat = AudioFileFormat.Wav)
+    {
+        if (!CanExportClip(clipId)) return;
+        await ExportProjectAsync(ClipExport.Create(Project, clipId), path, fileFormat);
+    }
+
+    private async Task ExportProjectAsync(AudioProject project, string path, AudioFileFormat fileFormat)
     {
         if (!CanEdit) return;
         await RunAsync(async () =>
         {
             // Export owns a separate graph; it must not advance playback's processor state.
             RefreshPluginAvailability();
-            var plan = _pluginAudio.Prepare(Project, id => _library[id, Format], _preparedPlan);
+            var plan = _pluginAudio.Prepare(project, id => _library[id, new PcmFormat(project.SampleRate, 2)], _preparedPlan);
             await Task.Run(() => AudioExporter.Export(plan, path, fileFormat, _backend));
             _status = $"{AudioFileType.For(fileFormat).Name} exported.";
         });

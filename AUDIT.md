@@ -1,5 +1,38 @@
 # AudioNest implementation audit
 
+## 2026-12-10 — Individual timeline clip export
+
+- Added **Export clip…** to timeline clip context menus, using the captured clip
+  identity rather than later selection or group membership. The existing export
+  dialog retains all five formats, overwrite confirmation and MP3 default, with a
+  filesystem-safe suggestion based on the clip name.
+- Added a detached single-clip export snapshot: preserve source trim and clip/
+  track volume, balance, layout and ordered effects/packages/plugin settings;
+  remove neighboring clips and leading timeline silence. Explicit clip export
+  ignores clip/track mute and solo without changing those project properties.
+- Reused the normal plugin preparation and atomic encoding pipeline with private
+  processor state. Track dynamics/normalization analyze only the exported clip.
+  Output lasts exactly its trimmed length, retaining the existing boundary cutoff
+  for effect tails (lossy formats may add encoder padding).
+- Busy/recording and stale-target guards apply before the dialog and rendering.
+  Export never replaces project/history/selection or playback's prepared graph.
+  No source audio, dependencies or project-format changes.
+- Added snapshot, effects/mixing/mono, bypass, normalization, packages/plugins,
+  independent dynamics/playback, delay-boundary, context/dialog/export/cancel,
+  stale/busy/recording, filename and failed-export preservation regressions, plus
+  processed clip round trips for every native output format. Updated current
+  README, architecture, code guide, feature status and acceptance documentation.
+- Final full native-enabled Release suite: **539 passed, 0 failed, 0 skipped**,
+  including actual VST fixtures and native codec round trips. Changed-code
+  formatting verification and `git diff --check` pass.
+- Native AOT smoke publication was blocked by NU1903 for the
+  SDK-provided `Microsoft.DotNet.ILCompiler` 10.0.12
+  (`GHSA-p3jp-9v83-76w9`); security auditing was not disabled and dependencies
+  were not changed. Full-solution formatting also reports pre-existing CRLF/LF
+  mismatches in untouched files; formatting verification is scoped to changed code.
+- No physical playback/capture, commits or pushes. Other-platform, vendor-plugin,
+  OS picker and listening acceptance remain manual.
+
 ## 2026-11-16 — MVP foundation
 
 - Read the supplied `AudioNest Technical Doc.txt`; repository was empty and clean.

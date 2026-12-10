@@ -81,6 +81,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public event Action? TimelineChanged;
     public event Action? ClockChanged;
     public event Action<PluginEffectEditorViewModel>? PluginEditorRequested;
+    public event Action<Guid>? ClipExportRequested;
     public PluginRegistry Plugins { get; }
     public EffectPackageLibrary Packages { get; }
     public event Action<PackageEffectEditorViewModel, PackageAction>? PackageActionRequested;
@@ -231,7 +232,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             _trackFocused = false;
             SelectedTrackId = Project.Tracks.FirstOrDefault()?.Id;
         }
-        
+
         var valid = Project.Tracks.SelectMany(t => t.Clips).Select(c => c.Id).ToHashSet();
         _selected.RemoveWhere(id => !valid.Contains(id));
         if (SelectedClip is null) SelectedClipId = _selected.Cast<Guid?>().FirstOrDefault();
