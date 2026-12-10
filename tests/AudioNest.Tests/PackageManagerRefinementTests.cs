@@ -63,24 +63,44 @@ public sealed class PackageManagerRefinementTests
         Assert.Equal(new[] { a.Id, b.Id, c.Id }, library.Packages.Select(p => p.Id));
     }
 
-    [Fact]
-    public void FailedOrderWriteLeavesMemoryDiskRevisionAndHistoryIntact()
+    [Theory]
+    [InlineData("move")]
+    [InlineData("undo")]
+    [InlineData("redo")]
+    public void FailedOrderWriteLeavesMemoryDiskRevisionAndHistoryIntact(string operation)
     {
         using var directory = new TempDirectory();
         var library = new EffectPackageLibrary(directory.Path);
-        var a = Definition("A"); var b = Definition("B");
-        library.Save(a); library.Save(b); library.Undo(); library.Redo();
+        var a = Definition("A"); var b = Definition("B"); var c = Definition("C");
+        library.Save(a); library.Save(b); library.Save(c); library.Undo();
         var revision = library.Revision;
         var path = Path.Combine(directory.Path, "effect-packages.json");
-        using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        var saved = File.ReadAllBytes(path);
+        var changes = 0;
+        library.Changed += () => changes++;
+        Action edit = operation switch
         {
-            var error = Record.Exception(() => library.MoveBefore(a.Id, null));
-            Assert.True(error is IOException or UnauthorizedAccessException);
+            "move" => () => library.MoveBefore(a.Id, null),
+            "undo" => library.Undo,
+            "redo" => library.Redo,
+            _ => throw new ArgumentOutOfRangeException(nameof(operation))
+        };
+
+        using (new BlockedFileReplacement(path))
+        {
+            var error = Record.Exception(edit);
+            Assert.True(error is IOException or UnauthorizedAccessException, error?.ToString() ?? "Expected file replacement to fail.");
+            Assert.Empty(Directory.GetFiles(directory.Path, "*.tmp"));
         }
+
         Assert.Equal(revision, library.Revision);
+        Assert.Equal(0, changes);
         Assert.Equal(new[] { a.Id, b.Id }, library.Packages.Select(p => p.Id));
+        Assert.Equal(saved, File.ReadAllBytes(path));
         Assert.Equal(new[] { a.Id, b.Id }, new EffectPackageLibrary(directory.Path).Packages.Select(p => p.Id));
         library.Undo(); Assert.Single(library.Packages);
+        library.Redo(); Assert.Equal(new[] { a.Id, b.Id }, library.Packages.Select(p => p.Id));
+        library.Redo(); Assert.Equal(new[] { a.Id, b.Id, c.Id }, library.Packages.Select(p => p.Id));
         Assert.Empty(Directory.GetFiles(directory.Path, "*.tmp"));
     }
 
@@ -302,7 +322,7 @@ public sealed class PackageManagerRefinementTests
         var drop = At(target, manager, y: target.Bounds.Height - 2);
         var libraryPath = Path.Combine(directory.Path, "EffectPackages", "effect-packages.json");
         var revision = vm.Packages.Revision;
-        using (var locked = new FileStream(libraryPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (new BlockedFileReplacement(libraryPath))
             Drag(manager, Item(manager, a.Id), drop);
         Assert.Equal(revision, vm.Packages.Revision);
         Assert.False(string.IsNullOrEmpty(Named<TextBlock>(manager, "PackageStatus").Text));

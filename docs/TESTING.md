@@ -127,6 +127,22 @@ dotnet test AudioNest.sln -c Release --filter "Category!=NativeCodec"
 Use the filter only for environments that cannot load native dependencies; it
 does **not** verify SoundFlow deployment.
 
+### Cross-platform CI
+
+The test matrix runs on Windows x64, Ubuntu x64, and `macos-15-intel`.
+`PluginUI.Host` and `PluginUI.Host.Vst2` 0.5.0 contain x64-targeted managed
+assemblies, not AnyCPU assemblies. The ARM64 `macos-latest` runner cannot load
+them and reports misleading `FileNotFoundException` errors even when the DLLs
+are present. Keep the macOS runner on Intel until compatible upstream packages
+are available; switching runners does not establish Apple Silicon support.
+
+Persistence failure tests must not rely on `FileShare.Read` preventing atomic
+file replacement: Unix permits renaming over open files. `BlockedFileReplacement`
+temporarily substitutes a nonempty directory at the destination, preserving the
+original file separately. This forces the final replacement to fail on every
+OS, then restores the file for rollback assertions and retry checks. Tests cover
+failed move, undo, redo, and pointer-driven reorder without skipping Unix runs.
+
 ### Native VST fixtures (Windows x64)
 
 ```powershell

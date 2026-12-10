@@ -32,6 +32,9 @@ release packaging still require their own native-deployment and compliance revie
 
 - `PluginUI.Host` and `PluginUI.Host.Vst2` are pinned to **0.5.0**, MIT licensed,
   and use direct native ABI calls compatible with .NET Native AOT.
+- Both packages currently ship x64-targeted managed assemblies, not AnyCPU.
+  Tests therefore use an Intel macOS runner; ARM64 execution needs compatible
+  upstream packages and is not supported by these package binaries.
 - Upstream: <https://github.com/asm8086/PluginUI>. The VST 2 package documents an
   implementation from the publicly described interface without the VST 2 SDK;
   the VST 3 host follows the MIT-licensed VST 3.8 interface. AudioNest does not
