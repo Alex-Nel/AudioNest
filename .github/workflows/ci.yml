@@ -6,108 +6,140 @@ on:
 
 jobs:
   test:
+    name: ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
-        # Retain Intel coverage alongside the separate native ARM64 port job.
-        os: [windows-latest, ubuntu-latest, macos-15-intel]
+        # Four native platform jobs; configurations run as steps, not extra jobs.
+        include:
+          - name: Windows x64
+            os: windows-latest
+            rid: win-x64
+            architecture: x64
+            native_architecture: x86_64
+          - name: Linux x64
+            os: ubuntu-latest
+            rid: linux-x64
+            architecture: x64
+            native_architecture: x86_64
+          - name: macOS Intel x64
+            os: macos-15-intel
+            rid: osx-x64
+            architecture: x64
+            native_architecture: x86_64
+          - name: macOS Apple Silicon ARM64
+            # Native Apple Silicon, never Intel/Rosetta.
+            os: macos-15
+            rid: osx-arm64
+            architecture: arm64
+            native_architecture: arm64
     runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - run: dotnet --info
-      - run: dotnet restore AudioNest.sln
-      - run: dotnet build AudioNest.sln -c Release --no-restore
-      - run: dotnet test AudioNest.sln -c Release --no-build --logger trx
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-results-${{ matrix.os }}
-          path: "**/TestResults/*.trx"
-
-  macos-arm64:
-    name: macOS ARM64 (${{ matrix.configuration }})
-    # This standard runner is Apple Silicon; do not substitute an Intel runner or Rosetta.
-    runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        configuration: [Debug, Release]
     defaults:
       run:
         shell: bash
     env:
-      DIAGNOSTICS: artifacts/ci/macos-arm64/${{ matrix.configuration }}
+      RID: ${{ matrix.rid }}
+      EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
+      NATIVE_ARCHITECTURE: ${{ matrix.native_architecture }}
+      DIAGNOSTICS: artifacts/ci/${{ matrix.rid }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Verify native ARM64 environment
+      - name: Verify native environment
         run: |
-          mkdir -p "$DIAGNOSTICS"
+          mkdir -p "$DIAGNOSTICS/Debug" "$DIAGNOSTICS/Release"
           uname -a | tee "$DIAGNOSTICS/system.txt"
-          sw_vers | tee -a "$DIAGNOSTICS/system.txt"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            sw_vers | tee -a "$DIAGNOSTICS/system.txt"
+          fi
           dotnet --info | tee "$DIAGNOSTICS/dotnet-info.txt"
-          test "$(uname -m)" = "arm64"
-          grep -Eq '^[[:space:]]*Architecture:[[:space:]]*arm64[[:space:]]*$' "$DIAGNOSTICS/dotnet-info.txt"
-      - name: Restore ARM64 dependencies
-        run: dotnet restore tests/AudioNest.Tests/AudioNest.Tests.csproj -r osx-arm64 2>&1 | tee "$DIAGNOSTICS/restore.log"
-      - name: Build ARM64 application and test host
-        id: build
+          test "$(uname -m)" = "$NATIVE_ARCHITECTURE"
+          grep -Eq "^[[:space:]]*Architecture:[[:space:]]*$EXPECTED_ARCHITECTURE[[:space:]]*$" "$DIAGNOSTICS/dotnet-info.txt"
+      - name: Restore dependencies
+        id: restore
         # The test project references every solution project; solution-level RID builds are unsupported.
-        run: dotnet build tests/AudioNest.Tests/AudioNest.Tests.csproj -c "${{ matrix.configuration }}" -r osx-arm64 --no-restore 2>&1 | tee "$DIAGNOSTICS/build.log"
-      - name: Check hosting assembly compatibility
+        run: dotnet restore tests/AudioNest.Tests/AudioNest.Tests.csproj -r "$RID" 2>&1 | tee "$DIAGNOSTICS/restore.log"
+      - name: Build (Debug)
+        id: build-debug
+        run: dotnet build tests/AudioNest.Tests/AudioNest.Tests.csproj -c Debug -r "$RID" --no-restore 2>&1 | tee "$DIAGNOSTICS/Debug/build.log"
+      - name: Check hosting assembly compatibility (Debug)
+        if: ${{ !cancelled() && steps.build-debug.outcome == 'success' }}
         run: |
-          dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c "${{ matrix.configuration }}" -r osx-arm64 --no-build --no-restore \
+          dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c Debug -r "$RID" --no-build --no-restore \
             --filter "Category=PluginCompatibility" --logger "trx;LogFileName=compatibility.trx" \
-            --results-directory "$DIAGNOSTICS/test-results" 2>&1 | tee "$DIAGNOSTICS/compatibility.log"
-      - name: Test on ARM64
+            --results-directory "$DIAGNOSTICS/Debug/test-results" 2>&1 | tee "$DIAGNOSTICS/Debug/compatibility.log"
+      - name: Test (Debug)
         # Preserve full-suite diagnostics even if the focused compatibility checks fail.
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.build-debug.outcome == 'success' }}
         run: |
-          dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c "${{ matrix.configuration }}" -r osx-arm64 --no-build --no-restore \
-            --logger "trx;LogFileName=tests.trx" --results-directory "$DIAGNOSTICS/test-results" \
-            2>&1 | tee "$DIAGNOSTICS/test.log"
-      - name: Inspect plugin assemblies and native library architectures
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+          dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c Debug -r "$RID" --no-build --no-restore \
+            --logger "trx;LogFileName=tests.trx" --results-directory "$DIAGNOSTICS/Debug/test-results" \
+            2>&1 | tee "$DIAGNOSTICS/Debug/test.log"
+      - name: Build (Release)
+        id: build-release
+        # A Debug failure must not suppress Release coverage in the same platform job.
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        run: dotnet build tests/AudioNest.Tests/AudioNest.Tests.csproj -c Release -r "$RID" --no-restore 2>&1 | tee "$DIAGNOSTICS/Release/build.log"
+      - name: Check hosting assembly compatibility (Release)
+        if: ${{ !cancelled() && steps.build-release.outcome == 'success' }}
         run: |
-          output="tests/AudioNest.Tests/bin/${{ matrix.configuration }}/net10.0/osx-arm64"
-          # PE32/.NET DLLs are normal on macOS; compatibility tests inspect their CLR flags.
-          find "$output" -type f \( -name 'PluginUI.Host*.dll' -o -name '*.dylib' \) -print0 |
-            {
-              status=0
-              native_count=0
-              while IFS= read -r -d '' library; do
-                file "$library"
-                if [[ "$library" == *.dylib ]]; then
-                  native_count=$((native_count + 1))
-                  # Put the input first: -verify_arch consumes the remaining architecture arguments.
-                  if ! lipo "$library" -verify_arch arm64; then
-                    status=1
+          dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c Release -r "$RID" --no-build --no-restore \
+            --filter "Category=PluginCompatibility" --logger "trx;LogFileName=compatibility.trx" \
+            --results-directory "$DIAGNOSTICS/Release/test-results" 2>&1 | tee "$DIAGNOSTICS/Release/compatibility.log"
+      - name: Test (Release)
+        if: ${{ !cancelled() && steps.build-release.outcome == 'success' }}
+        run: |
+          dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c Release -r "$RID" --no-build --no-restore \
+            --logger "trx;LogFileName=tests.trx" --results-directory "$DIAGNOSTICS/Release/test-results" \
+            2>&1 | tee "$DIAGNOSTICS/Release/test.log"
+      - name: Inspect macOS plugin assemblies and native library architectures
+        if: ${{ !cancelled() && runner.os == 'macOS' && (steps.build-debug.outcome == 'success' || steps.build-release.outcome == 'success') }}
+        env:
+          DEBUG_BUILD: ${{ steps.build-debug.outcome }}
+          RELEASE_BUILD: ${{ steps.build-release.outcome }}
+        run: |
+          inspection_status=0
+          for configuration in Debug Release; do
+            if [[ "$configuration" == Debug && "$DEBUG_BUILD" != success ]] ||
+               [[ "$configuration" == Release && "$RELEASE_BUILD" != success ]]; then
+              continue
+            fi
+            output="tests/AudioNest.Tests/bin/$configuration/net10.0/$RID"
+            # PE32/.NET DLLs are normal on macOS; compatibility tests inspect their CLR flags.
+            find "$output" -type f \( -name 'PluginUI.Host*.dll' -o -name '*.dylib' \) -print0 |
+              {
+                status=0
+                native_count=0
+                while IFS= read -r -d '' library; do
+                  file "$library"
+                  if [[ "$library" == *.dylib ]]; then
+                    native_count=$((native_count + 1))
+                    # Input precedes the variable-length architecture argument list.
+                    if ! lipo "$library" -verify_arch "$NATIVE_ARCHITECTURE"; then
+                      status=1
+                    fi
                   fi
+                done
+                # Inventory every library, but do not let an empty inventory pass.
+                if [[ "$native_count" -eq 0 ]]; then
+                  echo "No native dylibs found in $output" >&2
+                  status=1
                 fi
-              done
-              # Inspect every library even if one fails, but do not let a missing inventory pass.
-              if [[ "$native_count" -eq 0 ]]; then
-                echo "No native dylibs found in $output" >&2
-                status=1
-              fi
-              exit "$status"
-            } 2>&1 | tee "$DIAGNOSTICS/architectures.log"
-      - uses: actions/upload-artifact@v4
+                exit "$status"
+              } 2>&1 | tee "$DIAGNOSTICS/$configuration/architectures.log" || inspection_status=1
+          done
+          exit "$inspection_status"
+      - name: Publish Native AOT (Windows x64)
+        # Retain the existing AOT gate inside its platform job, even if tests failed.
+        if: ${{ !cancelled() && matrix.rid == 'win-x64' && steps.restore.outcome == 'success' }}
+        run: |
+          dotnet publish src/AudioNest.Desktop -c Release -r "$RID" -p:PublishAot=true -o "artifacts/aot/$RID" \
+            2>&1 | tee "$DIAGNOSTICS/Release/publish-aot.log"
+      - name: Upload diagnostics
+        uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-arm64-${{ matrix.configuration }}
-          path: artifacts/ci/macos-arm64/${{ matrix.configuration }}/
-
-  native-aot:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - run: dotnet publish src/AudioNest.Desktop -c Release -r win-x64 -p:PublishAot=true -o artifacts/aot/win-x64
+          name: ci-${{ matrix.rid }}
+          path: artifacts/ci/${{ matrix.rid }}/

@@ -129,9 +129,25 @@ does **not** verify SoundFlow deployment.
 
 ### Cross-platform CI
 
-The test matrix runs on Windows x64, Ubuntu x64, and `macos-15-intel`, alongside
-the native ARM64 job below. All platforms now build the same pinned PluginUI
-hosting sources in `third_party/PluginUI`. The upstream 0.5.0 NuGet DLLs target
+CI has four explicitly named native platform jobs from one shared matrix:
+
+| Job | Runner | Runtime identifier |
+|---|---|---|
+| Windows x64 | `windows-latest` | `win-x64` |
+| Linux x64 | `ubuntu-latest` | `linux-x64` |
+| macOS Intel x64 | `macos-15-intel` | `osx-x64` |
+| macOS Apple Silicon ARM64 | `macos-15` | `osx-arm64` |
+
+Each job builds and tests **Debug and Release** as separate steps, rather than
+creating more matrix jobs. Failures in one configuration/platform do not suppress
+the other configuration/platforms (unless the run is canceled). Windows Native
+AOT publication remains a required step in the Windows x64 job, not an unlabeled
+fifth platform job. Other platforms' AOT publication is not yet a CI gate.
+Windows/Linux ARM64 jobs can be added once those targets have runtime acceptance
+coverage; publish commands alone are not evidence of that support.
+
+All platforms build the same pinned PluginUI hosting sources in
+`third_party/PluginUI`. The upstream 0.5.0 NuGet DLLs target
 x64 and caused misleading `FileNotFoundException` errors on ARM64 even when
 present; they must not reappear through package references.
 
@@ -146,14 +162,20 @@ dotnet test tests/AudioNest.Tests -c Release --filter Category=PluginCompatibili
 ```
 
 The checks run in the full suite on every platform and as a separate diagnostic
-step before the ARM64 full suite; a focused failure does not suppress full-suite
-diagnostics. No previously failing tests are filtered out or newly skipped.
+step before each configuration's full suite; a focused failure does not suppress
+full-suite diagnostics. No previously failing tests are filtered out or newly skipped.
 
-The separate `macos-arm64` job runs Debug and Release on Apple Silicon, retaining
-test logs and assembly/native-library inventories even when tests fail. Inspect
-native Mach-O libraries with `lipo "$library" -verify_arch arm64`; the input must
-precede the variable-length architecture list. A failed architecture check must
-not stop the inventory before the remaining libraries have been inspected.
+Each job verifies the native host/.NET architecture and retains build, test, and
+compatibility logs plus TRX files under `artifacts/ci/<rid>/<configuration>/`,
+uploaded as `ci-<rid>` even on failure. Both macOS jobs also retain assembly/native
+library inventories, checking `x86_64` on Intel and `arm64` on Apple Silicon.
+Inspect native Mach-O libraries with `lipo "$library" -verify_arch arm64` (or
+`x86_64`); the input must precede the variable-length architecture list. A failed
+check must not stop the inventory before remaining libraries/configurations have
+been inspected. Missing native libraries must fail, not silently pass.
+
+The platform check names replace the old runner/configuration and `native-aot`
+check names. Update any branch-protection required checks accordingly.
 
 Passing these dependency checks does not certify macOS VST bundle resolution,
 ABI calls, audio devices, Cocoa plugin windows, or ARM64 Native AOT distribution.
