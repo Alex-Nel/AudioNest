@@ -131,16 +131,21 @@ public sealed class HelpWindowTests
         owner.Close(); Layout();
     }
 
-    [AvaloniaFact]
-    public void SuppliedIconsAreEmbeddedUnchangedAndUsedByAppWindows()
+    [AvaloniaTheory]
+    [InlineData("AudioNest Icon.ico", "AudioNest.ico")]
+    [InlineData("AudioNest Icon.png", "AudioNest.png")]
+    public void SuppliedIconBytesMatchEmbeddedResource(string source, string resource)
     {
-        foreach (var (source, resource) in new[] { ("AudioNest Icon.ico", "AudioNest.ico"), ("AudioNest Icon.png", "AudioNest.png") })
-        {
-            var sourcePath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../icons", source));
-            using var original = File.OpenRead(sourcePath);
-            using var embedded = AssetLoader.Open(new Uri("avares://AudioNest.Desktop/Assets/" + resource));
-            Assert.Equal(SHA256.HashData(original), SHA256.HashData(embedded));
-        }
+        // Read the copied originals instead of assuming how many directories sit above bin/.
+        var sourcePath = Path.Combine(AppContext.BaseDirectory, "test-assets", source);
+        using var original = File.OpenRead(sourcePath);
+        using var embedded = AssetLoader.Open(new Uri("avares://AudioNest.Desktop/Assets/" + resource));
+        Assert.Equal(SHA256.HashData(original), SHA256.HashData(embedded));
+    }
+
+    [AvaloniaFact]
+    public void AppWindowsUseEmbeddedIcons()
+    {
         using var directory = new TempDirectory();
         using var backend = new FakeBackend();
         using var vm = Create(backend, directory);

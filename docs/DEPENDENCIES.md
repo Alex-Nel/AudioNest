@@ -30,16 +30,24 @@ release packaging still require their own native-deployment and compliance revie
 
 ## VST hosting
 
-- `PluginUI.Host` and `PluginUI.Host.Vst2` are pinned to **0.5.0**, MIT licensed,
-  and use direct native ABI calls compatible with .NET Native AOT.
-- Both packages currently ship x64-targeted managed assemblies, not AnyCPU.
-  Tests therefore use an Intel macOS runner; ARM64 execution needs compatible
-  upstream packages and is not supported by these package binaries.
+- `PluginUI.Host` and `PluginUI.Host.Vst2` are built from a source-controlled,
+  MIT-licensed compatibility copy of the **0.5.0** hosting sources at commit
+  `8c3e7ef6d3b7c854245fa08d060a9d0c2b785fe5`. See
+  [`third_party/PluginUI/README.md`](../third_party/PluginUI/README.md) for provenance,
+  local changes, architecture audit, and update instructions.
+- The upstream NuGet binaries target x64. AudioNest instead uses the same AnyCPU
+  source projects on every platform, preserving assembly names and version
+  `0.5.0.0`, without modifying NuGet caches or binary headers.
+- These libraries use direct native ABI calls and retain upstream's Native AOT
+  compatibility checks. Portable managed IL removes the ARM64 assembly-load
+  blocker; macOS native plugin bundle loading, processing, and editor hosting
+  still require platform-specific implementation and execution tests.
 - Upstream: <https://github.com/asm8086/PluginUI>. The VST 2 package documents an
   implementation from the publicly described interface without the VST 2 SDK;
   the VST 3 host follows the MIT-licensed VST 3.8 interface. AudioNest does not
   download, bundle, or redistribute the retired VST 2 SDK.
-- Build/publish includes both package license texts under `licenses/`. Installed
+- Build/publish includes the retained upstream license under both hosting-library
+  names in `licenses/`. Installed
   third-party plugins remain external and retain their own licenses/resources.
   VST is a trademark of Steinberg Media Technologies GmbH.
 - The desktop executable disables CET shadow-stack compatibility following the
