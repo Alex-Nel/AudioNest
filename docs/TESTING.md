@@ -181,6 +181,52 @@ Passing these dependency checks does not certify macOS VST bundle resolution,
 ABI calls, audio devices, Cocoa plugin windows, or ARM64 Native AOT distribution.
 Cross-builds on Windows cannot replace executing the suite on Apple Silicon.
 
+#### Diagnosing callback allocations
+
+Do not add an allocation allowance, disable a platform, or warm away a failure
+before identifying it. The normal creative-effects handoff test still requires
+zero allocated bytes on its originally measured callback.
+
+Linux CI collects extra evidence after a Release test failure. To request it even
+when the suite passes, use **Actions → build-and-test → Run workflow** and enable
+`audio_allocations`. There are still only four platform jobs. The Linux artifact
+`ci-linux-x64` gains `Release/allocations/` containing:
+
+- Three fresh-process focused runs without tracing.
+- A traced focused run and a traced full-suite run (to retain suite-order/tiering
+  context), with `.nettrace` files for both the CLI and actual testhost.
+- A focused run with tiered compilation disabled as a comparison, **not** a fix.
+- CSV files recording bytes for the original callback, seven subsequent callbacks
+  that each adopt a freshly prepared graph, eight state-copy-only calls, and eight
+  render-only calls. Preparation, reference rendering, assertions, diagnostic
+  events, formatting, and file I/O are outside the measured byte-count windows.
+  Fresh handoffs also check their samples against an independent stateful renderer.
+
+For a local focused run (PowerShell example; use the native RID for the host):
+
+```powershell
+$env:AUDIONEST_ALLOCATION_DIAGNOSTICS = "$PWD/artifacts/allocation-diagnostics"
+dotnet test tests/AudioNest.Tests -c Release -r win-x64 --filter FullyQualifiedName~CreativeEffectsTests.BypassAndLiveGraphHandoffPreserveExpectedAudio
+Remove-Item Env:AUDIONEST_ALLOCATION_DIAGNOSTICS
+```
+
+Each CSV names its effect and process ID, and records the managed thread ID.
+Open the matching testhost `.nettrace` in PerfView or Visual Studio, select
+`AudioNest-AudioAllocationDiagnostics` start/stop events for that effect/phase,
+and inspect allocation stacks on the same event thread under `AudioTransport`,
+`RenderPlan`, or the effect processor. The event markers themselves can allocate
+**outside** the byte-count window; do not attribute marker/logging stacks to audio.
+
+The counters are exact for the measured thread; the trace's GC allocation events
+are **sampled** and may miss a small allocation such as 2,480 bytes. Tracing and
+probe code can change runtime behavior. A missing stack, a passing rerun, or a
+zero-allocation standalone run is not proof of a fix. First-only bytes suggest
+initialization but need stack attribution or a narrower reproduction; repeatable
+copy/render bytes identify which path needs investigation. If sampling misses
+the source, use an allocation-recording profiler or a targeted reproduction
+rather than declaring the callback allocation-free. Preserve the baseline full
+suite failure: diagnostic reruns never replace it with a pass.
+
 Original icon files are copied into the test output's `test-assets/` directory
 for embedded-resource hash checks. Tests must not infer repository paths from a
 fixed number of parent directories: RID-specific builds add another output

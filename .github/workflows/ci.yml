@@ -3,6 +3,12 @@ name: build-and-test
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      audio_allocations:
+        description: Collect Linux Release audio handoff allocation diagnostics
+        type: boolean
+        default: false
 
 jobs:
   test:
@@ -89,11 +95,50 @@ jobs:
             --filter "Category=PluginCompatibility" --logger "trx;LogFileName=compatibility.trx" \
             --results-directory "$DIAGNOSTICS/Release/test-results" 2>&1 | tee "$DIAGNOSTICS/Release/compatibility.log"
       - name: Test (Release)
+        id: test-release
         if: ${{ !cancelled() && steps.build-release.outcome == 'success' }}
         run: |
           dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c Release -r "$RID" --no-build --no-restore \
             --logger "trx;LogFileName=tests.trx" --results-directory "$DIAGNOSTICS/Release/test-results" \
             2>&1 | tee "$DIAGNOSTICS/Release/test.log"
+      - name: Diagnose audio handoff allocations (Linux Release)
+        # Extra evidence only: never rerun-to-pass or replace the original full-suite outcome.
+        if: ${{ !cancelled() && matrix.rid == 'linux-x64' && steps.build-release.outcome == 'success' && (steps.test-release.outcome == 'failure' || inputs.audio_allocations == true) }}
+        run: |
+          diagnostics="$PWD/$DIAGNOSTICS/Release/allocations"
+          mkdir -p "$diagnostics"
+          status=0
+          filter="FullyQualifiedName~CreativeEffectsTests.BypassAndLiveGraphHandoffPreserveExpectedAudio"
+          # Separate processes distinguish a cold-process pattern from repeated graph handoffs.
+          for attempt in 1 2 3; do
+            AUDIONEST_ALLOCATION_DIAGNOSTICS="$diagnostics/untraced-$attempt" \
+              dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c Release -r "$RID" --no-build --no-restore \
+                --filter "$filter" --logger "trx;LogFileName=untraced-$attempt.trx" \
+                --results-directory "$diagnostics" 2>&1 | tee "$diagnostics/untraced-$attempt.log" || status=1
+          done
+          # Startup EventPipe tracing is inherited by the actual testhost as well as the CLI.
+          # {pid} prevents collisions, and each CSV identifies the testhost process and measurement thread.
+          AUDIONEST_ALLOCATION_DIAGNOSTICS="$diagnostics/traced" \
+            DOTNET_EnableEventPipe=1 DOTNET_EventPipeCircularMB=40 \
+            DOTNET_EventPipeConfig="Microsoft-Windows-DotNETRuntime:0x41200019:5,AudioNest-AudioAllocationDiagnostics:0xFFFFFFFFFFFFFFFF:5" \
+            DOTNET_EventPipeOutputPath="$diagnostics/handoff-{pid}.nettrace" \
+            dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c Release -r "$RID" --no-build --no-restore \
+              --filter "$filter" --logger "trx;LogFileName=traced.trx" \
+              --results-directory "$diagnostics" 2>&1 | tee "$diagnostics/traced.log" || status=1
+          # Preserve suite ordering/tiering context too; a focused run may never reproduce the original failure.
+          AUDIONEST_ALLOCATION_DIAGNOSTICS="$diagnostics/traced-full-suite" \
+            DOTNET_EnableEventPipe=1 DOTNET_EventPipeCircularMB=40 \
+            DOTNET_EventPipeConfig="Microsoft-Windows-DotNETRuntime:0x41200019:5,AudioNest-AudioAllocationDiagnostics:0xFFFFFFFFFFFFFFFF:5" \
+            DOTNET_EventPipeOutputPath="$diagnostics/full-suite-{pid}.nettrace" \
+            dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c Release -r "$RID" --no-build --no-restore \
+              --logger "trx;LogFileName=traced-full-suite.trx" --results-directory "$diagnostics" \
+              2>&1 | tee "$diagnostics/traced-full-suite.log" || status=1
+          # A comparison run, not a fix: changing tiering may alter whether the issue reproduces.
+          AUDIONEST_ALLOCATION_DIAGNOSTICS="$diagnostics/no-tiering" DOTNET_TieredCompilation=0 \
+            dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c Release -r "$RID" --no-build --no-restore \
+              --filter "$filter" --logger "trx;LogFileName=no-tiering.trx" \
+              --results-directory "$diagnostics" 2>&1 | tee "$diagnostics/no-tiering.log" || status=1
+          exit "$status"
       - name: Inspect macOS plugin assemblies and native library architectures
         if: ${{ !cancelled() && runner.os == 'macOS' && (steps.build-debug.outcome == 'success' || steps.build-release.outcome == 'success') }}
         env:
