@@ -33,6 +33,8 @@ public static class TimelineContextMenus
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("Split here", () => { Select(); vm.SplitAt(clip.Id, frame); },
                 () => vm.CanEdit && frame > clip.Start && frame < clip.End));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Item("Export clip…", () => vm.RequestClipExport(clip.Id), () => vm.CanExportClip(clip.Id)));
         }
         if (menu.Items.Count > 0) menu.Items.Add(new Separator());
         var mute = Item("Mute track", () => vm.ToggleTrackMute(track), () => vm.CanEdit);

@@ -18,6 +18,8 @@ A digital audio workstation with non-destructive multitrack editing.
 - **Recording and formats:** mono microphone capture with a live waveform;
   WAV/MP3/AAC/M4A/OGG/FLAC import, WAV/MP3/AAC/OGG/FLAC export, and undoable
   project-rate conversion from 8–192 kHz.
+- **Individual clip export:** right-click a timeline clip → **Export clip…** to
+  export its trimmed audio with clip and track effects, without mixing other clips.
 - **Portable projects:** versioned project files with a sibling media folder,
   deduplicated audio, and embedded applied effect-package/plugin settings.
 - **Adaptable interface:** dark/light themes, resizable tracks and panels,
@@ -114,6 +116,15 @@ notices. Publishing does not create installers, signed/notarized macOS `.app`
 bundles, or a complete release-compliance package.
 
 ## Current limits
+
+Clip export starts at zero with no timeline-leading silence and lasts exactly the
+trimmed clip length (lossy formats may add encoder padding). It includes clip/track
+volume, balance, channel layout, ordered effects, packages and applied plugin
+settings. Mute/solo are ignored for this explicit export; bypassed effects stay
+bypassed. Track effects are processed from fresh state using only this clip, so
+overlaps/earlier clips cannot influence dynamics or normalization. Effect tails
+stop at the clip's end. The usual export dialog defaults to MP3 and suggests the
+clip's name; whole-project export remains available from File → Export….
 
 - New projects default to 48 kHz stereo; the project rate is editable from 8–192 kHz.
   Imported rates/channels are normalized by

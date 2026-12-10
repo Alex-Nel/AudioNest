@@ -91,7 +91,7 @@ public partial class MainWindow
         e.Cancel = true;
         if (_confirmingClose) return;
         _confirmingClose = true;
-        
+
         // Never re-enter Close inside the original Closing callback, even when the
         // confirmation task completes synchronously (e.g. a clean new project).
         Dispatcher.UIThread.Post(async () =>
@@ -161,4 +161,13 @@ public partial class MainWindow
         var request = await new ExportOptionsWindow(_vm.Project.Duration > 0).ShowDialog<ExportRequest?>(this);
         if (request is not null) await _vm.ExportAsync(request.Path, request.Format);
     }
+
+    private void OnClipExportRequested(Guid clipId) => RunMenuAsync(async () =>
+    {
+        if (!_vm.CanExportClip(clipId)) return;
+        var clip = _vm.Project.Tracks.SelectMany(t => t.Clips).First(c => c.Id == clipId);
+        var dialog = new ExportOptionsWindow(true, clip.Name) { Title = "Export clip" };
+        var request = await dialog.ShowDialog<ExportRequest?>(this);
+        if (request is not null) await _vm.ExportClipAsync(clipId, request.Path, request.Format);
+    });
 }

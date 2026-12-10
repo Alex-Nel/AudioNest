@@ -7,9 +7,9 @@ namespace AudioNest.Desktop;
 public sealed record ExportRequest(string Path, AudioFileFormat Format);
 
 /// <summary>Keep export format, filename extension, and validation in sync.</summary>
-public sealed class ExportOptionsViewModel(bool hasAudio) : INotifyPropertyChanged
+public sealed class ExportOptionsViewModel(bool hasAudio, string suggestedName = "Mixdown") : INotifyPropertyChanged
 {
-    private string _path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Mixdown.mp3");
+    private string _path = SuggestedPath(suggestedName);
     private AudioFileType _format = AudioFileType.For(AudioFileFormat.Mp3);
     public IReadOnlyList<AudioFileType> Formats => AudioFileType.All;
 
@@ -52,8 +52,20 @@ public sealed class ExportOptionsViewModel(bool hasAudio) : INotifyPropertyChang
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) { return "Invalid output file path."; }
         }
     }
-    
+
     public bool CanExport => Error.Length == 0;
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Changed() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+
+    private static string SuggestedPath(string name)
+    {
+        var safe = new string(name.Select(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? '_' : c).ToArray()).Trim().TrimEnd('.');
+        if (safe.Length == 0) safe = "Clip";
+        // Prefix reserved device names so the suggestion is also usable on Windows.
+        var stem = safe.Split('.')[0];
+        if (new[] { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" }.Contains(stem, StringComparer.OrdinalIgnoreCase))
+            safe = "_" + safe;
+        return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), safe + ".mp3");
+    }
 }

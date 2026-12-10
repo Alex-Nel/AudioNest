@@ -93,6 +93,14 @@ preservation of installed files/project metadata at 620/850/1100-pixel widths.
 
 ## Automated checks
 
+`ClipExportTests` checks isolated source-region snapshots, zero-based duration,
+clip/track mix and ordered effects, centered mono, bypass, packages/plugins,
+clip-only track normalization, exact delay cutoff, independent dynamics/playback,
+history/selection safety, safe suggested filenames, captured context targets,
+dialog cancellation, stale clips, busy/recording guards and failed-export
+destination preservation. `CodecTests` round-trips isolated processed clips in
+all five native formats, checking trimmed duration and signal level.
+
 `HelpWindowTests` checks one shortcut per row, separated combined shortcuts,
 aligned ASCII hyphens, platform modifier names, wrapping/scrolling and removed
 usage notes at 520/720/1000-pixel widths in both themes. About checks verify the
@@ -478,6 +486,14 @@ Use disposable test material first:
 - Open File → Export…; choose destination with Browse or type it, change formats,
   cancel, and confirm overwrites. Listen to WAV/MP3/AAC/OGG/FLAC outputs in an
   independent player; check duration (allow lossy encoder padding), pitch, and channels.
+- Right-click a trimmed timeline clip → Export clip…. Verify the suggested clip
+  name, MP3 default, other formats, Cancel/overwrite, and that a grouped selection
+  still exports only the clicked clip. Include clip/track effects, packages/plugins,
+  volume/balance and mono layout. There must be no timeline-leading silence or
+  neighboring audio; length is the trimmed clip length, with tails cut at its end.
+  Muted clips/tracks and other soloed tracks must not silence this explicit export.
+  Track dynamics/normalization use this clip alone, starting fresh. Confirm unchanged
+  source media, project/history, selection and ongoing playback.
 - Watch both toolbar meters with actual devices: timeline output should respond
   to playing clips (including mute/gain), and the mic meter should respond only
   during recording. Startup must not request microphone access. Check silence,
