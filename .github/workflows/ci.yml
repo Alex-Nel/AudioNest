@@ -9,8 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # PluginUI.Host 0.5.0 ships x64 assemblies; macos-latest uses ARM64.
-        # Retain Intel coverage while the separate ARM64 job tracks the port.
+        # Retain Intel coverage alongside the separate native ARM64 port job.
         os: [windows-latest, ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
@@ -60,7 +59,14 @@ jobs:
         id: build
         # The test project references every solution project; solution-level RID builds are unsupported.
         run: dotnet build tests/AudioNest.Tests/AudioNest.Tests.csproj -c "${{ matrix.configuration }}" -r osx-arm64 --no-restore 2>&1 | tee "$DIAGNOSTICS/build.log"
+      - name: Check hosting assembly compatibility
+        run: |
+          dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c "${{ matrix.configuration }}" -r osx-arm64 --no-build --no-restore \
+            --filter "Category=PluginCompatibility" --logger "trx;LogFileName=compatibility.trx" \
+            --results-directory "$DIAGNOSTICS/test-results" 2>&1 | tee "$DIAGNOSTICS/compatibility.log"
       - name: Test on ARM64
+        # Preserve full-suite diagnostics even if the focused compatibility checks fail.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           dotnet test tests/AudioNest.Tests/AudioNest.Tests.csproj -c "${{ matrix.configuration }}" -r osx-arm64 --no-build --no-restore \
             --logger "trx;LogFileName=tests.trx" --results-directory "$DIAGNOSTICS/test-results" \
@@ -69,7 +75,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           output="tests/AudioNest.Tests/bin/${{ matrix.configuration }}/net10.0/osx-arm64"
-          # file also exposes the current x64-only PluginUI managed assemblies.
+          # PE32/.NET DLLs are normal on macOS; compatibility tests inspect their CLR flags.
           find "$output" -type f \( -name 'PluginUI.Host*.dll' -o -name '*.dylib' \) -print0 |
             {
               status=0

@@ -129,18 +129,35 @@ does **not** verify SoundFlow deployment.
 
 ### Cross-platform CI
 
-The test matrix runs on Windows x64, Ubuntu x64, and `macos-15-intel`.
-`PluginUI.Host` and `PluginUI.Host.Vst2` 0.5.0 contain x64-targeted managed
-assemblies, not AnyCPU assemblies. The ARM64 `macos-latest` runner cannot load
-them and reports misleading `FileNotFoundException` errors even when the DLLs
-are present. Keep the macOS runner on Intel until compatible upstream packages
-are available; switching runners does not establish Apple Silicon support.
+The test matrix runs on Windows x64, Ubuntu x64, and `macos-15-intel`, alongside
+the native ARM64 job below. All platforms now build the same pinned PluginUI
+hosting sources in `third_party/PluginUI`. The upstream 0.5.0 NuGet DLLs target
+x64 and caused misleading `FileNotFoundException` errors on ARM64 even when
+present; they must not reappear through package references.
+
+`PluginCompatibilityTests` verifies the actual output DLLs are IL-only PE32/I386
+with no 32-bit requirement/preference or native entry point (the AnyCPU CLR
+encoding, **not** a native x86 dependency). It also loads both assemblies and
+constructs an empty plugin registry, without requiring native plugins or an audio
+device. Run these checks independently with:
+
+```powershell
+dotnet test tests/AudioNest.Tests -c Release --filter Category=PluginCompatibility
+```
+
+The checks run in the full suite on every platform and as a separate diagnostic
+step before the ARM64 full suite; a focused failure does not suppress full-suite
+diagnostics. No previously failing tests are filtered out or newly skipped.
 
 The separate `macos-arm64` job runs Debug and Release on Apple Silicon, retaining
 test logs and assembly/native-library inventories even when tests fail. Inspect
 native Mach-O libraries with `lipo "$library" -verify_arch arm64`; the input must
 precede the variable-length architecture list. A failed architecture check must
 not stop the inventory before the remaining libraries have been inspected.
+
+Passing these dependency checks does not certify macOS VST bundle resolution,
+ABI calls, audio devices, Cocoa plugin windows, or ARM64 Native AOT distribution.
+Cross-builds on Windows cannot replace executing the suite on Apple Silicon.
 
 Original icon files are copied into the test output's `test-assets/` directory
 for embedded-resource hash checks. Tests must not infer repository paths from a
