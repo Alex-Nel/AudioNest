@@ -6,6 +6,7 @@ namespace AudioNest.Desktop;
 /// <summary>Shared contextual command construction; targets are captured, never inferred from a later selection.</summary>
 public static class TimelineContextMenus
 {
+    /// <summary>Create actions for an empty track-header region.</summary>
     public static ContextMenu TrackCreation(MainViewModel vm)
     {
         var menu = new ContextMenu();
@@ -13,10 +14,13 @@ public static class TimelineContextMenus
         menu.Items.Add(Item("Add mono track", vm.AddMonoTrack, () => vm.CanEdit));
         return menu;
     }
+
+    /// <summary>Capture contextual clip commands against the clicked track and time.</summary>
     public static ContextMenu Clip(MainViewModel vm, Guid track, AudioClip? clip, long frame)
     {
         var menu = new ContextMenu();
         void Select() => vm.Select(track, clip?.Id, preserveGroup: clip is not null && vm.IsClipSelected(clip.Id));
+
         if (clip is not null)
         {
             menu.Items.Add(Item("Cut", () => { Select(); vm.Cut(); }, () => vm.CanEdit));
@@ -37,6 +41,7 @@ public static class TimelineContextMenus
         menu.Items.Add(mute);
         return menu;
     }
-    private static MenuItem Item(string header, Action action, Func<bool> enabled) =>
-        new() { Header = header, Command = new UiCommand(action, enabled) };
+
+    /// <summary>Wrap a contextual action in its live enabled-state command.</summary>
+    private static MenuItem Item(string header, Action action, Func<bool> enabled) => new() { Header = header, Command = new UiCommand(action, enabled) };
 }

@@ -22,12 +22,15 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
     private readonly double _release;
     private readonly bool _transparent;
 
+    /// <summary>Build frequency bands and smoothing coefficients from the noise-floor settings.</summary>
     public NoiseReductionProcessor(EffectSpec spec, PcmFormat format)
     {
         format.Validate();
         _channels = format.Channels;
         _sampleRate = format.SampleRate;
         var nyquist = format.SampleRate / 2d;
+
+        // Use only cutoff frequencies comfortably below Nyquist for this sample rate.
         var cuts = new[] { 80d, 250d, 800d, 2500d, 7000d }.Where(f => f < nyquist * 0.8).ToArray();
         _bands = cuts.Length + 1;
         _coefficients = cuts.Select(f => Math.Exp(-2 * Math.PI * f / format.SampleRate)).ToArray();
@@ -35,33 +38,42 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
         _noisePowers = new double[_bands];
         _gains = new double[_bands];
         var noisePower = Math.Pow(10, spec.Value / 10d);
+
+        // Spread the overall noise estimate among bands according to bandwidth.
         for (var band = 0; band < _bands; band++)
         {
             var low = band == 0 ? 0 : cuts[band - 1];
             var high = band == cuts.Length ? nyquist : cuts[band];
             _noisePowers[band] = noisePower * (high - low) / nyquist;
         }
+
         _minimumGain = Math.Pow(10, -spec.ReductionDb / 20d);
         _attack = Math.Exp(-1 / (spec.AttackMs * 0.001 * format.SampleRate));
         _release = Math.Exp(-1 / (spec.ReleaseMs * 0.001 * format.SampleRate));
         _transparent = spec.ReductionDb == 0;
+        
         Reset();
     }
 
+    /// <summary>Split each frame into bands, estimate linked suppression, and recombine.</summary>
     public void Process(Span<float> samples)
     {
         if (_transparent) return;
+
         // At most six bands and two channels; allocated once per invocation on
         // the stack, never once per frame or on the managed heap.
         Span<double> bands = stackalloc double[12];
+
         for (var frame = 0; frame < samples.Length; frame += _channels)
         {
             var silence = true;
+
             for (var ch = 0; ch < _channels; ch++)
             {
                 double input = samples[frame + ch];
                 if (input != 0) silence = false;
                 var previous = 0d;
+
                 // Differences of lowpasses form complementary bands, plus the high-frequency remainder.
                 for (var cut = 0; cut < _coefficients.Length; cut++)
                 {
@@ -71,8 +83,10 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
                     bands[index] = low - previous;
                     previous = low;
                 }
+                
                 bands[(_bands - 1) * _channels + ch] = input - previous;
             }
+
             for (var band = 0; band < _bands; band++)
             {
                 // Stereo-linked suppression with smoothed per-band gains, rather than a hard noise gate.
@@ -83,6 +97,8 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
                 var coefficient = desired > _gains[band] ? _attack : _release;
                 _gains[band] = desired + coefficient * (_gains[band] - desired);
             }
+
+            // Recombine only non-silent input, preventing filter state from printing into gaps.
             for (var ch = 0; ch < _channels; ch++)
             {
                 var output = 0d;
@@ -94,25 +110,30 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
         }
     }
 
+    /// <summary>Clear filter memory and start every band's gain at maximum suppression.</summary>
     public void Reset()
     {
         Array.Clear(_lowpasses);
         Array.Fill(_gains, _minimumGain);
     }
 
+    /// <summary>Decay filter and gain state over an unrendered silent interval.</summary>
     public void AdvanceSilence(long frames)
     {
         if (frames <= 0 || _transparent) return;
+        
         for (var cut = 0; cut < _coefficients.Length; cut++)
         {
             var decay = Math.Pow(_coefficients[cut], frames);
             for (var ch = 0; ch < _channels; ch++) _lowpasses[cut * _channels + ch] *= decay;
         }
+
         var release = Math.Pow(_release, frames);
         for (var band = 0; band < _bands; band++)
             _gains[band] = _minimumGain + release * (_gains[band] - _minimumGain);
     }
 
+    /// <summary>Continue filter and envelope state across a compatible live graph update.</summary>
     public void CopyStateFrom(IAudioProcessor previous)
     {
         if (previous is not NoiseReductionProcessor noise || noise._sampleRate != _sampleRate || noise._channels != _channels) return;

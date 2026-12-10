@@ -10,6 +10,7 @@ public sealed class ProjectSession
     private readonly Stack<(string Label, AudioProject Project)> _redo = [];
     private AudioProject _saved;
 
+    /// <summary>Begin with a blank project that is already considered saved.</summary>
     public ProjectSession()
     {
         Project = new AudioProject();
@@ -21,23 +22,32 @@ public sealed class ProjectSession
     public bool IsDirty => !ReferenceEquals(Project, _saved);
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
+    // Expose the next snapshots for callers that need to inspect an undo or redo target.
     public AudioProject? UndoProject => CanUndo ? _undo[^1].Project : null;
     public AudioProject? RedoProject => _redo.TryPeek(out var item) ? item.Project : null;
     public event Action? Changed;
 
+    /// <summary>Validate and commit an edit as one undoable history entry.</summary>
     public void Apply(string label, Func<AudioProject, AudioProject> edit)
     {
         var next = edit(Project);
-        if (next == Project) return;
+        if (next == Project)
+            return;
+
         // Do not touch either history stack until validation succeeds.
         next.Validate();
         _undo.Add((label, Project));
-        if (_undo.Count > HistoryLimit) _undo.RemoveAt(0);
+
+        // Drop the oldest entry when history is full; a new edit invalidates redo.
+        if (_undo.Count > HistoryLimit)
+            _undo.RemoveAt(0);
+            
         _redo.Clear();
         Project = next;
         Changed?.Invoke();
     }
 
+    /// <summary>Restore the previous project snapshot and make the current one redoable.</summary>
     public void Undo()
     {
         if (!CanUndo) return;
@@ -48,6 +58,7 @@ public sealed class ProjectSession
         Changed?.Invoke();
     }
 
+    /// <summary>Reapply the last undone snapshot and make the current one undoable.</summary>
     public void Redo()
     {
         if (!_redo.TryPop(out var item)) return;
@@ -56,6 +67,7 @@ public sealed class ProjectSession
         Changed?.Invoke();
     }
 
+    /// <summary>Replace the session with a validated project and reset saved state and history.</summary>
     public void Open(AudioProject project)
     {
         project.Validate();
@@ -65,6 +77,7 @@ public sealed class ProjectSession
         Changed?.Invoke();
     }
 
+    /// <summary>Mark the current snapshot as the persisted version without changing history.</summary>
     public void MarkSaved()
     {
         _saved = Project;

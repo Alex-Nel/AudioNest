@@ -7,6 +7,7 @@ namespace AudioNest.Desktop;
 // Layout/scrolling converts between screen pixels and the frame-based view model.
 public partial class MainWindow
 {
+    /// <summary>Keep inspector, meters, and timeline within usable window widths.</summary>
     private void UpdateResponsiveLayout()
     {
         var showInspector = Bounds.Width >= 1100;
@@ -29,12 +30,14 @@ public partial class MainWindow
     private double MaximumTrackHeaderWidth => Math.Max(TimelineMetrics.MinimumHeaderWidth,
         Math.Min(TimelineMetrics.MaximumHeaderWidth, TimelineArea.Bounds.Width - TimelineMetrics.MinimumViewportWidth));
 
+    /// <summary>Clamp a dragged header divider to preserve minimum timeline space.</summary>
     private void ResizeTrackHeaders(double width)
     {
         _trackHeaderWidth = Math.Clamp(width, TimelineMetrics.MinimumHeaderWidth, MaximumTrackHeaderWidth);
         UpdateTrackHeaderLayout();
     }
 
+    /// <summary>Apply the same header width to ruler, tracks, and scrollbar rows.</summary>
     private void UpdateTrackHeaderLayout()
     {
         var width = Math.Clamp(_trackHeaderWidth, TimelineMetrics.MinimumHeaderWidth, MaximumTrackHeaderWidth);
@@ -43,6 +46,7 @@ public partial class MainWindow
         TrackHeadersWidthGrip.Margin = new Thickness(width - TrackHeadersWidthGrip.Width, 0, 0, 0);
     }
 
+    /// <summary>Zoom around the visible playhead, or the viewport center if offscreen.</summary>
     public void ZoomAroundPlayhead(double multiplier)
     {
         var frame = _vm.Position;
@@ -51,6 +55,7 @@ public partial class MainWindow
         ZoomAroundFrame(multiplier, frame, screenX);
     }
 
+    /// <summary>Preserve a timeline frame at its screen position through zoom changes.</summary>
     private void ZoomAroundFrame(double multiplier, double frame, double screenX)
     {
         _vm.Zoom(multiplier);
@@ -62,6 +67,7 @@ public partial class MainWindow
         SynchronizeTimeline();
     }
 
+    /// <summary>Route wheel input to anchored zoom, vertical tracks, or horizontal time.</summary>
     private void OnTimelineWheel(object? sender, PointerWheelEventArgs e)
     {
         if (_vm.IsLeftAltDown && e.Delta.Y != 0)
@@ -89,6 +95,7 @@ public partial class MainWindow
         e.Handled = true;
     }
 
+    /// <summary>Keep the clip canvas, ruler, and horizontal scrollbar at one offset.</summary>
     private void SynchronizeTimeline()
     {
         // Updating one scroll control raises events on the others; suppress that feedback loop.

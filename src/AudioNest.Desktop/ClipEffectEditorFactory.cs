@@ -5,6 +5,7 @@ namespace AudioNest.Desktop;
 /// <summary>Explicit, AOT-safe editor registration; pair new entries with typed XAML templates.</summary>
 public static class ClipEffectEditorFactory
 {
+    /// <summary>Choose the typed editor matching an effect description's kind.</summary>
     public static ClipEffectEditorViewModel Create(MainViewModel owner, Guid clip, int index, EffectSpec spec, bool isTrack = false) => spec.Kind switch
     {
         EffectKind.Gain => new GainEffectEditorViewModel(owner, clip, index, spec, isTrack),

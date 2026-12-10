@@ -25,6 +25,7 @@ public sealed class PluginEffectEditorViewModel : ClipEffectEditorViewModel
         OpenInterface.Refresh();
     }
 
+    /// <summary>Commit plugin state only if the same effect is still selected.</summary>
     public void ApplyState(EffectSpec expected, string state)
     {
         if (CanEdit && ReferenceEquals(Spec, expected) && state != Plugin.State)

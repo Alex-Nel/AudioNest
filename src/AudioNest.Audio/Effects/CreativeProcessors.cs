@@ -12,6 +12,8 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
     private long _silentFrames;
     private bool _empty = true;
     protected int Channels => _format.Channels;
+
+    /// <summary>Set the maximum audible tail and retain the effect's channel format.</summary>
     protected DelayEffectProcessor(EffectSpec spec, PcmFormat format, double tailSeconds)
     {
         format.Validate();
@@ -19,15 +21,21 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
         _format = format;
         TailFrames = spec.Mix == 0 ? 0 : (long)Math.Ceiling(tailSeconds * format.SampleRate);
     }
+
     public long TailFrames { get; }
+
+    /// <summary>Mix dry and wet frames until the delay tail expires.</summary>
     public void Process(Span<float> samples)
     {
-        if (_spec.Mix == 0) return;
+        if (_spec.Mix == 0)
+            return;
+
         for (var frame = 0; frame < samples.Length; frame += Channels)
         {
             var silent = true;
             for (var ch = 0; ch < Channels; ch++)
-                if (samples[frame + ch] != 0) silent = false;
+                if (samples[frame + ch] != 0) silent
+                 = false;
             if (!silent)
             {
                 _silentFrames = 0;
@@ -36,38 +44,47 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
             else if (_empty) continue;
             else if (++_silentFrames > TailFrames)
             {
+                // The bounded tail has drained; discard internal delay state.
                 Reset();
                 continue;
             }
+
             for (var ch = 0; ch < Channels; ch++)
             {
                 var dry = samples[frame + ch];
                 var wet = Tick(dry, ch);
                 samples[frame + ch] = dry * (1 - _spec.Mix) + wet * _spec.Mix;
             }
+
             NextFrame();
         }
     }
 
+    // Subclasses implement one channel's delay step and advance shared frame positions.
     protected abstract float Tick(float input, int channel);
     protected abstract void NextFrame();
     protected abstract void ClearBuffers();
     protected abstract void CopyBuffers(DelayEffectProcessor previous);
 
+    /// <summary>Clear the delay buffers and forget any pending tail.</summary>
     public void Reset()
     {
         ClearBuffers();
         _silentFrames = 0;
         _empty = true;
     }
+
+    /// <summary>Advance feedback through a short skipped gap, or discard an expired tail.</summary>
     public void AdvanceSilence(long frames)
     {
         if (frames <= 0 || _empty || _spec.Mix == 0) return;
+
         if (frames > TailFrames - _silentFrames)
         {
             Reset();
             return;
         }
+
         // Short gaps still evolve the feedback state; long gaps can discard a fully drained tail.
         Span<float> silence = stackalloc float[256];
         while (frames > 0)
@@ -79,6 +96,8 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
             frames -= count;
         }
     }
+
+    /// <summary>Transfer compatible delay buffers and tail position to a new graph.</summary>
     public void CopyStateFrom(IAudioProcessor previous)
     {
         if (previous is not DelayEffectProcessor old || old.GetType() != GetType() ||
@@ -96,35 +115,45 @@ internal sealed class EchoProcessor : DelayEffectProcessor
     private readonly float[] _delay;
     private readonly float _feedback;
     private int _position;
+
+    /// <summary>Bound the echo tail by feedback decay or a 30-second maximum.</summary>
     private static double TailSeconds(EffectSpec spec)
     {
         // Stop after feedback falls below -80 dB, with a hard cap for predictable preparation cost.
         var repeats = spec.Feedback == 0 ? 1 : 1 + Math.Ceiling(Math.Log(0.0001) / Math.Log(spec.Feedback));
         return Math.Min(30, spec.Value / 1000d * repeats);
     }
+
+    /// <summary>Allocate an interleaved ring buffer for the requested delay time.</summary>
     public EchoProcessor(EffectSpec spec, PcmFormat format) : base(spec, format, TailSeconds(spec))
     {
         _delay = new float[Math.Max(1, (int)Math.Round(spec.Value * format.SampleRate / 1000d)) * format.Channels];
         _feedback = spec.Feedback;
     }
+
+    /// <summary>Read the delayed sample and write new input plus its feedback.</summary>
     protected override float Tick(float input, int channel)
     {
         var delayed = _delay[_position + channel];
         _delay[_position + channel] = input + delayed * _feedback;
         return delayed;
     }
+
+    /// <summary>Advance the ring buffer by one interleaved frame.</summary>
     protected override void NextFrame()
     {
         _position += Channels;
         if (_position == _delay.Length) _position = 0;
     }
 
+    /// <summary>Erase the echo memory and rewind its write position.</summary>
     protected override void ClearBuffers()
     {
         Array.Clear(_delay);
         _position = 0;
     }
 
+    /// <summary>Copy feedback memory and write position from an unchanged echo.</summary>
     protected override void CopyBuffers(DelayEffectProcessor previous)
     {
         var old = (EchoProcessor)previous;
@@ -142,16 +171,22 @@ internal sealed class ReverbProcessor : DelayEffectProcessor
     private readonly float[] _feedback = new float[4];
     private readonly float[] _lowpasses;
     private readonly float _damping;
+
+    /// <summary>Allocate parallel comb and serial allpass delays at this sample rate.</summary>
     public ReverbProcessor(EffectSpec spec, PcmFormat format) : base(spec, format, spec.Value * 2 + 0.1)
     {
         // Fixed delay times are converted to frames; feedback reaches -60 dB over the chosen decay.
         double[] seconds = [0.0297, 0.0371, 0.0411, 0.0437, 0.005, 0.0017];
         _buffers = seconds.Select(s => new float[Math.Max(1, (int)Math.Round(s * format.SampleRate)) * format.Channels]).ToArray();
+
         for (var i = 0; i < 4; i++)
             _feedback[i] = (float)Math.Pow(0.001, (_buffers[i].Length / (double)format.Channels) / (format.SampleRate * spec.Value));
+        
         _lowpasses = new float[4 * format.Channels];
         _damping = spec.Damping;
     }
+
+    /// <summary>Build a damped comb response, then diffuse it through two allpasses.</summary>
     protected override float Tick(float input, int channel)
     {
         // Parallel combs build the decay; serial allpasses diffuse their combined output.
@@ -165,6 +200,7 @@ internal sealed class ReverbProcessor : DelayEffectProcessor
             _buffers[i][_positions[i] + channel] = input + filtered * _feedback[i];
             wet += delayed * 0.25f;
         }
+
         for (var i = 4; i < 6; i++)
         {
             var delayed = _buffers[i][_positions[i] + channel];
@@ -174,6 +210,8 @@ internal sealed class ReverbProcessor : DelayEffectProcessor
         }
         return wet;
     }
+
+    /// <summary>Advance each delay ring once after all channels have been processed.</summary>
     protected override void NextFrame()
     {
         for (var i = 0; i < _positions.Length; i++)
@@ -182,12 +220,16 @@ internal sealed class ReverbProcessor : DelayEffectProcessor
             if (_positions[i] == _buffers[i].Length) _positions[i] = 0;
         }
     }
+
+    /// <summary>Clear delay and damping state before a fresh render.</summary>
     protected override void ClearBuffers()
     {
         foreach (var buffer in _buffers) Array.Clear(buffer);
         Array.Clear(_positions);
         Array.Clear(_lowpasses);
     }
+
+    /// <summary>Carry compatible comb/allpass state into an unchanged live reverb.</summary>
     protected override void CopyBuffers(DelayEffectProcessor previous)
     {
         var old = (ReverbProcessor)previous;
@@ -204,12 +246,16 @@ internal sealed class DistortionProcessor : IAudioProcessor
     private readonly double _drive;
     private readonly double _output;
     private readonly float _mix;
+
+    /// <summary>Precompute drive, wet output trim, and dry/wet mix.</summary>
     public DistortionProcessor(EffectSpec spec)
     {
         _drive = Math.Pow(10, spec.Value / 20d);
         _output = Math.Pow(10, spec.OutputDb / 20d);
         _mix = spec.Mix;
     }
+
+    /// <summary>Blend the untouched dry signal with memoryless tanh saturation.</summary>
     public void Process(Span<float> samples)
     {
         if (_mix == 0) return;

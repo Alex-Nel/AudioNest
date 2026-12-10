@@ -30,6 +30,8 @@ public sealed class PluginManagerWindow : Window
     private readonly Button _cancel = new() { Content = "Cancel scan", IsVisible = false };
     private readonly List<Button> _scanButtons = [];
     private CancellationTokenSource? _scan;
+
+    /// <summary>Compose catalog controls and scanner actions without touching plugin files.</summary>
     public PluginManagerWindow(PluginRegistry registry)
     {
         _registry = registry;
@@ -72,6 +74,7 @@ public sealed class PluginManagerWindow : Window
                 new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch)
             }
         });
+
         var actions = new WrapPanel { Orientation = Orientation.Horizontal };
         void Button(string title, Func<Task> action)
         {
@@ -84,6 +87,7 @@ public sealed class PluginManagerWindow : Window
             actions.Children.Add(button);
             _scanButtons.Add(button);
         }
+
         Button("Add files…", async () =>
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -94,6 +98,7 @@ public sealed class PluginManagerWindow : Window
             });
             await ScanAsync(files.Select(f => f.TryGetLocalPath()).OfType<string>());
         });
+
         Button("Add folder / bundle…", async () =>
         {
             var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
@@ -103,6 +108,7 @@ public sealed class PluginManagerWindow : Window
             });
             await ScanAsync(folders.Select(f => f.TryGetLocalPath()).OfType<string>());
         });
+
         Button("Scan standard folders", () => ScanAsync(HostSettings.DefaultFolders().Where(Directory.Exists)));
         Button("Rescan registered", () => ScanAsync(_registry.Entries.Select(e => e.Description.Path).Distinct().ToArray()));
         _toggle.Click += (_, _) => Change(entry => _registry.SetEnabled(entry, !entry.Enabled));
@@ -117,8 +123,10 @@ public sealed class PluginManagerWindow : Window
             Text = "Plugins stay in their installed locations. Only compatible mono/stereo effects are enabled.",
             TextWrapping = TextWrapping.Wrap
         };
+
         var footer = new StackPanel { Name = "PluginManagerFooter", Spacing = 6, Children = { _details, _status, note, bottom } };
         var listBox = new Border { Name = "PluginListBox", Child = _list, BorderThickness = new Thickness(1) };
+
         listBox[!Border.BorderBrushProperty] = new DynamicResourceExtension("EditorBorder");
         var grid = new Grid { Margin = new Thickness(18), RowDefinitions = new RowDefinitions("Auto,*,Auto") };
         grid.Children.Add(actions);
@@ -136,15 +144,20 @@ public sealed class PluginManagerWindow : Window
         Refresh();
         _status.Text = registry.LoadError ?? "Add plugin files, scan a folder, or scan standard installation folders. Remove only unregisters a plugin.";
     }
+
     private static string ListStatus(PluginRegistration entry) =>
         entry.Description.Status == PluginStatus.Failed ? "Scan failed" : !entry.Supported ? "Unsupported" :
         !entry.Enabled ? "Disabled" : !entry.Available ? "Missing file" : "Enabled";
+
+    /// <summary>Apply a catalog change to the selected registration if no scan is active.</summary>
     private void Change(Action<PluginRegistration> action)
     {
         if (_scan is not null || _list.SelectedItem is not PluginRegistration entry) return;
         try { action(entry); Refresh(); }
         catch (Exception ex) { _status.Text = ex.Message; }
     }
+
+    /// <summary>Reload sorted registrations while retaining the selected plugin key.</summary>
     private void Refresh()
     {
         var key = (_list.SelectedItem as PluginRegistration)?.Key;
@@ -153,6 +166,8 @@ public sealed class PluginManagerWindow : Window
         _list.SelectedItem = entries.FirstOrDefault(e => e.Key == key);
         RefreshSelection();
     }
+
+    /// <summary>Update available actions and diagnostics for the selected plugin.</summary>
     private void RefreshSelection()
     {
         var entry = _list.SelectedItem as PluginRegistration;
@@ -164,6 +179,8 @@ public sealed class PluginManagerWindow : Window
         _details.Text = entry is null ? "" : entry.Description.Path +
             (entry.Description.Status == PluginStatus.Failed || !entry.Supported ? $"\n{entry.Status}" : "");
     }
+
+    /// <summary>Run isolated module scans off the UI thread and merge completed results.</summary>
     private async Task ScanAsync(IEnumerable<string> paths)
     {
         // Materialize selection before awaiting, and merge results only after a completed scan.
@@ -173,6 +190,7 @@ public sealed class PluginManagerWindow : Window
         _scan = cancellation;
         foreach (var button in _scanButtons) button.IsEnabled = false;
         _cancel.IsVisible = true;
+        
         RefreshSelection();
         try
         {
@@ -182,6 +200,7 @@ public sealed class PluginManagerWindow : Window
             var scanner = PluginRegistry.CreateScanner(executable, prefix);
             var progress = new Progress<string>(path => _status.Text = $"Scanning {path}");
             var found = await Task.Run(() => PluginRegistry.Scan(selected, scanner, progress, cancellation.Token));
+
             _registry.Merge(found);
             var failed = found.Count(p => p.Status != PluginStatus.Ok);
             _status.Text = $"Scan results: {found.Count} entries, {failed} failed/unavailable; {_registry.EnabledEffects.Count()} enabled effects. Select a row for details.";

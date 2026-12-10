@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private static readonly FilePickerFileType ProjectType = new("AudioNest project") { Patterns = ["*.audionest"] };
     private static readonly FilePickerFileType AudioType = new("Audio files") { Patterns = ["*.wav", "*.mp3", "*.aac", "*.m4a", "*.ogg", "*.oga", "*.flac"] };
 
+    /// <summary>Wire view-model state, menus, layout, timeline scrolling, and input handlers.</summary>
     public MainWindow(MainViewModel vm)
     {
         InitializeComponent();
@@ -58,13 +59,16 @@ public partial class MainWindow : Window
             if (e.GetCurrentPoint(TrackHeadersPanel).Properties.IsLeftButtonPressed &&
                 _vm.TrackIndexAt(e.GetPosition(TrackHeadersPanel).Y) < 0) _vm.ClearSelection();
         }, RoutingStrategies.Tunnel);
+
         TrackHeadersPanel.ContextRequested += (_, e) =>
         {
             TrackHeadersPanel.ContextMenu?.Close();
             TrackHeadersPanel.ContextMenu = null;
             e.Handled = true;
+
             if (!_vm.CanEdit || !e.TryGetPosition(TrackHeadersPanel, out var point)) return;
             var row = _vm.TrackIndexAt(point.Y);
+
             if (row >= 0)
             {
                 var track = _vm.Project.Tracks[row];
@@ -93,19 +97,23 @@ public partial class MainWindow : Window
         // Ruler and waveform share horizontal time; tracks and headers share vertical scrolling.
         TimelineArea.AddHandler(PointerWheelChangedEvent, OnTimelineWheel, RoutingStrategies.Tunnel);
         TimelineScroll.ScrollChanged += (_, _) => SynchronizeTimeline();
+
         RulerScroll.ScrollChanged += (_, _) =>
         {
             if (!_synchronizingScroll) TimelineScroll.Offset = new Vector(RulerScroll.Offset.X, 0);
         };
+
         TimelineScroll.PropertyChanged += (_, e) =>
         {
             if (e.Property == ScrollViewer.ViewportProperty || e.Property == ScrollViewer.ExtentProperty) SynchronizeTimeline();
         };
+        
         TracksVerticalScroll.PropertyChanged += (_, e) =>
         {
             if (e.Property == ScrollViewer.ViewportProperty)
                 _vm.SetTimelineViewportHeight(TracksVerticalScroll.Viewport.Height);
         };
+
         TimelineHorizontalBar.PropertyChanged += (_, e) =>
         {
             if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty && !_synchronizingScroll)
@@ -118,15 +126,18 @@ public partial class MainWindow : Window
             SynchronizeTimeline();
             UpdateMenuExport();
         };
+
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Background, (_, _) => vm.Tick());
         _timer.Start();
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnKeyUp, RoutingStrategies.Tunnel, true);
+
         Deactivated += (_, _) =>
         {
             _vm.IsLeftAltDown = _vm.IsLeftShiftDown = false;
             _altZoomUsed = _spacePressed = false;
         };
+        
         Closing += OnClosing;
         Closed += (_, _) =>
         {
@@ -137,6 +148,7 @@ public partial class MainWindow : Window
         };
     }
 
+    /// <summary>Open a plugin editor and apply captured state only to its original effect.</summary>
     private void OnPluginEditorRequested(PluginEffectEditorViewModel editor) => RunMenuAsync(async () =>
     {
         if (!editor.CanOpen || _vm.Plugins.Find(editor.Plugin) is not { } registration) return;
@@ -146,6 +158,7 @@ public partial class MainWindow : Window
         if (await dialog.ShowDialog<string?>(this) is { } state) editor.ApplyState(expected, state);
     });
 
+    /// <summary>Refresh global theme and menus on a full view-model notification.</summary>
     private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is not null) return;
@@ -153,6 +166,7 @@ public partial class MainWindow : Window
         RefreshMenus();
     }
 
+    /// <summary>Sync the application theme with the editor preference.</summary>
     private void ApplyTheme()
     {
         var theme = _vm.IsDarkMode ? ThemeVariant.Dark : ThemeVariant.Light;

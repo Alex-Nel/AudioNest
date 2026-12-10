@@ -9,8 +9,10 @@ using Avalonia.Platform;
 
 namespace AudioNest.Desktop;
 
+/// <summary>Scrollable reference of keyboard and pointer gestures.</summary>
 public sealed class KeyboardShortcutsWindow : Window
 {
+    /// <summary>Build a two-column shortcut table with platform-specific modifier labels.</summary>
     public KeyboardShortcutsWindow()
     {
         Title = "Keyboard shortcuts";
@@ -23,6 +25,7 @@ public sealed class KeyboardShortcutsWindow : Window
             ColumnDefinitions = new ColumnDefinitions("Auto,24,*"),
             RowSpacing = 8
         };
+
         void Heading(string text)
         {
             var row = table.RowDefinitions.Count;
@@ -30,6 +33,7 @@ public sealed class KeyboardShortcutsWindow : Window
             var label = new TextBlock { Text = text, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 4) };
             Grid.SetRow(label, row); Grid.SetColumnSpan(label, 3); table.Children.Add(label);
         }
+
         void Shortcut(string keys, string action)
         {
             var row = table.RowDefinitions.Count;
@@ -44,6 +48,7 @@ public sealed class KeyboardShortcutsWindow : Window
             Grid.SetColumn(dash, 1); Grid.SetColumn(description, 2);
             table.Children.Add(gesture); table.Children.Add(dash); table.Children.Add(description);
         }
+
         Heading("Keyboard");
         Shortcut("Space", "Play / pause");
         Shortcut("Home", "Go to the start");
@@ -72,6 +77,7 @@ public sealed class KeyboardShortcutsWindow : Window
         Shortcut("Left Shift + drag a clip", "Temporarily invert Snap while moving or trimming");
         Shortcut("Alt + drag a clip", "Bypass Snap while moving or trimming");
         Shortcut("Right-click a clip", "Open the clip menu");
+
         var close = new Button { Content = "Close", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right };
         close.Click += (_, _) => Close();
         var layout = new Grid { Margin = new Thickness(20), RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 12 };
@@ -83,8 +89,10 @@ public sealed class KeyboardShortcutsWindow : Window
     }
 }
 
+/// <summary>Application identity dialog with embedded high-resolution artwork.</summary>
 public sealed class AboutWindow : Window
 {
+    /// <summary>Load the logo and release its bitmap when the dialog closes.</summary>
     public AboutWindow()
     {
         Title = "About AudioNest";
@@ -122,6 +130,7 @@ public sealed class AboutWindow : Window
                 }
             }
         };
+        
         var close = new Button { Content = "Close", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right };
         close.Click += (_, _) => Close();
         var layout = new Grid { Margin = new Thickness(24), RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 18 };

@@ -18,6 +18,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
         _owner = owner;
         Properties = new ClipPropertiesViewModel(owner);
     }
+
     public ClipPropertiesViewModel Properties { get; }
     public string Title => _owner.IsTrackFocused ? "Track Inspector" : "Clip Inspector";
     public string ClipName => _owner.SelectedClip?.Name ?? "No clip selected";
@@ -35,6 +36,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
     public bool Contains(ClipEffectEditorViewModel editor) => AllEditors.Contains(editor);
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    /// <summary>Discard editors and pending adjustments when replacing the project.</summary>
     public void Reset()
     {
         foreach (var editor in Effects) editor.CancelAdjustment();
@@ -43,6 +45,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
         _target = null;
     }
 
+    /// <summary>Reconcile editor objects against effect identities and package membership.</summary>
     public void Refresh()
     {
         var clip = _owner.SelectedClip;
@@ -50,8 +53,10 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
         var target = _owner.FocusedTarget;
         var effects = track?.Effects ?? clip?.Effects ?? [];
         var previous = AllEditors.ToArray();
+
         if (_target != target)
             foreach (var editor in previous) editor.CancelAdjustment();
+
         // Describe the root and package children first, then match/reparent editors in a second phase.
         var nodes = new List<EditorNode>();
         for (var i = 0; i < effects.Length; i++)
@@ -61,10 +66,12 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
                 for (var child = 0; child < package.Effects.Length; child++)
                     nodes.Add(new(package.Effects[child], package.InstanceId, child));
         }
+
         var used = new HashSet<ClipEffectEditorViewModel>();
         if (target is { } selected)
         {
             if (!_editors.TryGetValue(selected, out var pool)) _editors[selected] = pool = [];
+
             // Reserve identities throughout the whole tree before same-slot
             // revision fallback. Reparenting must retain the exact leaf editor.
             foreach (var node in nodes)
@@ -72,6 +79,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
                 node.Editor = pool.FirstOrDefault(e => !used.Contains(e) && e.Matches(node.Spec));
                 if (node.Editor is { } match) used.Add(match);
             }
+
             foreach (var node in nodes)
             {
                 if (node.Editor is not null) continue;
@@ -84,17 +92,20 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
                 used.Add(editor);
             }
         }
+
         foreach (var editor in previous)
             if (!used.Contains(editor)) editor.CancelAdjustment();
+
         foreach (var node in nodes)
         {
             node.Editor!.Index = node.Index;
             node.Editor.ParentPackageId = node.Parent;
         }
+
         Reconcile(Effects, nodes.Where(n => n.Parent is null).Select(n => n.Editor!).ToArray());
         foreach (var node in nodes.Where(n => n.Spec.Package is not null))
-            Reconcile(((PackageEffectEditorViewModel)node.Editor!).Effects,
-                nodes.Where(n => n.Parent == node.Spec.Package!.InstanceId).Select(n => n.Editor!).ToArray());
+            Reconcile(((PackageEffectEditorViewModel)node.Editor!).Effects, nodes.Where(n => n.Parent == node.Spec.Package!.InstanceId).Select(n => n.Editor!).ToArray());
+
         _target = target;
         foreach (var node in nodes) node.Editor!.Refresh(node.Spec);
         Properties.Refresh(clip, track);
@@ -108,6 +119,8 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
         public int Index { get; } = index;
         public ClipEffectEditorViewModel? Editor { get; set; }
     }
+
+    /// <summary>Move surviving editors into order instead of resetting focused controls.</summary>
     private static void Reconcile(ObservableCollection<ClipEffectEditorViewModel> collection, ClipEffectEditorViewModel[] next)
     {
         // Move surviving objects instead of resetting the collection, preserving focused controls.
@@ -117,6 +130,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
             if (old < 0) collection.Insert(i, next[i]);
             else if (old != i) collection.Move(old, i);
         }
+        
         while (collection.Count > next.Length) collection.RemoveAt(collection.Count - 1);
     }
 }

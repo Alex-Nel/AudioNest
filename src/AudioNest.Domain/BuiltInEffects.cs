@@ -9,6 +9,8 @@ public static class BuiltInEffects
             EffectKind.Gain, EffectKind.Compressor, EffectKind.Limiter, EffectKind.Normalizer,
             EffectKind.NoiseReduction, EffectKind.Amplifier, EffectKind.Reverb, EffectKind.Echo, EffectKind.Distortion
         });
+
+    /// <summary>Return the user-facing name of a supported built-in effect.</summary>
     public static string Name(EffectKind kind) => kind switch
     {
         EffectKind.Gain => "Gain",
@@ -23,6 +25,8 @@ public static class BuiltInEffects
         EffectKind.Distortion => "Distortion",
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
+
+    /// <summary>Construct an effect description with its standard initial settings.</summary>
     public static EffectSpec Create(EffectKind kind) => kind switch
     {
         EffectKind.Gain => new(kind, 1),

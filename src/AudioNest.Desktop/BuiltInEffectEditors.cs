@@ -16,8 +16,8 @@ public sealed class GainEffectEditorViewModel : SingleParameterEffectEditorViewM
 
 public sealed class LimiterEffectEditorViewModel : SingleParameterEffectEditorViewModel
 {
-    public LimiterEffectEditorViewModel(MainViewModel owner, Guid clip, int index, EffectSpec spec, bool isTrack = false)
-        : base(owner, clip, index, spec, isTrack)
+    /// <summary>Expose release time for the smooth limiter but not the hard clipper.</summary>
+    public LimiterEffectEditorViewModel(MainViewModel owner, Guid clip, int index, EffectSpec spec, bool isTrack = false) : base(owner, clip, index, spec, isTrack)
     {
         if (spec.Kind == EffectKind.Limiter)
             Parameters = [EffectParameterViewModel.Release(this)];
@@ -32,8 +32,8 @@ public sealed class LimiterEffectEditorViewModel : SingleParameterEffectEditorVi
 
 public sealed class CompressorEffectEditorViewModel : ClipEffectEditorViewModel
 {
-    public CompressorEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false)
-        : base(owner, id, index, spec, isTrack)
+    /// <summary>Bind threshold, ratio, envelope timing, and makeup gain to effect fields.</summary>
+    public CompressorEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false) : base(owner, id, index, spec, isTrack)
     {
         Parameters =
         [
@@ -49,8 +49,7 @@ public sealed class CompressorEffectEditorViewModel : ClipEffectEditorViewModel
 
 public sealed class NormalizerEffectEditorViewModel : SingleParameterEffectEditorViewModel
 {
-    public NormalizerEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false)
-        : base(owner, id, index, spec, isTrack) { }
+    public NormalizerEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false) : base(owner, id, index, spec, isTrack) { }
     public override string Name => "Normalizer";
     protected override double Minimum => 0.01;
     protected override double Maximum => 1;
@@ -61,8 +60,8 @@ public sealed class NormalizerEffectEditorViewModel : SingleParameterEffectEdito
 
 public sealed class NoiseReductionEffectEditorViewModel : ClipEffectEditorViewModel
 {
-    public NoiseReductionEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false)
-        : base(owner, id, index, spec, isTrack)
+    /// <summary>Expose noise floor, suppression depth, and smoothing controls.</summary>
+    public NoiseReductionEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false) : base(owner, id, index, spec, isTrack)
     {
         Parameters =
         [
@@ -77,8 +76,7 @@ public sealed class NoiseReductionEffectEditorViewModel : ClipEffectEditorViewMo
 
 public sealed class AmplifierEffectEditorViewModel : SingleParameterEffectEditorViewModel
 {
-    public AmplifierEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false)
-        : base(owner, id, index, spec, isTrack) { }
+    public AmplifierEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false) : base(owner, id, index, spec, isTrack) { }
     public override string Name => "Amplifier";
     protected override double Minimum => -60;
     protected override double Maximum => 36;
@@ -89,8 +87,8 @@ public sealed class AmplifierEffectEditorViewModel : SingleParameterEffectEditor
 
 public sealed class ReverbEffectEditorViewModel : ClipEffectEditorViewModel
 {
-    public ReverbEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false)
-        : base(owner, id, index, spec, isTrack)
+    /// <summary>Expose decay, damping, and wet mix for the prepared reverb.</summary>
+    public ReverbEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false) : base(owner, id, index, spec, isTrack)
     {
         Parameters =
         [
@@ -99,13 +97,14 @@ public sealed class ReverbEffectEditorViewModel : ClipEffectEditorViewModel
             EffectParameterViewModel.Mix(this)
         ];
     }
+
     public override string Name => "Reverb";
 }
 
 public sealed class EchoEffectEditorViewModel : ClipEffectEditorViewModel
 {
-    public EchoEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false)
-        : base(owner, id, index, spec, isTrack)
+    /// <summary>Expose delay length, feedback, and dry/wet mix.</summary>
+    public EchoEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false) : base(owner, id, index, spec, isTrack)
     {
         Parameters =
         [
@@ -114,13 +113,14 @@ public sealed class EchoEffectEditorViewModel : ClipEffectEditorViewModel
             EffectParameterViewModel.Mix(this)
         ];
     }
+
     public override string Name => "Echo";
 }
 
 public sealed class DistortionEffectEditorViewModel : ClipEffectEditorViewModel
 {
-    public DistortionEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false)
-        : base(owner, id, index, spec, isTrack)
+    /// <summary>Expose drive, wet-only trim, and mix without changing dry gain.</summary>
+    public DistortionEffectEditorViewModel(MainViewModel owner, Guid id, int index, EffectSpec spec, bool isTrack = false) : base(owner, id, index, spec, isTrack)
     {
         Parameters =
         [
@@ -129,5 +129,6 @@ public sealed class DistortionEffectEditorViewModel : ClipEffectEditorViewModel
             EffectParameterViewModel.Mix(this)
         ];
     }
+    
     public override string Name => "Distortion";
 }

@@ -7,11 +7,15 @@ namespace AudioNest.Desktop;
 public partial class ExportOptionsWindow : Window
 {
     private readonly ExportOptionsViewModel _vm;
+
+    /// <summary>Bind export format and path validation to the dialog.</summary>
     public ExportOptionsWindow(bool hasAudio)
     {
         InitializeComponent();
         DataContext = _vm = new ExportOptionsViewModel(hasAudio);
     }
+
+    /// <summary>Choose a destination using the selected encoder's extension.</summary>
     private async void BrowseClick(object? sender, RoutedEventArgs e)
     {
         try
@@ -28,7 +32,10 @@ public partial class ExportOptionsWindow : Window
         }
         catch (Exception ex) { _vm.Path = ""; ToolTip.SetTip(this, ex.Message); }
     }
+
     private void CancelClick(object? sender, RoutedEventArgs e) => Close(null);
+
+    /// <summary>Confirm overwrite and return the validated export request.</summary>
     private async void ExportClick(object? sender, RoutedEventArgs e)
     {
         if (!_vm.CanExport) return;
@@ -51,6 +58,7 @@ public partial class ExportOptionsWindow : Window
             };
             if (!await confirm.ShowDialog<bool>(this)) return;
         }
+        
         Close(new ExportRequest(System.IO.Path.GetFullPath(_vm.Path), _vm.SelectedFormat.Format));
     }
 }

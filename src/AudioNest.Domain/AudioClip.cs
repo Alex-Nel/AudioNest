@@ -26,6 +26,7 @@ public sealed record AudioClip
     public long Length { get; init; }
     public ImmutableArray<EffectSpec> Effects { get; init; } = [];
 
+    /// <summary>Exclusive timeline end frame, checked for overflow.</summary>
     [JsonIgnore]
     public long End => checked(Start + Length);
 }

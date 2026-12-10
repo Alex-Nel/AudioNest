@@ -1,5 +1,6 @@
 namespace AudioNest.Domain;
 
+/// <summary>Serialized effect identities; the package kind wraps an ordered child chain.</summary>
 public enum EffectKind { Gain, HardLimiter, Compressor, Limiter, Normalizer, NoiseReduction, Amplifier, Reverb, Echo, Distortion, Plugin, Package }
 
 /// <summary>

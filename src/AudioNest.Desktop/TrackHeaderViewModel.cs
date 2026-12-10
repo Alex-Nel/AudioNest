@@ -9,6 +9,8 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
     private readonly MainViewModel _owner;
     private double? _previewVolume;
     private double? _previewPan;
+
+    /// <summary>Bind track actions to a stable ID rather than a replaceable track record.</summary>
     public TrackHeaderViewModel(MainViewModel owner, Guid id)
     {
         _owner = owner;
@@ -22,6 +24,7 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
         PanCenter = Action(() => owner.SetTrackPan(Id, 0));
         PanRight = Action(() => owner.SetTrackPan(Id, Track.Pan + 0.25f));
     }
+
     public Guid Id { get; }
     private AudioTrack Track => _owner.Project.Tracks.First(t => t.Id == Id);
     public string Name => Track.Name;
@@ -35,6 +38,7 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
     public void Resize(double height) => _owner.SetTrackHeight(Id, height);
     public string GainText => $"{20 * Math.Log10(Math.Max(0.0001, Track.Volume)):0.0} dB";
     public string PanText => Track.Pan == 0 ? "Center" : $"{(Track.Pan < 0 ? "L" : "R")} {Math.Abs(Track.Pan):P0}";
+
     public double Volume
     {
         get => _previewVolume ?? Math.Clamp(Track.Volume, 0, 2);
@@ -52,6 +56,7 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
             else _owner.SetTrackVolume(Id, (float)value);
         }
     }
+
     public double Pan
     {
         get => Track.Layout == TrackChannelLayout.Mono ? 0 : _previewPan ?? Track.Pan;
@@ -69,12 +74,12 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
             else _owner.SetTrackPan(Id, (float)value);
         }
     }
+
     public string VolumeText => $"{_previewVolume ?? Track.Volume:0.00}×";
     public string VolumeHint => _previewVolume is null && Track.Volume > 2
         ? "Saved gain exceeds 2×. Moving this slider sets a new volume within 0–2×."
         : "Volume: 0 is silence, 1 is original, 2 is twice the amplitude";
-    public string BalanceText => Track.Layout == TrackChannelLayout.Mono ? "Mono" :
-        Math.Abs(Pan) < 0.001 ? "C" : $"{(Pan < 0 ? "L" : "R")} {Math.Abs(Pan):P0}";
+    public string BalanceText => Track.Layout == TrackChannelLayout.Mono ? "Mono" : Math.Abs(Pan) < 0.001 ? "C" : $"{(Pan < 0 ? "L" : "R")} {Math.Abs(Pan):P0}";
     public UiCommand Mute { get; }
     public UiCommand Solo { get; }
     public UiCommand Delete { get; }
@@ -84,6 +89,8 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
     public UiCommand PanCenter { get; }
     public UiCommand PanRight { get; }
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>Focus this track before invoking a header command.</summary>
     private UiCommand Action(Action action) => new(() =>
     {
         _owner.Select(Id, null);
@@ -92,11 +99,14 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
     public void Select() => _owner.Select(Id, null);
     public void BeginVolumeAdjustment() { if (_owner.CanEdit) { Select(); _previewVolume = Volume; } }
     public void BeginPanAdjustment() { if (_owner.CanEdit) { Select(); _previewPan = Pan; } }
+
+    /// <summary>Commit captured slider values if this track still exists.</summary>
     public void EndAdjustment()
     {
         var volume = _previewVolume;
         var pan = _previewPan;
         _previewVolume = _previewPan = null;
+
         if (_owner.Project.Tracks.Any(t => t.Id == Id) && _owner.CanEdit)
         {
             if (volume is { } v) _owner.SetTrackVolume(Id, (float)v);
@@ -104,6 +114,8 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
         }
         PreviewChanged();
     }
+
+    /// <summary>Cancel a mix preview without changing history.</summary>
     public void CancelAdjustment()
     {
         if (_previewVolume is null && _previewPan is null) return;
@@ -111,7 +123,10 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
         _owner.RestoreMixPreview();
         PreviewChanged();
     }
+
     private void PreviewChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    
+    /// <summary>Refresh header bindings and command availability after an edit.</summary>
     public void Refresh()
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));

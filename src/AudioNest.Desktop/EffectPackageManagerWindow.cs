@@ -29,6 +29,7 @@ public sealed partial class EffectPackageManagerWindow : Window
     private static readonly FilePickerFileType PackageType = new("Audio package") { Patterns = ["*" + EffectPackageLibrary.FileExtension] };
     private static readonly FilePickerFileType LegacyPackageType = new("Legacy effect package") { Patterns = ["*.audionest-effects", "*.json"] };
 
+    /// <summary>Compose library actions, searchable list, details, and independent history.</summary>
     public EffectPackageManagerWindow(MainViewModel main)
     {
         _main = main;
@@ -36,14 +37,17 @@ public sealed partial class EffectPackageManagerWindow : Window
         {
             if (e.Property == TextBlock.TextProperty) _status.IsVisible = !string.IsNullOrEmpty(_status.Text);
         };
+        
         Title = "Effect Packages";
         Width = 900;
         Height = 600;
         MinWidth = 700;
         MinHeight = 380;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+
         this[!BackgroundProperty] = new DynamicResourceExtension("DialogBackground");
         this[!ForegroundProperty] = new DynamicResourceExtension("EditorText");
+
         _list.ItemTemplate = new FuncDataTemplate<EffectPackageDefinition>((package, _) =>
         {
             var row = LineBox(new TextBlock { Text = package?.Name, TextWrapping = TextWrapping.Wrap }, new Thickness(0, 0, 0, 1));
@@ -52,6 +56,7 @@ public sealed partial class EffectPackageManagerWindow : Window
             ToolTip.SetTip(row, "Drag to reorder packages");
             return row;
         });
+
         _list.Styles.Add(new Style(x => x.OfType<ListBoxItem>())
         {
             Setters =
@@ -60,10 +65,12 @@ public sealed partial class EffectPackageManagerWindow : Window
                 new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch)
             }
         });
+
         _list.Styles.Add(new Style(x => x.OfType<ListBoxItem>().Class("dragging"))
         {
             Setters = { new Setter(OpacityProperty, 0.45) }
         });
+
         var creation = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         creation.Children.Add(Action("New…", () => EditAsync(null)));
         creation.Children.Add(Action("Import…", async () =>
@@ -71,8 +78,10 @@ public sealed partial class EffectPackageManagerWindow : Window
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import audio packages", FileTypeFilter = [PackageType, LegacyPackageType] });
             if (files.FirstOrDefault()?.TryGetLocalPath() is { } path) _main.Packages.Import(path);
         }));
+
         _undo = Action("Undo library change", () => { _main.Packages.Undo(); return Task.CompletedTask; });
         _redo = Action("Redo library change", () => { _main.Packages.Redo(); return Task.CompletedTask; });
+
         var history = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _undo, _redo } };
         var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         top.Children.Add(creation); Grid.SetColumn(history, 1); top.Children.Add(history);
@@ -85,13 +94,16 @@ public sealed partial class EffectPackageManagerWindow : Window
             if (_list.SelectedItem is EffectPackageDefinition selected) _main.Packages.Duplicate(selected.Id);
             return Task.CompletedTask;
         }, true));
+
         actions.Children.Add(Action("Delete", async () =>
         {
             if (_list.SelectedItem is EffectPackageDefinition selected &&
                 await PackageDialogs.ConfirmAsync(this, "Delete package", $"Delete “{selected.Name}” from the library? Applied copies in projects will remain intact.", "Delete"))
                 _main.Packages.Delete(selected.Id);
         }, true));
+
         foreach (var button in actions.Children.OfType<Button>()) button.Margin = new Thickness(0, 0, 6, 0);
+
         _search.Margin = new Thickness(8);
         var details = new StackPanel
         {
@@ -100,14 +112,17 @@ public sealed partial class EffectPackageManagerWindow : Window
                 DetailSection("Description:", _description, true), DetailSection("Effects:", _effects, false)
             }
         };
+
         _listHost.Children.Add(_list);
         _indicator[!BackgroundProperty] = new DynamicResourceExtension("EditorAccent");
         _listHost.Children.Add(_indicator);
         var panes = new Grid { ColumnDefinitions = new ColumnDefinitions("2*,3*"), RowDefinitions = new RowDefinitions("Auto,*") };
+
         Add(panes, LineBox(_search, new Thickness(0, 0, 1, 1)), 0, 0);
         Add(panes, LineBox(actions, new Thickness(0, 0, 0, 1)), 0, 1);
         Add(panes, LineBox(_listHost, new Thickness(0, 0, 1, 0)), 1, 0);
         Add(panes, new ScrollViewer { Content = details, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled }, 1, 1);
+
         var box = LineBox(panes, new Thickness(1)); box.Name = "PackagePanesBox";
         var note = new TextBlock
         {
@@ -116,36 +131,46 @@ public sealed partial class EffectPackageManagerWindow : Window
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
+
         var close = Action("Close", () => { Close(); return Task.CompletedTask; });
         close.HorizontalAlignment = HorizontalAlignment.Right;
         close.VerticalAlignment = VerticalAlignment.Center;
+
         var footer = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 16 };
         Add(footer, note, 0); Add(footer, close, 0, 1);
+
         var bottom = new StackPanel { Spacing = 12, Children = { _status, footer } };
         var grid = new Grid { Margin = new Thickness(18), RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 12 };
         Add(grid, top, 0); Add(grid, box, 1); Add(grid, bottom, 2);
+
         Content = grid;
         _search.TextChanged += (_, _) => Refresh();
         _list.SelectionChanged += (_, _) => ShowDetails();
         _status.Text = main.Packages.LoadError;
         InitializeDragging();
+
         Opened += (_, _) => { _main.Packages.Changed += OnLibraryChanged; Refresh(); };
         Closed += (_, _) => { _main.Packages.Changed -= OnLibraryChanged; CancelDrag(); };
         Refresh();
     }
 
+    /// <summary>Place a child into a grid cell.</summary>
     private static void Add(Grid grid, Control control, int row, int column = 0)
     {
         Grid.SetRow(control, row);
         Grid.SetColumn(control, column);
         grid.Children.Add(control);
     }
+
+    /// <summary>Wrap a pane in a themed separator border.</summary>
     private static Border LineBox(Control child, Thickness thickness)
     {
         var border = new Border { Child = child, BorderThickness = thickness };
         border[!BorderBrushProperty] = new DynamicResourceExtension("EditorBorder");
         return border;
     }
+
+    /// <summary>Build one labelled, optionally separated detail area.</summary>
     private static Border DetailSection(string heading, Control child, bool separator)
     {
         var content = new StackPanel
@@ -157,6 +182,8 @@ public sealed partial class EffectPackageManagerWindow : Window
         section.Padding = new Thickness(12);
         return section;
     }
+
+    /// <summary>Run a library action with drag cancellation and inline error reporting.</summary>
     private Button Action(string text, Func<Task> action, bool needsSelection = false)
     {
         var button = new Button { Content = text };
@@ -171,9 +198,12 @@ public sealed partial class EffectPackageManagerWindow : Window
             }
             catch (Exception ex) { _status.Text = ex.Message; }
         };
+
         if (needsSelection) _selectionActions.Add(button);
         return button;
     }
+
+    /// <summary>Export the selected definition without changing applied project copies.</summary>
     private async Task ExportAsync()
     {
         if (_list.SelectedItem is not EffectPackageDefinition selected) return;
@@ -187,6 +217,8 @@ public sealed partial class EffectPackageManagerWindow : Window
         });
         if (file?.TryGetLocalPath() is { } path) _main.Packages.Export(selected.Id, path);
     }
+
+    /// <summary>Edit a private draft, confirming before replacing a saved definition.</summary>
     private async Task EditAsync(EffectPackageDefinition? selected, bool requireSelection = false)
     {
         if (requireSelection && selected is null) return;
@@ -198,7 +230,10 @@ public sealed partial class EffectPackageManagerWindow : Window
             !await PackageDialogs.ConfirmAsync(this, "Update saved package", "Replace the saved library configuration? Existing applied instances will not change.", "Update")) return;
         _main.Packages.Save(result);
     }
+
     private void OnLibraryChanged() => Refresh();
+
+    /// <summary>Filter display entries while retaining the library's persisted order.</summary>
     private void Refresh()
     {
         // Filter for display only. Persisted order belongs to the library, not the current search view.
@@ -207,12 +242,15 @@ public sealed partial class EffectPackageManagerWindow : Window
         var query = _search.Text?.Trim() ?? "";
         _visible = _main.Packages.Packages.Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             p.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+
         _list.ItemsSource = _visible;
         _list.SelectedItem = _visible.FirstOrDefault(p => p.Id == id) ?? _visible.FirstOrDefault();
         _undo.IsEnabled = _main.Packages.CanUndo;
         _redo.IsEnabled = _main.Packages.CanRedo;
         ShowDetails();
     }
+    
+    /// <summary>Describe the selected package and enable selection-dependent actions.</summary>
     private void ShowDetails()
     {
         var package = _list.SelectedItem as EffectPackageDefinition;

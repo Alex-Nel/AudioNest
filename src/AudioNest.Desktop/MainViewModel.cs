@@ -51,6 +51,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private string _pluginAvailability = "";
     private bool _pluginPreparationFailed;
 
+    /// <summary>Wire project, audio, plugin, package, and inspector services to the UI session.</summary>
     public MainViewModel(ProjectSession session, AudioLibrary library, AudioTransport transport,
         IAudioBackend backend, IProjectStore store, string? workspace = null, PluginRegistry? plugins = null,
         IPluginAudioRenderer? pluginRenderer = null, EffectPackageLibrary? packages = null)
@@ -65,6 +66,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Plugins = plugins ?? new PluginRegistry(Path.Combine(Path.GetDirectoryName(_workspace)!, "Plugins"));
         _pluginAudio = new PluginRenderCache(pluginRenderer ?? new PluginAudioRenderer(Plugins));
         Plugins.Changed += OnPluginsChanged;
+
         Packages = packages ?? new EffectPackageLibrary(Path.Combine(Path.GetDirectoryName(_workspace)!, "EffectPackages"));
         Packages.Changed += OnPackagesChanged;
         Inspector = new ClipInspectorViewModel(this);
@@ -205,6 +207,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private PcmFormat Format => new(Project.SampleRate, 2);
     public string? ProjectPath => _projectPath;
 
+    /// <summary>Refresh bound UI state after a project or interaction change.</summary>
     private void Notify()
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
@@ -219,18 +222,22 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     // Session changes arrive after validation. Reconcile selection before refreshing bound editors.
     private void OnProjectChanged()
     {
+        // Convert the cursor to the new clock before replacing the output graph.
         var rateChanged = _clockRate != Project.SampleRate;
         var cursor = rateChanged ? ProjectSampleRate.Cursor(Position, _clockRate, Project.SampleRate) : Position;
+
         if (SelectedTrack is null)
         {
             _trackFocused = false;
             SelectedTrackId = Project.Tracks.FirstOrDefault()?.Id;
         }
+        
         var valid = Project.Tracks.SelectMany(t => t.Clips).Select(c => c.Id).ToHashSet();
         _selected.RemoveWhere(id => !valid.Contains(id));
         if (SelectedClip is null) SelectedClipId = _selected.Cast<Guid?>().FirstOrDefault();
         if (SelectedClipId is { } selected) SelectedTrackId = ProjectEdits.FindTrack(Project, selected).Id;
         SyncTrackHeaders();
+
         var plan = _pendingEditPlan ?? PreparePlan(Project);
         _pluginPreparationFailed = false;
         if (_keepPlayingEdit) _transport.UpdatePlan(plan);
@@ -252,6 +259,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             if (!keepPlaying) _transport.Pause();
             _keepPlayingEdit = keepPlaying;
+
             var next = edit(Project);
             if (next != Project)
             {
@@ -287,17 +295,20 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>Show an operation failure without replacing the current project.</summary>
     public void ReportError(Exception ex)
     {
         _status = $"Error: {ex.Message}";
         Notify();
     }
 
+    /// <summary>Keep track header view models in project order without discarding survivors.</summary>
     private void SyncTrackHeaders()
     {
         // Keep surviving view models so focus and in-progress controls are not recreated.
         for (var i = TrackHeaders.Count - 1; i >= 0; i--)
             if (!Project.Tracks.Any(t => t.Id == TrackHeaders[i].Id)) TrackHeaders.RemoveAt(i);
+
         for (var i = 0; i < Project.Tracks.Length; i++)
         {
             var track = Project.Tracks[i];
@@ -307,6 +318,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
+    /// <summary>Detach service events and release playback and recording resources.</summary>
     public void Dispose()
     {
         _session.Changed -= OnProjectChanged;

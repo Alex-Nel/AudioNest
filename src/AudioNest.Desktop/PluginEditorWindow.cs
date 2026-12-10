@@ -18,6 +18,8 @@ public sealed class PluginEditorWindow : Window, IDisposable
     private readonly TextBlock _status = new() { Name = "PluginEditorStatus", TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private readonly Button _apply = new() { Content = "Apply" };
     private readonly NativePluginControl? _native;
+
+    /// <summary>Prepare a private plugin instance and choose native or host parameter controls.</summary>
     public PluginEditorWindow(PluginSession session, int sampleRate)
     {
         _session = session;
@@ -98,6 +100,7 @@ public sealed class PluginEditorWindow : Window, IDisposable
                 ResizeNative(width, height);
                 return true;
             };
+
             CanResize = false;
             Width = double.NaN;
             Height = double.NaN;
@@ -152,12 +155,15 @@ public sealed class PluginEditorWindow : Window, IDisposable
         Opened += (_, _) => _idle.Start();
         Closed += (_, _) => Dispose();
     }
+
+    /// <summary>Stop idle processing and detach the native editor when the dialog closes.</summary>
     public void Dispose()
     {
         _idle.Stop();
         _native?.ReleaseEditor();
     }
 
+    /// <summary>Flush controller changes through a silent private processor block.</summary>
     private void Pump()
     {
         var plugin = _session.Instance;
@@ -173,6 +179,8 @@ public sealed class PluginEditorWindow : Window, IDisposable
     {
         private bool _released;
         public bool IsReleased => _released;
+
+        /// <summary>Detach the native editor at most once across all shutdown paths.</summary>
         public void ReleaseEditor()
         {
             if (_released) return;
@@ -180,6 +188,8 @@ public sealed class PluginEditorWindow : Window, IDisposable
             editor.ResizeRequested = null;
             editor.Dispose();
         }
+
+        /// <summary>Attach the plugin's platform-specific editor to Avalonia's child handle.</summary>
         protected override IPlatformHandle CreateNativeControlCore(IPlatformHandle parent)
         {
             var child = base.CreateNativeControlCore(parent);
@@ -192,6 +202,7 @@ public sealed class PluginEditorWindow : Window, IDisposable
             catch (Exception ex) { error(ex.Message); ReleaseEditor(); }
             return child;
         }
+        
         protected override void DestroyNativeControlCore(IPlatformHandle control)
         {
             ReleaseEditor();

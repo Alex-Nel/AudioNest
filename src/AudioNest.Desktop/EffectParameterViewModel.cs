@@ -32,18 +32,26 @@ public sealed class EffectParameterViewModel(ClipEffectEditorViewModel owner, st
     public bool CanEdit => owner.CanEdit;
     public object EditRevision => owner.Description;
 
+    /// <summary>Apply a typed value in display units without slider step rounding.</summary>
     public void SetExactValue(double value)
     {
         if (!double.IsFinite(value) || value < EditMinimum || value > EditMaximum) return;
         owner.Set(write, (float)(value / displayScale));
     }
 
+    /// <summary>Begin a parent-owned preview of this effect parameter.</summary>
     public void BeginAdjustment() => owner.BeginAdjustment();
+
+    /// <summary>Finish the preview as one effect edit.</summary>
     public void EndAdjustment() => owner.EndAdjustment();
     public event PropertyChangedEventHandler? PropertyChanged;
     public void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+
+    /// <summary>Create the shared release-time parameter row.</summary>
     public static EffectParameterViewModel Release(ClipEffectEditorViewModel owner) =>
         new(owner, "Release", 1, 2000, 1, s => s.ReleaseMs, (s, v) => s with { ReleaseMs = v }, v => $"{v:0.###} ms");
+        
+    /// <summary>Create a wet-mix row whose exact entry uses percentages.</summary>
     public static EffectParameterViewModel Mix(ClipEffectEditorViewModel owner) =>
         new(owner, "Wet mix", 0, 1, 0.01, s => s.Mix, (s, v) => s with { Mix = v }, v => $"{v * 100:0.###}%", 100);
 }

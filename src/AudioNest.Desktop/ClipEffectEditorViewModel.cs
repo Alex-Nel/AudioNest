@@ -15,6 +15,7 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
     private bool _isReordering;
     protected EffectSpec Current => _preview ?? Spec;
 
+    /// <summary>Capture the effect target and identity for stale-editor protection.</summary>
     protected ClipEffectEditorViewModel(MainViewModel owner, Guid clip, int index, EffectSpec spec, bool isTrack = false)
     {
         Owner = owner;
@@ -31,8 +32,7 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
     public EffectTarget Target { get; }
     public int Index { get; internal set; }
     internal EffectSpec Description => Spec;
-    internal bool Matches(EffectSpec spec) => _versions.Contains(spec) ||
-        Spec.Package is { } package && spec.Package?.InstanceId == package.InstanceId;
+    internal bool Matches(EffectSpec spec) => _versions.Contains(spec) || Spec.Package is { } package && spec.Package?.InstanceId == package.InstanceId;
     public Guid? ParentPackageId { get; internal set; }
     public bool IsPackageChild => ParentPackageId is not null;
     public bool IsPackage => Kind == EffectKind.Package;
@@ -79,11 +79,13 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Reorder an effect within its current root or package chain.</summary>
     public void MoveTo(int index)
     {
         if (CanEdit) Owner.ReorderEffect(Target, Index, Spec, index, ParentPackageId);
     }
 
+    /// <summary>Move an effect into or out of a package at an insertion point.</summary>
     public void MoveToContainer(Guid? packageId, int insertion)
     {
         if (CanEdit) Owner.MoveEffect(Target, ParentPackageId, Index, Spec, packageId, insertion);
@@ -91,12 +93,14 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    /// <summary>Notify bound controls and all parameter rows of editor changes.</summary>
     protected void Changed()
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
         foreach (var parameter in Parameters) parameter.Refresh();
     }
 
+    /// <summary>Publish a replacement only while this editor still targets the active effect.</summary>
     protected void Commit(EffectSpec? replacement)
     {
         if (CanEdit) Owner.ChangeEffect(Target, Index, Spec, replacement, ParentPackageId);
@@ -104,6 +108,7 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
 
     internal double Read(Func<EffectSpec, float> read) => read(Current);
 
+    /// <summary>Preview a parameter during a drag or commit it immediately otherwise.</summary>
     internal void Set(Func<EffectSpec, float, EffectSpec> change, float value)
     {
         if (!CanEdit) return;
@@ -124,6 +129,7 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
         if (CanEdit) _preview = Spec;
     }
 
+    /// <summary>Discard a preview and restore the committed audio graph.</summary>
     public virtual void CancelAdjustment()
     {
         if (_preview is null) return;
@@ -132,6 +138,7 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
         Changed();
     }
 
+    /// <summary>Commit the final preview once, or restore audio if the target changed.</summary>
     public void EndAdjustment()
     {
         var next = _preview;
@@ -144,6 +151,7 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
         Changed();
     }
 
+    /// <summary>Remember a new immutable revision without losing this editor's UI state.</summary>
     public virtual void Refresh(EffectSpec spec)
     {
         _versions.Add(spec);

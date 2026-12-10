@@ -11,6 +11,7 @@ public sealed partial class MainViewModel
     public void Undo() => RestoreHistory(false);
     public void Redo() => RestoreHistory(true);
 
+    /// <summary>Prepare the target history snapshot before committing undo or redo.</summary>
     private void RestoreHistory(bool redo)
     {
         if (!CanEdit || (redo ? _session.RedoProject : _session.UndoProject) is not { } project) return;
@@ -25,6 +26,7 @@ public sealed partial class MainViewModel
         finally { _pendingEditPlan = null; }
     }
 
+    /// <summary>Decode and prepare all assets at a new rate before publishing the edit.</summary>
     public async Task ChangeSampleRateAsync(int rate)
     {
         if (!CanEdit || rate == Project.SampleRate) return;
@@ -33,8 +35,11 @@ public sealed partial class MainViewModel
             ProjectSampleRate.Validate(rate);
             _transport.Pause();
             _outputPeak = 0;
+
             var format = new PcmFormat(rate, 2);
             var staged = new Dictionary<Guid, AudioBuffer>();
+
+            // Reuse already decoded variants where possible, otherwise decode off the UI thread.
             foreach (var asset in Project.Assets)
             {
                 var buffer = _library.TryGet(asset.Id, format, out var cached) ? cached! :
@@ -42,7 +47,9 @@ public sealed partial class MainViewModel
                 if (buffer.Format != format) throw new InvalidDataException("Decoded audio does not match the requested sample rate.");
                 staged.Add(asset.Id, buffer);
             }
+
             var next = ProjectSampleRate.Change(Project, rate, staged.ToDictionary(p => p.Key, p => p.Value.FrameCount));
+
             // Stage decoding, validation, and normalization before publishing either
             // metadata or cache variants. Failure leaves the old session playable.
             RefreshPluginAvailability();
@@ -55,6 +62,7 @@ public sealed partial class MainViewModel
         });
     }
 
+    /// <summary>Copy source media into project-owned storage, then import it as a clip.</summary>
     public async Task ImportAsync(string path)
     {
         if (!CanEdit) return;
@@ -70,6 +78,7 @@ public sealed partial class MainViewModel
         });
     }
 
+    /// <summary>Decode a project-owned file and add a matching asset and timeline clip.</summary>
     private async Task ImportCoreAsync(string path, Guid track, long at, string? name = null)
     {
         var id = Guid.NewGuid();
@@ -80,6 +89,7 @@ public sealed partial class MainViewModel
             new AudioAsset(id, path, buffer.FrameCount), name ?? Path.GetFileNameWithoutExtension(path), track, at));
     }
 
+    /// <summary>Reset playback, inspector, and media cache to a blank project.</summary>
     public void New()
     {
         if (!CanEdit) return;
@@ -92,6 +102,7 @@ public sealed partial class MainViewModel
         Notify();
     }
 
+    /// <summary>Stage project load, decoding, and preparation before replacing the session.</summary>
     public async Task OpenAsync(string path)
     {
         if (!CanEdit) return;
@@ -99,6 +110,7 @@ public sealed partial class MainViewModel
         {
             _transport.Pause();
             var project = await _store.LoadAsync(path);
+
             // Stage all decoding first. A failed open leaves the current project playable.
             var staged = new List<(AudioAsset Asset, AudioBuffer Buffer)>();
             foreach (var asset in project.Assets)
@@ -107,11 +119,14 @@ public sealed partial class MainViewModel
                 if (buffer.FrameCount != asset.FrameCount) throw new InvalidDataException("Project media length has changed.");
                 staged.Add((asset, buffer));
             }
+
             RefreshPluginAvailability();
             var prepared = _pluginAudio.Prepare(project, id => staged.First(s => s.Asset.Id == id).Buffer);
+
             _transport.Stop();
             Inspector.Reset();
             _library.Clear();
+            
             foreach (var item in staged) _library.Add(item.Asset.Id, item.Buffer);
             _projectPath = path;
             _pendingEditPlan = _preparedPlan = prepared;
@@ -121,6 +136,7 @@ public sealed partial class MainViewModel
         });
     }
 
+    /// <summary>Persist the current project and mark its snapshot as saved.</summary>
     public async Task SaveAsync(string? path = null)
     {
         if (!CanEdit) return;
@@ -135,6 +151,7 @@ public sealed partial class MainViewModel
         });
     }
 
+    /// <summary>Render an independent offline graph so exporting does not change playback state.</summary>
     public async Task ExportAsync(string path, AudioFileFormat fileFormat = AudioFileFormat.Wav)
     {
         if (!CanEdit) return;

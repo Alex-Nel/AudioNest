@@ -28,6 +28,7 @@ public sealed class EffectParameterValue : TextBox
     private bool _committing;
     protected override Type StyleKeyOverride => typeof(TextBox);
 
+    /// <summary>Bind editable numeric text to the current parameter revision.</summary>
     public EffectParameterValue()
     {
         Classes.Add("effectValue");
@@ -36,10 +37,13 @@ public sealed class EffectParameterValue : TextBox
         AttachedToVisualTree += (_, _) => Bind();
         DetachedFromVisualTree += (_, _) => { Unbind(); _editing = false; };
     }
+
     private void Unbind()
     {
         if (_parameter is not null) _parameter.PropertyChanged -= OnParameterChanged;
     }
+
+    /// <summary>Abandon an old typed value when the bound parameter changes.</summary>
     private void Bind()
     {
         Unbind();
@@ -47,12 +51,15 @@ public sealed class EffectParameterValue : TextBox
         if (_parameter is not null) _parameter.PropertyChanged += OnParameterChanged;
         Cancel();
     }
+
     private void OnParameterChanged(object? sender, PropertyChangedEventArgs e)
     {
         // Abandon typed input if its effect revision changed elsewhere; never overwrite a newer edit.
         if (_committing) return;
         if (!_editing || _parameter?.CanEdit != true || !ReferenceEquals(_revision, _parameter.EditRevision)) Cancel();
     }
+
+    /// <summary>Start exact-value entry with all digits selected for replacement.</summary>
     private void Begin()
     {
         if (_editing || _parameter?.CanEdit != true) return;
@@ -62,12 +69,14 @@ public sealed class EffectParameterValue : TextBox
         Classes.Remove("invalid");
         SelectAll();
     }
+
     protected override void OnGotFocus(GotFocusEventArgs e)
     {
         base.OnGotFocus(e);
         Begin();
         Dispatcher.UIThread.Post(() => { if (_editing && IsFocused) SelectAll(); });
     }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         var starting = !_editing;
@@ -75,12 +84,14 @@ public sealed class EffectParameterValue : TextBox
         base.OnPointerPressed(e);
         if (starting) Dispatcher.UIThread.Post(() => { if (_editing && IsFocused) SelectAll(); });
     }
+
     protected override void OnTextInput(TextInputEventArgs e)
     {
         Begin();
         Classes.Remove("invalid");
         base.OnTextInput(e);
     }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (e.Key == Key.Escape) { Cancel(); e.Handled = true; return; }
@@ -89,17 +100,22 @@ public sealed class EffectParameterValue : TextBox
         if ((e.Key is Key.V or Key.X) && (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0) Begin();
         base.OnKeyDown(e);
     }
+
     protected override void OnLostFocus(Avalonia.Interactivity.RoutedEventArgs e)
     {
         Commit();
         Cancel();
         base.OnLostFocus(e);
     }
+
+    /// <summary>Parse local or invariant digits, clamp, and apply a single exact edit.</summary>
     private void Commit()
     {
         if (!_editing || _parameter?.CanEdit != true || !ReferenceEquals(_revision, _parameter.EditRevision)) { Cancel(); return; }
         if (Text == _initialText) { Cancel(); return; }
+
         const NumberStyles style = NumberStyles.Float;
+
         // Accept local decimal conventions and invariant numbers, but never units or non-finite values.
         if (!(double.TryParse(Text, style, CultureInfo.CurrentCulture, out var value) ||
             double.TryParse(Text, style, CultureInfo.InvariantCulture, out value)) || !double.IsFinite(value))
@@ -108,10 +124,13 @@ public sealed class EffectParameterValue : TextBox
             ToolTip.SetTip(this, $"Enter a number from {_parameter.EditMinimum:0.########} to {_parameter.EditMaximum:0.########}.");
             return;
         }
+
         _committing = true;
         try { _parameter.SetExactValue(Math.Clamp(value, _parameter.EditMinimum, _parameter.EditMaximum)); }
         finally { _committing = false; Cancel(); }
     }
+    
+    /// <summary>Restore the formatted value after cancel, stale revision, or commit.</summary>
     private void Cancel()
     {
         _editing = false;

@@ -12,6 +12,8 @@ public sealed class TimelineRulerControl : Control
     private MainViewModel? _vm;
     private bool _scrubbing;
     private Rect _viewport;
+
+    /// <summary>Bind viewport and clock redraws to the visible ruler.</summary>
     public TimelineRulerControl()
     {
         Focusable = true;
@@ -22,12 +24,16 @@ public sealed class TimelineRulerControl : Control
         DetachedFromVisualTree += (_, _) => Unbind();
         EffectiveViewportChanged += (_, e) => { _viewport = e.EffectiveViewport; Refresh(); };
     }
+
+    /// <summary>Detach event handlers when the ruler leaves the visual tree.</summary>
     private void Unbind()
     {
         if (_vm is null) return;
         _vm.TimelineChanged -= Refresh;
         _vm.ClockChanged -= Refresh;
     }
+
+    /// <summary>Rebind ruler updates to the current timeline view model.</summary>
     private void Bind()
     {
         Unbind();
@@ -35,7 +41,10 @@ public sealed class TimelineRulerControl : Control
         if (_vm is not null) { _vm.TimelineChanged += Refresh; _vm.ClockChanged += Refresh; }
         Refresh();
     }
+
     private void Refresh() => InvalidateVisual();
+
+    /// <summary>Choose a readable 1/2/5 tick interval for the current zoom level.</summary>
     internal static double TickStep(double pixelsPerSecond)
     {
         var ideal = 64 / pixelsPerSecond;
@@ -43,6 +52,8 @@ public sealed class TimelineRulerControl : Control
         var fraction = ideal / magnitude;
         return (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * magnitude;
     }
+
+    /// <summary>Draw visible time ticks and the current playhead.</summary>
     public override void Render(DrawingContext context)
     {
         base.Render(context);
@@ -50,6 +61,7 @@ public sealed class TimelineRulerControl : Control
         var palette = TimelinePalette.For(_vm);
         context.FillRectangle(palette.Alternate, new Rect(Bounds.Size));
         var visible = _viewport.Width > 0 ? _viewport : new Rect(Bounds.Size);
+
         var step = TickStep(_vm.PixelsPerSecond);
         var first = Math.Floor(visible.Left / _vm.PixelsPerSecond / step) * step;
         for (var second = first; second <= visible.Right / _vm.PixelsPerSecond; second += step)
@@ -59,15 +71,20 @@ public sealed class TimelineRulerControl : Control
             TimelineControl.Text(context, second.ToString("0.###", CultureInfo.CurrentCulture) + " s",
                 new Point(x + 5, 5), palette.Muted, 11);
         }
+
         var cursor = (double)_vm.Position / _vm.Project.SampleRate * _vm.PixelsPerSecond;
         context.FillRectangle(palette.Accent, new Rect(cursor - 3, 0, 6, Bounds.Height));
         context.DrawLine(new Pen(palette.Grid, 1), new Point(0, Bounds.Height - 1), new Point(Bounds.Width, Bounds.Height - 1));
     }
+
+    /// <summary>Translate a ruler pixel into a frame for the view model's seek policy.</summary>
     private void Seek(Point point)
     {
         if (_vm is null) return;
         _vm.SeekFromRuler(Math.Max(0, (long)Math.Round(point.X / _vm.PixelsPerSecond * _vm.Project.SampleRate)));
     }
+
+    /// <summary>Begin captured playhead scrubbing on a left-button press.</summary>
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
@@ -78,11 +95,15 @@ public sealed class TimelineRulerControl : Control
         e.Pointer.Capture(this);
         e.Handled = true;
     }
+
+    /// <summary>Continue seeking only while the ruler owns pointer capture.</summary>
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
         if (_scrubbing && e.Pointer.Captured == this) { Seek(e.GetPosition(this)); e.Handled = true; }
     }
+
+    /// <summary>Finish a scrub at the release position and relinquish capture.</summary>
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
@@ -92,6 +113,7 @@ public sealed class TimelineRulerControl : Control
         e.Pointer.Capture(null);
         e.Handled = true;
     }
+    
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);

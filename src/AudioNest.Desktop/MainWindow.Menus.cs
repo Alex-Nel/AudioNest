@@ -21,6 +21,7 @@ public partial class MainWindow
         bool Clip() => _vm.HasSelectedClip;
         bool Track() => _vm.HasSelectedTrack;
 
+        // Populate Avalonia and native menu trees together using shared commands.
         (MenuItem Item, NativeMenu Native) Section(string header)
         {
             var item = new MenuItem { Header = header };
@@ -30,26 +31,30 @@ public partial class MainWindow
             native.Items.Add(new NativeMenuItem { Header = header, Menu = submenu });
             return (item, submenu);
         }
-        void Item((MenuItem Item, NativeMenu Native) section, string header, Action action,
-            Func<bool>? enabled = null, string? shortcut = null, Func<bool>? check = null)
+
+        void Item((MenuItem Item, NativeMenu Native) section, string header, Action action, Func<bool>? enabled = null, string? shortcut = null, Func<bool>? check = null)
         {
             var command = new UiCommand(action, enabled);
             _menuCommands.Add(command);
             var gesture = shortcut is null ? null : KeyGesture.Parse(shortcut);
             var item = new MenuItem { Header = header, Command = command, InputGesture = gesture };
             var nativeItem = new NativeMenuItem { Header = header, Command = command, Gesture = gesture };
+
             if (check is not null)
             {
                 item.ToggleType = MenuItemToggleType.CheckBox;
                 nativeItem.ToggleType = NativeMenuItemToggleType.CheckBox;
                 _menuChecks.Add((item, nativeItem, check));
             }
+
             section.Item.Items.Add(item);
             section.Native.Items.Add(nativeItem);
         }
+
         void AsyncItem((MenuItem Item, NativeMenu Native) section, string header, Func<Task> action,
             Func<bool>? enabled = null, string? shortcut = null) =>
             Item(section, header, () => RunMenuAsync(action), enabled, shortcut);
+
         void Separate((MenuItem Item, NativeMenu Native) section)
         {
             section.Item.Items.Add(new Separator());
@@ -123,9 +128,12 @@ public partial class MainWindow
         if (OperatingSystem.IsMacOS()) NativeMenu.SetMenu(this, native);
         RefreshMenus();
     }
+
+    /// <summary>Hide the in-window menu only after the native menu has exported.</summary>
     private void UpdateMenuExport() => EditorMenuBar.IsVisible =
         !OperatingSystem.IsMacOS() || !NativeMenu.GetIsNativeMenuExported(this);
 
+    /// <summary>Refresh command availability and check marks for both menu implementations.</summary>
     private void RefreshMenus()
     {
         RefreshPluginMenu();
@@ -134,16 +142,19 @@ public partial class MainWindow
         foreach (var command in _pluginMenuCommands) command.Refresh();
         foreach (var (item, native, check) in _menuChecks) item.IsChecked = native.IsChecked = check();
     }
+    /// <summary>Rebuild plugin choices only when the enabled registry changes.</summary>
     private void RefreshPluginMenu()
     {
         if (_pluginMenu is null || _nativePluginMenu is null) return;
         var plugins = _vm.Plugins.EnabledEffects.ToArray();
         var stamp = $"{_vm.Plugins.Revision}:" + string.Join("|", plugins.Select(p => p.Key));
         if (_pluginMenuStamp == stamp) return;
+
         _pluginMenuStamp = stamp;
         _pluginMenu.Items.Clear();
         _nativePluginMenu.Items.Clear();
         _pluginMenuCommands.Clear();
+
         foreach (var plugin in plugins)
         {
             var command = new UiCommand(() => _vm.AddPlugin(plugin), () => _vm.HasEffectTarget && plugin.Available);
@@ -152,17 +163,22 @@ public partial class MainWindow
             _pluginMenu.Items.Add(new MenuItem { Header = name, Command = command });
             _nativePluginMenu.Items.Add(new NativeMenuItem { Header = name, Command = command });
         }
+
         if (plugins.Length == 0)
         {
             _pluginMenu.Items.Add(new MenuItem { Header = "No enabled plugins", IsEnabled = false });
             _nativePluginMenu.Items.Add(new NativeMenuItem { Header = "No enabled plugins", IsEnabled = false });
         }
     }
+
+    /// <summary>Report asynchronous menu errors through the main status area.</summary>
     private async void RunMenuAsync(Func<Task> action)
     {
         try { await action(); }
         catch (Exception ex) { _vm.ReportError(ex); }
     }
+    
+    /// <summary>Prompt for a new clock rate and delegate conversion to the view model.</summary>
     private async Task ChangeSampleRateAsync()
     {
         if (!_vm.CanEdit) return;
