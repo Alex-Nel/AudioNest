@@ -26,6 +26,7 @@ public sealed class AudioTests
     }
 
     [Fact]
+    [Trait("Category", "AudioAllocation")]
     public void RenderUsesPreparedScratchWithoutManagedAllocations()
     {
         var plan = new RenderPlan(TestProjects.Create(3000), _ => TestProjects.Buffer(3000));

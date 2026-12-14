@@ -1,0 +1,9 @@
+<RunSettings>
+  <RunConfiguration>
+    <EnvironmentVariables>
+      <!-- Testhost only: dotnet/runtime#134724 can overcount during background GC.
+           Do not apply this setting to the application or the functional test process. -->
+      <DOTNET_gcConcurrent>0</DOTNET_gcConcurrent>
+    </EnvironmentVariables>
+  </RunConfiguration>
+</RunSettings>

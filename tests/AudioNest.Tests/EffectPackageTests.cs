@@ -61,6 +61,7 @@ public sealed class EffectPackageTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "AudioAllocation")]
     public void DspUsesFlattenedOrderAcrossGroupBoundariesAndPackageBypassPreservesChildFlags(bool track)
     {
         var group = EffectPackages.Apply(Definition(new EffectSpec(EffectKind.Gain, 2),

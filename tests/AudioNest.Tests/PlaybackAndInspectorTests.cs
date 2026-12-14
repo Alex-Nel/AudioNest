@@ -36,6 +36,7 @@ public sealed class PlaybackAndInspectorTests
     private static void Close(Window window, MainViewModel vm) { vm.New(); window.Close(); Layout(); }
 
     [Fact]
+    [Trait("Category", "AudioAllocation")]
     public void LivePlanHandoffKeepsDeviceAndClockAndDoesNotAllocateInCallback()
     {
         using var backend = new FakeBackend();

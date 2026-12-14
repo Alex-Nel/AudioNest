@@ -64,6 +64,7 @@ public sealed class PluginTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "AudioAllocation")]
     public void OrderedChainsCachePreparedAudioWithoutModifyingSourcesAndSeekDeterministically(bool track)
     {
         var renderer = new GainRenderer();

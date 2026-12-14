@@ -232,6 +232,7 @@ public sealed class NoiseAndAmplifierTests
     }
 
     [Fact]
+    [Trait("Category", "AudioAllocation")]
     public void LivePlanSwapPreservesNoiseFilterStateWithoutCallbackAllocation()
     {
         using var backend = new FakeBackend();

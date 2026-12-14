@@ -29,6 +29,9 @@ try {
     $env:AUDIONEST_VST_FIXTURES = $fixtures
     if ($Scanner) { $env:AUDIONEST_PLUGIN_SCANNER = (Resolve-Path $Scanner).Path }
     Run "dotnet" @("test", "$repository/AudioNest.sln", "-c", "Release", "--no-build",
+        "--filter", "Category!=AudioAllocation", "--logger", "console;verbosity=minimal")
+    Run "dotnet" @("test", "$repository/AudioNest.sln", "-c", "Release", "--no-build",
+        "--filter", "Category=AudioAllocation", "--settings", "$repository/tests/AudioNest.Tests/Allocation.runsettings",
         "--logger", "console;verbosity=minimal")
     Run "dotnet" @("publish", "$repository/tests/AudioNest.PluginSmoke/AudioNest.PluginSmoke.csproj",
         "-c", "Release", "-r", "win-x64", "-p:PublishAot=true", "-o", "$fixtures/smoke")
