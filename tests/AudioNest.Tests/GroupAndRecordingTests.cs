@@ -215,6 +215,7 @@ public sealed class GroupAndRecordingTests
     }
 
     [Fact]
+    [Trait("Category", "AudioAllocation")]
     public void RecordingEnvelopeAppendDoesNotAllocateAndSnapshotIsIndependent()
     {
         var preview = new RecordingPreview(new PcmFormat(48000, 1));

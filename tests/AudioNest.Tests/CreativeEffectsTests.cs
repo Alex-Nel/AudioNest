@@ -132,6 +132,7 @@ public sealed class CreativeEffectsTests
     [Theory]
     [InlineData(EffectKind.Echo)]
     [InlineData(EffectKind.Reverb)]
+    [Trait("Category", "AudioAllocation")]
     public void DelayStateCopiesAndSilenceAdvanceMatchContinuousProcessingWithoutAllocating(EffectKind kind)
     {
         var spec = Short(kind);
@@ -309,6 +310,7 @@ public sealed class CreativeEffectsTests
     [InlineData(EffectKind.Echo)]
     [InlineData(EffectKind.Reverb)]
     [InlineData(EffectKind.Distortion)]
+    [Trait("Category", "AudioAllocation")]
     public void BypassAndLiveGraphHandoffPreserveExpectedAudio(EffectKind kind)
     {
         using var diagnostics = AudioAllocationDiagnostics.Create(kind);

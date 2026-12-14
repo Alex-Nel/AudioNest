@@ -130,7 +130,8 @@ Stacked-track cases measure equal clear top/bottom gaps in both themes and
 selection states at multiple row heights, plus top-edge and bottom-gap hit testing.
 
 ```sh
-dotnet test AudioNest.sln -c Release
+dotnet test AudioNest.sln -c Release --filter "Category!=AudioAllocation"
+dotnet test AudioNest.sln -c Release --filter "Category=AudioAllocation" --settings tests/AudioNest.Tests/Allocation.runsettings
 ```
 
 The suite uses a fake hardware backend for transport and recording tests and
@@ -138,9 +139,13 @@ Avalonia Headless for desktop workflows. `NativeCodec` tests exercise actual
 SoundFlow WAV decoding/resampling and all five export/import round trips without
 starting a playback or capture device.
 Test working media is isolated in per-test temporary directories.
+Both commands together run the entire suite. Exact allocation budgets run in a
+separate testhost to avoid a known background-GC counter bug; the application and
+remaining tests retain default GC behavior. See [ALLOCATION_TESTS.md](ALLOCATION_TESTS.md).
 
 ```sh
-dotnet test AudioNest.sln -c Release --filter "Category!=NativeCodec"
+dotnet test AudioNest.sln -c Release --filter "Category!=NativeCodec&Category!=AudioAllocation"
+dotnet test AudioNest.sln -c Release --filter "Category=AudioAllocation" --settings tests/AudioNest.Tests/Allocation.runsettings
 ```
 
 Use the filter only for environments that cannot load native dependencies; it
@@ -180,9 +185,14 @@ device. Run these checks independently with:
 dotnet test tests/AudioNest.Tests -c Release --filter Category=PluginCompatibility
 ```
 
-The checks run in the full suite on every platform and as a separate diagnostic
-step before each configuration's full suite; a focused failure does not suppress
-full-suite diagnostics. No previously failing tests are filtered out or newly skipped.
+The checks run in the functional suite on every platform and as a separate diagnostic
+step before each configuration's tests; a focused failure does not suppress those tests.
+Each configuration runs complementary `Category!=AudioAllocation` and
+`Category=AudioAllocation` partitions. All existing cases run, and either partition
+failing fails the job; no case is omitted or newly skipped. Only the allocation
+partition uses `Allocation.runsettings` to disable concurrent/background GC in its
+testhost. Both partitions retain normal JIT/tiering settings. Reports are
+`tests.trx` (functional) and `allocation-tests.trx` (budgets).
 
 Each job verifies the native host/.NET architecture and retains build, test, and
 compatibility logs plus TRX files under `artifacts/ci/<rid>/<configuration>/`,
@@ -203,23 +213,26 @@ Cross-builds on Windows cannot replace executing the suite on Apple Silicon.
 #### Diagnosing callback allocations
 
 Do not add an allocation allowance, disable a platform, or warm away a failure
-before identifying it. The normal creative-effects handoff test still requires
-zero allocated bytes on its originally measured callback.
+before identifying it. All original zero-byte assertions remain. The investigation
+and testhost-only counter workaround are documented in
+[ALLOCATION_TESTS.md](ALLOCATION_TESTS.md), including upstream sources and limitations.
 
-Linux CI collects extra evidence after a Release test failure. To request it even
-when the suite passes, use **Actions → build-and-test → Run workflow** and enable
-`audio_allocations`. There are still only four platform jobs. The Linux artifact
-`ci-linux-x64` gains `Release/allocations/` containing:
+CI now collects evidence on **any platform** after either Debug or Release tests
+fail. A manual workflow run with `audio_allocations` enabled adds Release capture
+on all four platform jobs, even on a pass. The corresponding `ci-<rid>` artifact
+gains `<configuration>/allocations/` containing:
 
-- Three fresh-process focused runs without tracing.
-- A traced focused run and a traced full-suite run (to retain suite-order/tiering
-  context), with `.nettrace` files for both the CLI and actual testhost.
-- A focused run with tiered compilation disabled as a comparison, **not** a fix.
-- CSV files recording bytes for the original callback, seven subsequent callbacks
-  that each adopt a freshly prepared graph, eight state-copy-only calls, and eight
-  render-only calls. Preparation, reference rendering, assertions, diagnostic
-  events, formatting, and file I/O are outside the measured byte-count windows.
-  Fresh handoffs also check their samples against an independent stateful renderer.
+- A package-free empty/positive-allocation/background-pressure counter probe,
+  run with default GC and with concurrent GC disabled. Both exit codes are retained.
+- Three fresh-process focused runs, traced focused/unpartitioned full-suite runs,
+  and focused nonconcurrent-GC and no-tiering comparisons.
+- CSV files for the original handoff, seven fresh handoffs, separate copy/render
+  windows, and original/repeated prepared-render batches. Both historically failing
+  test methods are included. Environment sidecars identify the **actual testhost**
+  runtime, OS, architecture, GC mode, and tiering switches.
+- Measurement events in `.nettrace` files for correlation with sampled GC stacks.
+  Preparation, assertions, events, formatting, and I/O stay outside byte-count
+  windows; sample comparisons remain in place.
 
 For a local focused run (PowerShell example; use the native RID for the host):
 
@@ -236,15 +249,12 @@ and inspect allocation stacks on the same event thread under `AudioTransport`,
 `RenderPlan`, or the effect processor. The event markers themselves can allocate
 **outside** the byte-count window; do not attribute marker/logging stacks to audio.
 
-The counters are exact for the measured thread; the trace's GC allocation events
-are **sampled** and may miss a small allocation such as 2,480 bytes. Tracing and
-probe code can change runtime behavior. A missing stack, a passing rerun, or a
-zero-allocation standalone run is not proof of a fix. First-only bytes suggest
-initialization but need stack attribution or a narrower reproduction; repeatable
-copy/render bytes identify which path needs investigation. If sampling misses
-the source, use an allocation-recording profiler or a targeted reproduction
-rather than declaring the callback allocation-free. Preserve the baseline full
-suite failure: diagnostic reruns never replace it with a pass.
+Counter deltas are not guaranteed to represent objects: the affected runtime's
+background-GC bookkeeping can produce phantom bytes even in spin-only windows.
+GC trace events are also **sampled** and can miss small real allocations. A missing
+stack or passing rerun is not proof. Keep default-GC evidence separate from the
+deterministic budget gate and preserve failed baseline results; diagnostic reruns
+never turn the original failure into a pass.
 
 Original icon files are copied into the test output's `test-assets/` directory
 for embedded-resource hash checks. Tests must not infer repository paths from a

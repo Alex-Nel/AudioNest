@@ -48,7 +48,8 @@ Requires the **.NET 10 SDK**. Run from the repository root:
 ```sh
 dotnet restore AudioNest.sln
 dotnet build AudioNest.sln -c Release
-dotnet test AudioNest.sln -c Release
+dotnet test AudioNest.sln -c Release --filter "Category!=AudioAllocation"
+dotnet test AudioNest.sln -c Release --filter "Category=AudioAllocation" --settings tests/AudioNest.Tests/Allocation.runsettings
 ```
 
 Tests cover editing/history, effects/mixing, rendering, transport, persistence,

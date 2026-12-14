@@ -272,6 +272,7 @@ public sealed class InspectorEffectOrderTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Category", "AudioAllocation")]
     public async Task ReorderingChangesPlaybackAndWaveOutputWithoutStoppingOrReopeningTheDevice(bool track)
     {
         using var directory = new TempDirectory();

@@ -153,8 +153,10 @@ public sealed class DynamicsTests
     [InlineData(EffectKind.Reverb)]
     [InlineData(EffectKind.Echo)]
     [InlineData(EffectKind.Distortion)]
+    [Trait("Category", "AudioAllocation")]
     public void PreparedDynamicsDoNotAllocateInAudioCallback(EffectKind kind)
     {
+        using var diagnostics = AudioAllocationDiagnostics.Create(kind, "prepared-render");
         var project = TestProjects.Create(10000);
         project = project with { Tracks = [project.Tracks[0] with { Effects = [BuiltInEffects.Create(kind)] }] };
         var buffer = TestProjects.Buffer(10000);
@@ -165,12 +167,31 @@ public sealed class DynamicsTests
         for (var i = 0; i < 128; i++) plan.Render(i * 64, block);
         plan.Reset();
         plan.Render(0, block);
+        diagnostics?.Begin("prepared-batch-first", 0);
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 1; i < 50; i++) plan.Render(i * 64, block);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        var after = GC.GetAllocatedBytesForCurrentThread();
+        diagnostics?.Record("prepared-batch-first", 0, before, after);
+        if (diagnostics is not null)
+        {
+            var expected = block.ToArray();
+            for (var batch = 1; batch < 8; batch++)
+            {
+                plan.Reset();
+                plan.Render(0, block);
+                diagnostics.Begin("prepared-batch-repeat", batch);
+                var batchBefore = GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 1; i < 50; i++) plan.Render(i * 64, block);
+                var batchAfter = GC.GetAllocatedBytesForCurrentThread();
+                diagnostics.Record("prepared-batch-repeat", batch, batchBefore, batchAfter);
+                Assert.Equal(expected, block);
+            }
+        }
+        Assert.Equal(before, after);
     }
 
     [Fact]
+    [Trait("Category", "AudioAllocation")]
     public void LiveHandoffPreservesUnchangedLimiterEnvelopeWithoutCallbackAllocation()
     {
         using var backend = new FakeBackend();

@@ -41,6 +41,7 @@ public sealed class UiRefinementTests
     }
 
     [Fact]
+    [Trait("Category", "AudioAllocation")]
     public void PeakHandoffMeasuresActualSamplesAccumulatesAndClearsWithoutAllocation()
     {
         var meter = new AudioPeakMeter();
