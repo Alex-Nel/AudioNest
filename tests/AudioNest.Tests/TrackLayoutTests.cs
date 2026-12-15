@@ -220,11 +220,10 @@ public sealed class TrackLayoutTests
     {
         public int Calls;
         public bool Fail;
-        public float[] Render(PluginSpec specification, float[] input, int sampleRate)
+        public void Process(PluginSpec specification, IPluginAudioStream audio)
         {
             Calls++;
             if (Fail) throw new InvalidDataException("Layout preparation failed");
-            return input.ToArray();
         }
     }
 

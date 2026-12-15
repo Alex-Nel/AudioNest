@@ -27,23 +27,32 @@ public sealed class ProjectSession
     public AudioProject? RedoProject => _redo.TryPeek(out var item) ? item.Project : null;
     public event Action? Changed;
 
+    // A single optional coordinator participates before mutations, never as a
+    // fallible Changed observer. A saved-state notification has no audio work.
+    internal Action<AudioProject>? BeforeChange { get; set; }
+    internal long Revision { get; private set; }
+
     /// <summary>Validate and commit an edit as one undoable history entry.</summary>
     public void Apply(string label, Func<AudioProject, AudioProject> edit)
+        => Apply(label, edit(Project), BeforeChange);
+
+    internal void Apply(string label, AudioProject next, Action<AudioProject>? publish)
     {
-        var next = edit(Project);
         if (next == Project)
             return;
 
         // Do not touch either history stack until validation succeeds.
         next.Validate();
+        publish?.Invoke(next);
         _undo.Add((label, Project));
 
         // Drop the oldest entry when history is full; a new edit invalidates redo.
         if (_undo.Count > HistoryLimit)
             _undo.RemoveAt(0);
-            
+
         _redo.Clear();
         Project = next;
+        Revision++;
         Changed?.Invoke();
     }
 
@@ -52,26 +61,35 @@ public sealed class ProjectSession
     {
         if (!CanUndo) return;
         var item = _undo[^1];
+        BeforeChange?.Invoke(item.Project);
         _undo.RemoveAt(_undo.Count - 1);
         _redo.Push((item.Label, Project));
         Project = item.Project;
+        Revision++;
         Changed?.Invoke();
     }
 
     /// <summary>Reapply the last undone snapshot and make the current one undoable.</summary>
     public void Redo()
     {
-        if (!_redo.TryPop(out var item)) return;
+        if (!_redo.TryPeek(out var item)) return;
+        BeforeChange?.Invoke(item.Project);
+        _redo.Pop();
         _undo.Add((item.Label, Project));
         Project = item.Project;
+        Revision++;
         Changed?.Invoke();
     }
 
     /// <summary>Replace the session with a validated project and reset saved state and history.</summary>
-    public void Open(AudioProject project)
+    public void Open(AudioProject project) => Open(project, BeforeChange);
+
+    internal void Open(AudioProject project, Action<AudioProject>? publish)
     {
         project.Validate();
+        publish?.Invoke(project);
         Project = _saved = project;
+        Revision++;
         _undo.Clear();
         _redo.Clear();
         Changed?.Invoke();

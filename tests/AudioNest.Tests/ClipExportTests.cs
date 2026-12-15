@@ -22,11 +22,11 @@ public sealed class ClipExportTests
     {
         public bool Fail;
         public int Calls;
-        public float[] Render(PluginSpec specification, float[] input, int sampleRate)
+        public void Process(PluginSpec specification, IPluginAudioStream audio)
         {
             Calls++;
             if (Fail) throw new InvalidDataException("Export plugin failure");
-            return input.Select(s => s * 2).ToArray();
+            audio.Transform(block => { foreach (ref var sample in block) sample *= 2; });
         }
     }
 
@@ -62,6 +62,26 @@ public sealed class ClipExportTests
     }
     private static short Pcm(float sample) => (short)Math.Round(Math.Clamp(sample, -1, 1) * short.MaxValue);
     private static void Layout() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DetachedClipExportDoesNotEvictUnrelatedPlaybackBakes(bool exportHasPlugin)
+    {
+        var renderer = new Renderer();
+        using var f = new Fixture(renderer);
+        var plugin = new EffectSpec(EffectKind.Plugin, 0, Plugin: new(PluginTechnology.Vst3, "gain", "Gain", "Tests", ""));
+        var project = TestProjects.Create(10);
+        var track = project.Tracks[0];
+        var clip = track.Clips[0] with { Effects = exportHasPlugin ? [plugin] : [] };
+        var other = clip with { Id = Guid.NewGuid(), Start = 10, Effects = [plugin] };
+        f.Open(project with { Tracks = [track with { Clips = [clip, other] }] }, TestProjects.Buffer());
+        var calls = renderer.Calls;
+        await f.Vm.ExportClipAsync(clip.Id, f.Output);
+        Assert.True(File.Exists(f.Output), f.Vm.Status);
+        f.Vm.PreviewTrackMix(track.Id, null, 0.25);
+        Assert.Equal(calls, renderer.Calls);
+    }
 
     [Fact]
     public void SnapshotContainsOnlyTrimmedClipAtZeroAndRetainsProcessingWithoutEditingProject()

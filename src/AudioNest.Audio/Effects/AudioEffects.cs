@@ -31,6 +31,8 @@ public interface IAudioEffectFactory
 /// <summary>Maps built-in effect descriptions to prepared DSP processors.</summary>
 public sealed class BuiltInEffectFactory : IAudioEffectFactory
 {
+    public static BuiltInEffectFactory Shared { get; } = new();
+
     /// <summary>Construct the requested processor outside the audio callback.</summary>
     public IAudioProcessor Create(EffectSpec description, PcmFormat format) => description.Kind switch
     {

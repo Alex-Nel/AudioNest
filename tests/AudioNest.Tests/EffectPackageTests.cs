@@ -390,10 +390,10 @@ public sealed class EffectPackageTests
     private sealed class TestPluginRenderer : IPluginAudioRenderer
     {
         public int Calls;
-        public float[] Render(PluginSpec specification, float[] input, int sampleRate)
+        public void Process(PluginSpec specification, IPluginAudioStream audio)
         {
             Calls++;
-            return input.Select(s => s * 2).ToArray();
+            audio.Transform(block => { foreach (ref var sample in block) sample *= 2; });
         }
     }
 

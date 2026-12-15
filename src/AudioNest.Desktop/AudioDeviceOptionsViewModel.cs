@@ -13,7 +13,7 @@ public sealed record AudioDeviceChoice(string? Id, string Name, bool Available =
 /// <summary>Detached device draft. Enumeration opens no playback/capture sessions; Apply is explicit.</summary>
 public sealed class AudioDeviceOptionsViewModel : INotifyPropertyChanged
 {
-    private readonly IAudioBackend _backend;
+    private readonly IAudioDeviceProvider _backend;
     private readonly AudioDeviceSettings _original;
     private readonly Func<AudioDeviceSettings, string?> _apply;
     private readonly Func<bool> _canEdit;
@@ -35,7 +35,7 @@ public sealed class AudioDeviceOptionsViewModel : INotifyPropertyChanged
         (Input.Id != _original.Input?.Id || Output.Id != _original.Output?.Id ||
          MonoInput != _original.MonoInput || MonoOutput != _original.MonoOutput);
 
-    public AudioDeviceOptionsViewModel(IAudioBackend backend, AudioDeviceSettings current,
+    public AudioDeviceOptionsViewModel(IAudioDeviceProvider backend, AudioDeviceSettings current,
         Func<AudioDeviceSettings, string?> apply, Func<bool> canEdit, string? loadError = null)
     {
         _backend = backend;

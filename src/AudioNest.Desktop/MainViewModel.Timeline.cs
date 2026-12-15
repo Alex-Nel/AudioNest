@@ -72,7 +72,7 @@ public sealed partial class MainViewModel
     {
         if (CanEdit)
         {
-            _transport.Seek(frame);
+            _engine.Transport.Seek(frame);
             Notify();
         }
     }
@@ -156,12 +156,8 @@ public sealed partial class MainViewModel
     public void Copy()
     {
         if (!HasSelectedClip) return;
-        _clipboard = ClipClipboardGroup.Capture(Project, _selected);
-        _clipboardBuffers.Clear();
-
-        // Preserve decoded audio even if the source project is later replaced.
-        foreach (var item in _clipboard.Clips) _clipboardBuffers[item.Item.Asset.Id] = _library[item.Item.Asset.Id, Format];
-        _status = $"{_clipboard.Clips.Length} clip(s) copied.";
+        _clipboard = _audioSession.Copy(_selected);
+        _status = $"{_clipboard.Count} clip(s) copied.";
         Notify();
     }
 
@@ -181,45 +177,21 @@ public sealed partial class MainViewModel
     {
         if (!CanPaste) return;
 
-        var group = _clipboard!;
         var baseIndex = destination is { } dest ? TrackIndex(dest) : 0;
 
         if (baseIndex < 0) baseIndex = Project.Tracks.Length;
 
-        var inserted = new List<Guid>();
-        var assets = new Dictionary<Guid, AudioAsset>();
-        
-        // Reuse identical project assets; otherwise assign new IDs to copied media.
-        foreach (var item in group.Clips)
+        try
         {
-            var source = item.Item.Asset;
-            if (assets.ContainsKey(source.Id)) continue;
-            var asset = Project.Assets.FirstOrDefault(a => a == source) ?? source with { Id = Guid.NewGuid() };
-            assets[source.Id] = asset;
-            _library.Add(asset.Id, _clipboardBuffers[source.Id]);
+            var inserted = _audioSession.Paste(_clipboard!, baseIndex, frame);
+            _selected.Clear();
+            _selected.UnionWith(inserted);
+            SelectedClipId = inserted[0];
+            SelectedTrackId = ProjectEdits.FindTrack(Project, inserted[0]).Id;
+            _status = "Paste clips";
+            Notify();
         }
-
-        Edit("Paste clips", p =>
-        {
-            // Create missing destination tracks before placing any clips.
-            while (p.Tracks.Length < baseIndex + group.Layouts.Length)
-                p = ProjectEdits.AddTrack(p, group.Layouts[Math.Clamp(p.Tracks.Length - baseIndex, 0, group.Layouts.Length - 1)]);
-            foreach (var item in group.Clips)
-            {
-                var asset = assets[item.Item.Asset.Id];
-                var clip = item.Item.Clip with { Id = Guid.NewGuid(), AssetId = asset.Id, Start = checked(Math.Max(0, frame) + item.Item.Clip.Start - group.Origin) };
-                inserted.Add(clip.Id);
-                p = ProjectEdits.InsertClip(p, asset, clip, p.Tracks[baseIndex + item.TrackOffset].Id);
-            }
-            return p;
-        });
-
-        // Select only clips actually published by the edit; failed edits add none.
-        _selected.Clear();
-        _selected.UnionWith(inserted.Where(id => Project.Tracks.Any(t => t.Clips.Any(c => c.Id == id))));
-        SelectedClipId = _selected.Cast<Guid?>().FirstOrDefault();
-        if (SelectedClipId is { } first) SelectedTrackId = ProjectEdits.FindTrack(Project, first).Id;
-        Notify();
+        catch (Exception ex) { ReportError(ex); }
     }
 
     public void DeleteTrack(Guid id) => Edit("Delete track", p => ProjectEdits.DeleteTrack(p, id), keepPlaying: true);

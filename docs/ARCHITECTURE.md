@@ -4,23 +4,40 @@ For a shorter file-by-file entry route, see [CODE_GUIDE.md](CODE_GUIDE.md).
 Large coordinators use responsibility-named partial files while retaining one
 owner and the existing APIs/lifetimes. Domain records have individual source files;
 render preparation and native codec/session wrappers are separated from their
-callback/device entry points. This organization does not change dependency direction.
+callback/device entry points.
 
 ## Dependency direction
 
 ```text
 Desktop (Avalonia + explicit DI composition root)
-  ├─ Application ── Domain
+  ├─ Application ── Domain + Audio
   ├─ Persistence ── Application / Domain
   ├─ Audio ──────── Domain + Hardware contracts
+  ├─ Plugins ────── Audio + Domain + PluginUI
   └─ Hardware.SoundFlow ── Hardware contracts + SoundFlow/MiniAudio/FFmpeg
 ```
 
 `Domain` and `Hardware` have no NuGet dependencies. Neither the domain nor the
 engine references Avalonia, serialization, DI, or SoundFlow. Persistence and
 hardware adapters are replaceable through `IProjectStore` and `IAudioBackend`.
-Several assemblies belong to the same conceptual layer; this is not a new
-seven-layer architecture.
+
+## Editor audio API
+
+`DesktopAudio` composes one `IAudioEngine` per editor, with a shared host-owned
+backend. The engine owns transport, recording, media, waveform lookup, device
+selection, export and the active plan. `IPluginPlanBuilder` is implemented by
+`PluginRenderCache` and injected at composition; the engine has no native plugin
+dependency. Built-in-only sessions can construct `AudioEngine` directly.
+
+Commands run on the control thread. `AudioEngineState` combines transport and
+recording snapshots with any plugin refresh failure that prevents playback.
+The command services enforce these rules even if a caller retains a reference:
+recording and finalization block playback, seeking, device changes and graph
+replacement; capture pauses playback first. A failed plugin refresh blocks Play
+until a valid graph is published. Disposal closes the services to new work.
+Command failures propagate to the caller. The desktop polls the clock, meters,
+recording preview and latest job progress; no device callback raises UI events.
+Disposing the editor releases its capture and output before the host closes the backend.
 
 ## Project state and edits
 
@@ -34,9 +51,19 @@ seven-layer architecture.
   Snapshots share unchanged records and never duplicate PCM.
 - Domain invariants are checked after edits, before saving, and on loading. Invalid
   edits leave the current graph unchanged.
-- `ProjectSession` and `AudioLibrary` are control/UI-thread-owned. Background tasks
-  decode data into staging objects; the UI publishes them after successful decode.
-  Failed project loading preserves the active project.
+- `ProjectAudioSession` coordinates control-thread-owned `ProjectSession` and
+  `AudioLibrary`. Before changing history, validate the target, prepare the
+  graph and stage the media index. Complete any fallible output release before
+  installing the graph and cursor. The index swap and history commit follow
+  synchronously. A release failure can pause playback but keeps the old graph,
+  media and history. `Changed` only notifies observers; `MarkSaved` skips audio
+  publication entirely.
+- A newer file preparation cancels its predecessor. Open, import and rate
+  changes recheck cancellation and the session revision after each awaited
+  stage. Undoing back to the same object cannot revive stale work.
+  Open decodes fresh media even if asset IDs match the old project.
+  Recording finalization yields a take with its original path, track, start and
+  format; importing it follows the same preparation path as other media.
 
 Add an edit by implementing a pure transform and invoking `Apply` once per user
 gesture. Never insert sample buffers, view objects, or device handles into project
@@ -45,9 +72,12 @@ unknown versions currently fail closed.
 
 ## Rendering and thread boundaries
 
-`RenderPlan` compiles a validated project into a prepared graph with references to
-shared PCM, private processor instances, and preallocated scratch buffers. It mixes
-bounded 1024-frame blocks:
+`RenderPlanBuilder` compiles a validated project into a `PreparedGraph` with
+bound readers, private processor instances and reusable analysis results.
+`NormalizationAnalyzer` borrows the mixer's scratch before publication.
+`RenderPlan` owns execution state and handoff. `AudioBlock` supplies common
+clip gain, mono input folding and peak measurement for built-ins and plugin
+baking. `AudioMixer` uses preallocated scratch for 1,024-frame blocks:
 
 ```text
 source region → clip volume → clip effect chain → clip stereo balance
@@ -90,8 +120,16 @@ future live native processing.
 
 The render callback performs no file access, UI calls, locks, LINQ, or managed
 allocation. It is a managed soft-real-time implementation, **not** a hard-real-time
-latency guarantee. Sample lookup, linear graph traversal, RAM decoding, and lack
-of a streaming scheduler are deliberate MVP tradeoffs.
+latency guarantee. Before state handoff or any processor runs, the transport
+reserves every nonresident source range needed for the **whole callback**,
+including all stereo blocks folded into mono. `IRealtimeAudioReader.TryReserve`
+must guarantee subsequent `TryRead` calls through `Release`. Failed reservations
+leave no pins; earlier successes are released in reverse order. RAM readers
+skip reservations. Graphs without processors may instead discard a partial mix.
+On a miss, the callback outputs silence, reports `WaitingForAudio` and preserves
+both position and processor state for retry. Offline
+`Render`, normalization and plugin baking use exact `IOfflineAudioReader.Read`
+calls with cancellation. Read errors propagate instead of becoming silent files.
 
 `AudioTransport` owns the output session and frame position. Only device callbacks
 advance playback position; UI timers merely sample `ITransportClock`. Stop/seek
@@ -280,16 +318,23 @@ Track layouts are stereo by default. Mono tracks average normalized source L/R
 before clip effects, duplicate the mono signal into the stereo render bus, then
 apply track effects and recenter the result. Saved pan is ignored for mono, and
 its pan control is disabled. Assets are never converted destructively.
-`AudioBuffer` caches both source-envelope and mono-downmix peaks, so mono
+`WaveformCache` caches both source-envelope and mono-downmix peaks, so mono
 anti-phase cancellation is reflected in the waveform as well as playback/export.
 
-`AudioBuffer` owns interleaved normalized float PCM and a 256-frame min/max cache.
-The caller transfers array ownership and must not subsequently mutate it.
+`AudioBuffer` pairs an immutable `IAudioSource` with a display-only `IWaveform`.
+The RAM implementation owns interleaved normalized float PCM and builds a
+256-frame min/max cache. The caller transfers array ownership and must not
+subsequently mutate it. Timeline drawing uses `IWaveformProvider` only.
 `AudioLibrary` keys buffers by asset ID **and PCM format**, so project history
 can reference different rates without re-decoding inside undo/redo or callbacks.
-New/Open clears those variants; the immutable session clipboard retains its own
-buffer references. Trying many rates increases retained RAM; streaming/cache
-eviction and conversion progress/cancellation remain future work.
+New/Open replaces the index. `ProjectClipboard` retains its own references;
+paste reuses an asset only if its metadata and actual buffer still match.
+Playback, pending plans and independent exports keep their sources alive until
+their last managed reference goes away. A live replacement retains the last
+rendered graph through handoff. Before adding file handles or recyclable pages,
+introduce explicit off-callback retirement after the last reader finishes.
+Trying many rates increases retained RAM; disk streaming and cache eviction
+remain [future work](DISK_STREAMING_PLAN.md).
 
 `ProjectSampleRate` performs pure clock conversion using Int128 rational arithmetic,
 rounding frame boundaries to the nearest target sample. Asset lengths come from
@@ -349,9 +394,10 @@ comparison (PCM reference, source bounds, relevant volume/pan/timing/layout, and
 preceding active descriptions, plus project duration for track analysis).
 New PCM invalidates the cache, even with the same
 asset ID. Target-only/metadata changes reuse peaks. Processor instances/scratch are
-always new, never shared with the callback. Analysis still runs on the control
-thread; progress, cancellation, and background-job orchestration remain future work.
-`MainViewModel.Edit` prepares/validates before committing history, so failed
+always new, never shared with the callback. Built-in file jobs prepare and
+analyze on a worker using a snapshot of the required sources. Interactive edits
+and native plugin preparation run synchronously on the control thread.
+`ProjectAudioSession.Edit` prepares/validates before committing history, so failed
 normalization does not publish a project that differs from the playing graph.
 
 `NoiseReductionProcessor` uses a complementary parallel one-pole filter bank with
@@ -406,8 +452,12 @@ promise that arbitrary stateful effects work without those additions.
 
 ## Hardware and recording
 
-`IAudioBackend` abstracts float PCM decoding/encoding, device discovery, output
-callbacks, and file-backed recording. Only `Hardware.SoundFlow` imports SoundFlow types.
+`IAudioBackend` groups `IAudioDeviceProvider`, `IAudioOutputFactory`,
+`IAudioCaptureFactory`, `IAudioDecoder` and `IAudioEncoderFactory`. Services
+consume the capabilities they need. SoundFlow also implements `IAudioDecoderFactory`
+for disposable sequential decoder sessions. Their `Read` returns **frames** in
+the actual decoder format; `Decode` still materializes a bounded RAM asset and
+performs fallback rate/layout conversion. Only `Hardware.SoundFlow` imports SoundFlow types.
 Native initialization is lazy, allowing projects/UI to open without audio hardware.
 Edit → Input/Output Devices… stores device and channel choices outside project metadata using
 `AudioDeviceSettingsStore`, a versioned, source-generated JSON settings file under
@@ -503,7 +553,8 @@ The original file is unchanged until Save. The version bump prevents older reade
 from ignoring plugin identities and opaque saved state.
 Save copies
 SHA-256-addressed media first and replaces a temporary metadata file last. Export
-uses the same temporary-file publication pattern. These protect the old file on
+uses the same temporary-file publication pattern and rechecks cancellation
+after encoder finalization, immediately before replacement. These protect the old file on
 ordinary operation failure; they are not a database, cross-volume transaction,
 media authenticity system, or guarantee against every power-loss scenario.
 
@@ -567,6 +618,9 @@ chain; pan, final mono centering, and the master ceiling retain their normal ord
 Raw track rendering suppresses the final ceiling/centering until after its chain.
 Prepared clip IDs prevent a second mono-input conversion of processed audio.
 Built-in normalizers in these chains measure their actual prepared prefix.
+`IPluginAudioStream` gives each chain private working media. Native effects
+read bounded blocks before writing latency-corrected output over frames already
+consumed. A bake still needs one full RAM buffer per prepared clip or track.
 Native effects use planar preallocated blocks, mono/stereo adaptation, silent
 auxiliary inputs, and zero-input draining to remove reported latency before the
 next effect/mixing. A changing or invalid latency aborts preparation.
@@ -574,9 +628,11 @@ Clip tails end at the clip edge; track tails render through gaps up to project e
 
 Prepared buffers are keyed by target description, source buffer identity, format,
 mono layout and duration. Registry/availability changes invalidate the cache.
-Native sessions/modules are disposed before publishing a graph, and mutable DSP
-objects never enter the playback callback. Playback/export share cached sample
-data, not mutable processors. Seeks into baked chains read already prepared
+Plugin preparation forks the active plan's index and stages replacements
+privately. Only publishing a plan selects its cache for future reuse. A detached
+export or abandoned preparation cannot evict playback's entries. Native sessions
+and modules are disposed before publishing a graph. Playback/export share
+immutable sample data, not mutable processors. Seeks into baked chains read already prepared
 history. Built-in-only chains retain the live processor/reset path. Preparation
 and history restoration complete before publishing metadata; failures retain the
 previous project. Native preparation during Open is staged before clearing media.
