@@ -98,14 +98,4 @@ public sealed partial class MainViewModel
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Muted = !t.Muted }), keepPlaying: true);
     public void ToggleTrackSolo(Guid id) => Edit("Toggle track solo",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Solo = !t.Solo }), keepPlaying: true);
-
-    public void ToggleMute()
-    {
-        if (SelectedTrackId is { } id) ToggleTrackMute(id);
-    }
-
-    public void ToggleSolo()
-    {
-        if (SelectedTrackId is { } id) ToggleTrackSolo(id);
-    }
 }

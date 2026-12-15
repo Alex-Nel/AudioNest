@@ -18,17 +18,18 @@ public static class ClipSnapping
         var distance = long.MaxValue;
 
         // Only strictly closer edges replace the current choice; a tie keeps the first edge found.
+        void Consider(long edge)
+        {
+            var delta = Math.Abs(edge - position);
+            if (delta > tolerance || delta >= distance) return;
+            best = edge;
+            distance = delta;
+        }
+
         foreach (var clip in project.Tracks.SelectMany(t => t.Clips))
         {
-            foreach (var edge in new[] { clip.Start, clip.End })
-            {
-                var delta = Math.Abs(edge - position);
-                if (delta <= tolerance && delta < distance)
-                {
-                    best = edge;
-                    distance = delta;
-                }
-            }
+            Consider(clip.Start);
+            Consider(clip.End);
         }
 
         return best;
@@ -49,7 +50,6 @@ public static class ClipSnapping
         var maximum = start ? clip.End - 1 : clip.Start + Math.Min(asset.FrameCount - clip.SourceOffset, long.MaxValue - clip.Start);
 
         var frame = Math.Clamp(proposed, minimum, maximum);
-        var best = frame;
         long? guide = null;
         var distance = long.MaxValue;
         
@@ -59,7 +59,6 @@ public static class ClipSnapping
             if (target < minimum || target > maximum) return;
             var delta = Math.Abs(target - frame);
             if (delta > tolerance || delta >= distance) return;
-            best = target;
             guide = target;
             distance = delta;
         }
@@ -73,30 +72,34 @@ public static class ClipSnapping
             Consider(other.End);
         }
 
-        return new(best, guide);
+        return new(guide ?? frame, guide);
     }
 
     /// <summary>Snap either edge of a moving clip to the playhead or another clip's edge.</summary>
     public static ClipSnap Resolve(AudioProject project, AudioClip moving, long proposedStart, long playhead, long tolerance, IReadOnlySet<Guid>? ignore = null)
     {
         // Clamp before searching so both edges remain representable on the timeline.
-        var start = Math.Clamp(proposedStart, 0, long.MaxValue - moving.Length);
+        var maximum = long.MaxValue - moving.Length;
+        var start = Math.Clamp(proposedStart, 0, maximum);
         var bestStart = start;
         long? guide = null;
         var bestDistance = long.MaxValue;
 
+        void ConsiderStart(long candidate, long target)
+        {
+            if (candidate < 0 || candidate > maximum) return;
+            var distance = Math.Abs(candidate - start);
+            if (distance > tolerance || distance >= bestDistance) return;
+            bestDistance = distance;
+            bestStart = candidate;
+            guide = target;
+        }
+
         void Consider(long target)
         {
             // Align either moving edge to the target; ties keep the first candidate (playhead first).
-            foreach (var candidate in new[] { target, target - moving.Length })
-            {
-                if (candidate < 0 || candidate > long.MaxValue - moving.Length) continue;
-                var distance = Math.Abs(candidate - start);
-                if (distance > tolerance || distance >= bestDistance) continue;
-                bestDistance = distance;
-                bestStart = candidate;
-                guide = target;
-            }
+            ConsiderStart(target, target);
+            ConsiderStart(target - moving.Length, target);
         }
 
         // Ignore the moving clip and optionally its companions during grouped moves,

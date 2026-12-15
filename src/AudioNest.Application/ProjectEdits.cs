@@ -15,8 +15,9 @@ public static class ProjectEdits
     /// <summary>Remove a track, rejecting an unknown ID rather than silently doing nothing.</summary>
     public static AudioProject DeleteTrack(AudioProject project, Guid id)
     {
-        if (!project.Tracks.Any(t => t.Id == id)) throw new ArgumentException("Track not found.", nameof(id));
-        return project with { Tracks = project.Tracks.RemoveAll(t => t.Id == id) };
+        var tracks = project.Tracks.RemoveAll(t => t.Id == id);
+        if (tracks.Length == project.Tracks.Length) throw new ArgumentException("Track not found.", nameof(id));
+        return project with { Tracks = tracks };
     }
 
     /// <summary>Apply a transformation to one track, preserving the original project on a no-op.</summary>
@@ -124,10 +125,11 @@ public static class ProjectEdits
     }
 
     /// <summary>Remove all selected clip IDs across tracks in a new project snapshot.</summary>
-    public static AudioProject DeleteClips(AudioProject project, IReadOnlySet<Guid> ids) => project with
-    {
-        Tracks = project.Tracks.Select(t => t with { Clips = t.Clips.RemoveAll(c => ids.Contains(c.Id)) }).ToImmutableArray()
-    };
+    public static AudioProject DeleteClips(AudioProject project, IReadOnlySet<Guid> ids) =>
+        project with { Tracks = WithoutClips(project, ids).ToImmutableArray() };
+
+    private static IEnumerable<AudioTrack> WithoutClips(AudioProject project, IReadOnlySet<Guid> ids) =>
+        project.Tracks.Select(t => t with { Clips = t.Clips.RemoveAll(c => ids.Contains(c.Id)) });
 
     /// <summary>Move a selected group together, preserving its timeline and track spacing.</summary>
     public static AudioProject MoveClips(AudioProject project, IReadOnlySet<Guid> ids, long frameDelta, int trackDelta)
@@ -144,7 +146,7 @@ public static class ProjectEdits
         if (frameDelta == 0 && trackDelta == 0) return project;
         
         // Remove the group first, then reinsert it into the new immutable track records.
-        var tracks = project.Tracks.Select(t => t with { Clips = t.Clips.RemoveAll(c => ids.Contains(c.Id)) }).ToArray();
+        var tracks = WithoutClips(project, ids).ToArray();
         
         foreach (var item in selected)
         {

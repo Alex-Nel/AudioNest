@@ -1,8 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Interactivity;
-using Avalonia.Threading;
 
 namespace AudioNest.Desktop;
 
@@ -14,21 +11,7 @@ public sealed class ClipMixSlider : Slider
     protected override Type StyleKeyOverride => typeof(Slider);
 
     /// <summary>Preview volume or balance during pointer capture and commit on release.</summary>
-    public ClipMixSlider()
-    {
-        AddHandler(PointerPressedEvent, (_, e) =>
-        {
-            if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && DataContext is ClipPropertiesViewModel properties)
-                properties.BeginAdjustment(IsPan);
-        }, RoutingStrategies.Tunnel);
-
-        void Finish()
-        {
-            var properties = DataContext as ClipPropertiesViewModel;
-            Dispatcher.UIThread.Post(() => properties?.EndAdjustment());
-        }
-        
-        AddHandler(PointerReleasedEvent, (_, _) => Finish(), RoutingStrategies.Tunnel, true);
-        AddHandler(PointerCaptureLostEvent, (_, _) => Finish(), RoutingStrategies.Direct, true);
-    }
+    public ClipMixSlider() => SliderAdjustment.Wire(this, this,
+        context => (context as ClipPropertiesViewModel)?.BeginAdjustment(IsPan),
+        context => (context as ClipPropertiesViewModel)?.EndAdjustment());
 }

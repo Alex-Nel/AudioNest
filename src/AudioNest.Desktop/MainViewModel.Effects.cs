@@ -185,24 +185,6 @@ public sealed partial class MainViewModel
             root => EffectChainMoves.Move(root, sourcePackage, from, expected, destinationPackage, insertion)), keepPlaying: true);
     }
 
-    /// <summary>Commit a legacy clip editor change only while its effect identity matches.</summary>
-    public void ChangeClipEffect(Guid clip, int index, EffectSpec expected, EffectSpec? replacement)
-    {
-        Edit(replacement is null ? "Remove clip effect" : "Change clip effect", p => ProjectEdits.UpdateClip(p, clip, c =>
-            index < 0 || index >= c.Effects.Length || !ReferenceEquals(c.Effects[index], expected) || replacement == expected ? c
-                : c with { Effects = replacement is null ? c.Effects.RemoveAt(index) : c.Effects.SetItem(index, replacement) }), keepPlaying: true);
-    }
-
-    /// <summary>Prepare temporary clip effect audio without changing session metadata.</summary>
-    public void PreviewClipEffect(Guid clip, int index, EffectSpec expected, EffectSpec replacement)
-    {
-        if (!CanEdit) return;
-        var preview = ProjectEdits.UpdateClip(Project, clip, c =>
-            index < 0 || index >= c.Effects.Length || !ReferenceEquals(c.Effects[index], expected) ? c
-                : c with { Effects = c.Effects.SetItem(index, replacement) });
-        _transport.UpdatePlan(PreparePlan(preview));
-    }
-
     // These compatibility commands edit ordered effects, unlike the independent volume fields.
     public void ApplyGain(float decibels, bool track)
     {

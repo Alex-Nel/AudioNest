@@ -16,28 +16,38 @@ public static class AudioExporter
             return;
         }
 
+        WriteAtomically(path, temp =>
+        {
+            using var encoder = backend.OpenEncoder(temp, plan.Format, format);
+            RenderBlocks(plan, cancellationToken, encoder.Write);
+        });
+    }
+
+    internal static void RenderBlocks(RenderPlan plan, CancellationToken cancellationToken, Action<Span<float>> write)
+    {
+        const int blockFrames = 4096;
+        var channels = plan.Format.Channels;
+        var buffer = new float[blockFrames * channels];
+        for (long frame = 0; frame < plan.Duration;)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var frames = (int)Math.Min(blockFrames, plan.Duration - frame);
+            var block = buffer.AsSpan(0, frames * channels);
+            plan.Render(frame, block);
+            write(block);
+            frame += frames;
+        }
+    }
+
+    // Publish only after the writer has flushed and disposed its encoder or stream.
+    internal static void WriteAtomically(string path, Action<string> write)
+    {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var encoder = backend.OpenEncoder(temp, plan.Format, format))
-            {
-                var buffer = new float[4096 * plan.Format.Channels];
-                for (long frame = 0; frame < plan.Duration; frame += 4096)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    // The final block may contain fewer than 4096 frames.
-                    var block = buffer.AsSpan(0, (int)Math.Min(4096, plan.Duration - frame) * plan.Format.Channels);
-                    plan.Render(frame, block);
-                    encoder.Write(block);
-                }
-            }
-
-            // Disposing the encoder flushes delayed frames before the temporary file is published.
+            write(temp);
             File.Move(temp, path, true);
         }
-        
-        // Keep cancelled or failed exports from leaving an incomplete destination.
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 }

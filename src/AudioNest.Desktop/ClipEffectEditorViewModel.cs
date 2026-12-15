@@ -19,7 +19,6 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
     protected ClipEffectEditorViewModel(MainViewModel owner, Guid clip, int index, EffectSpec spec, bool isTrack = false)
     {
         Owner = owner;
-        ClipId = clip;
         Target = new(clip, isTrack);
         Index = index;
         Spec = spec;
@@ -28,13 +27,11 @@ public abstract class ClipEffectEditorViewModel : INotifyPropertyChanged
     }
 
     // Index alone is not identity: reordering, undo and package moves can all change it.
-    public Guid ClipId { get; }
     public EffectTarget Target { get; }
     public int Index { get; internal set; }
     internal EffectSpec Description => Spec;
     internal bool Matches(EffectSpec spec) => _versions.Contains(spec) || Spec.Package is { } package && spec.Package?.InstanceId == package.InstanceId;
     public Guid? ParentPackageId { get; internal set; }
-    public bool IsPackageChild => ParentPackageId is not null;
     public bool IsPackage => Kind == EffectKind.Package;
     public string HeaderSummary => this is PackageEffectEditorViewModel package ? package.Summary : "";
     public string HeaderDescription => this is PackageEffectEditorViewModel package ? package.DescriptionText : "";
