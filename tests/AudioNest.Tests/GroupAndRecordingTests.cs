@@ -195,13 +195,19 @@ public sealed class GroupAndRecordingTests
         var window = new MainWindow(vm) { WindowState = WindowState.Normal };
         window.Show(); Layout();
         vm.Record();
-        var samples = Enumerable.Range(0, 48000).Select(i => 0.4f * MathF.Sin(i * 0.01f)).ToArray();
+        Assert.Equal(new PcmFormat(48000, 2), backend.RecordingFormat);
+        var samples = new float[48000 * 2];
+        for (var i = 0; i < samples.Length; i += 2)
+        {
+            samples[i] = 0.4f;
+            samples[i + 1] = -0.7f;
+        }
         backend.Recording!.Preview.Append(samples);
         vm.Tick(); Layout();
         Assert.NotNull(vm.LiveRecording);
         Assert.Equal(48000, vm.LiveRecording.Frames);
         Assert.Equal(40, vm.LiveRecording.Peaks.Length);
-        Assert.Contains(vm.LiveRecording.Peaks, p => p.Maximum > 0.3);
+        Assert.All(vm.LiveRecording.Peaks, peak => Assert.Equal(new RecordingPeak(-0.7f, 0.4f), peak));
         Assert.Empty(vm.Project.Tracks[0].Clips);
         var directoryPath = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(directoryPath);

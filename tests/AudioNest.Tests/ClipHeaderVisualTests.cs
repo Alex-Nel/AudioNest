@@ -104,7 +104,7 @@ public sealed class ClipHeaderVisualTests
         if (recording)
         {
             vm.Record();
-            backend.Recording!.Preview.Append(Enumerable.Range(0, 480000).Select(i => i % 2 == 0 ? 8f : -8f).ToArray());
+            backend.Recording!.Preview.Append(Enumerable.Range(0, 480000 * 2).Select(i => i % 2 == 0 ? 8f : -8f).ToArray());
             vm.Tick();
         }
         else

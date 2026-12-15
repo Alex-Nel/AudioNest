@@ -409,7 +409,7 @@ promise that arbitrary stateful effects work without those additions.
 `IAudioBackend` abstracts float PCM decoding/encoding, device discovery, output
 callbacks, and file-backed recording. Only `Hardware.SoundFlow` imports SoundFlow types.
 Native initialization is lazy, allowing projects/UI to open without audio hardware.
-Edit → Audio devices… stores input/output choices outside project metadata using
+Edit → Input/Output Devices… stores device and channel choices outside project metadata using
 `AudioDeviceSettingsStore`, a versioned, source-generated JSON settings file under
 the application's local `AudioNest/Settings` directory. Writes flush a unique
 temporary file before atomic replacement; failures leave previous preferences
@@ -432,12 +432,19 @@ and native Edit menus share the command and busy/recording guards. Startup loads
 only JSON, without device enumeration or microphone access. Input changes take
 effect on the next recording. Output changes pause/quiesce/dispose the previous
 session without moving the cursor or changing project/history; the next Play
-opens the chosen output at the current project format. Input-only/no-op changes
+opens the chosen output at the project sample rate. Input-only/no-op changes
 leave playback running. New/Open/Save/rate changes/history do not reset preferences;
 offline export has no relationship to device selection. Existing physical-device
 disconnect/dropout recovery and live seamless switching remain outside this feature.
 
-Capture records mono WAV without monitoring and imports the finished take at the
+Input and output independently default to stereo, including for older settings
+files without `monoInput` or `monoOutput`. Mono playback opens a one-channel
+device stream. The transport renders stereo into a preallocated buffer and
+averages left and right after all track processing, before output metering.
+The graph and offline exports remain stereo.
+
+Capture requests mono or stereo WAV at the project sample rate regardless of the track's
+playback layout. It runs without monitoring and imports the finished take at the
 cursor on the selected track. Its true length comes from decoding the finalized
 file. Original captures remain available in the working-media folder on import
 failure. Capture currently delegates encoding to SoundFlow's stock recorder, which
