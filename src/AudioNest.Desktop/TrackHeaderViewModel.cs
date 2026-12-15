@@ -19,10 +19,6 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
         Solo = Action(() => owner.ToggleTrackSolo(Id));
         Delete = Action(() => owner.DeleteTrack(Id));
         Quieter = Action(() => owner.ChangeTrackGain(Id, -3));
-        Louder = Action(() => owner.ChangeTrackGain(Id, 3));
-        PanLeft = Action(() => owner.SetTrackPan(Id, Track.Pan - 0.25f));
-        PanCenter = Action(() => owner.SetTrackPan(Id, 0));
-        PanRight = Action(() => owner.SetTrackPan(Id, Track.Pan + 0.25f));
     }
 
     public Guid Id { get; }
@@ -37,7 +33,6 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
     public double Height => _owner.TrackHeight(Id);
     public void Resize(double height) => _owner.SetTrackHeight(Id, height);
     public string GainText => $"{20 * Math.Log10(Math.Max(0.0001, Track.Volume)):0.0} dB";
-    public string PanText => Track.Pan == 0 ? "Center" : $"{(Track.Pan < 0 ? "L" : "R")} {Math.Abs(Track.Pan):P0}";
 
     public double Volume
     {
@@ -84,10 +79,6 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
     public UiCommand Solo { get; }
     public UiCommand Delete { get; }
     public UiCommand Quieter { get; }
-    public UiCommand Louder { get; }
-    public UiCommand PanLeft { get; }
-    public UiCommand PanCenter { get; }
-    public UiCommand PanRight { get; }
     public event PropertyChangedEventHandler? PropertyChanged;
 
     /// <summary>Focus this track before invoking a header command.</summary>
@@ -130,6 +121,9 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
     public void Refresh()
     {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
-        foreach (var command in new[] { Mute, Solo, Delete, Quieter, Louder, PanLeft, PanCenter, PanRight }) command.Refresh();
+        Mute.Refresh();
+        Solo.Refresh();
+        Delete.Refresh();
+        Quieter.Refresh();
     }
 }

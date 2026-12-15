@@ -1,7 +1,5 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Interactivity;
-using Avalonia.Threading;
 
 namespace AudioNest.Desktop;
 
@@ -21,26 +19,13 @@ public partial class TrackHeaderView : UserControl
         };
     }
 
-    /// <summary>Capture a slider adjustment and defer its commit until after Value updates.</summary>
-    private void WireSlider(Slider slider, bool volume)
-    {
-        slider.AddHandler(PointerPressedEvent, (_, e) =>
+    private void WireSlider(Slider slider, bool volume) => SliderAdjustment.Wire(slider, this,
+        context =>
         {
-            if (!e.GetCurrentPoint(slider).Properties.IsLeftButtonPressed || DataContext is not TrackHeaderViewModel track) return;
+            if (context is not TrackHeaderViewModel track) return;
             if (volume) track.BeginVolumeAdjustment(); else track.BeginPanAdjustment();
-        }, RoutingStrategies.Tunnel);
-
-        void Finish()
-        {
-            // Let the slider publish its final Value before committing the captured gesture.
-            // EndAdjustment clears preview state, so release plus capture-loss still commits once.
-            var track = DataContext as TrackHeaderViewModel;
-            Dispatcher.UIThread.Post(() => track?.EndAdjustment());
-        }
-
-        slider.AddHandler(PointerReleasedEvent, (_, _) => Finish(), RoutingStrategies.Tunnel, true);
-        slider.AddHandler(PointerCaptureLostEvent, (_, _) => Finish(), RoutingStrategies.Direct, true);
-    }
+        },
+        context => (context as TrackHeaderViewModel)?.EndAdjustment());
     
     /// <summary>Focus the track when its header is clicked.</summary>
     private void SelectTrack(object? sender, PointerPressedEventArgs e)

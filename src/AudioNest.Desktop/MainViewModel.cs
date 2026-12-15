@@ -193,12 +193,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public string PositionFramesText => $"Frame {Position:N0}";
-    public string ProjectInfo => $"{Project.Tracks.Length} tracks  /  {Project.SampleRate:N0} Hz  /  Stereo";
-    public string SelectionText => SelectedClip is { } c
-        ? $"{c.Name}\nStart: {(double)c.Start / Project.SampleRate:0.000} s\nLength: {(double)c.Length / Project.SampleRate:0.000} s\nSource in: {(double)c.SourceOffset / Project.SampleRate:0.000} s"
-        : "Select a clip to edit it.\nDrag to move between tracks.";
-    public string TrackText => SelectedTrack is { } t
-        ? $"{t.Name}{(t.Muted ? " · muted" : "")}{(t.Solo ? " · solo" : "")}" : "No track selected";
 
     public double PixelsPerSecond { get; private set; } = 90;
     public RecordingSnapshot? LiveRecording { get; private set; }
@@ -317,9 +311,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         for (var i = 0; i < Project.Tracks.Length; i++)
         {
             var track = Project.Tracks[i];
+            if (i < TrackHeaders.Count && TrackHeaders[i].Id == track.Id) continue;
             var existing = TrackHeaders.FirstOrDefault(t => t.Id == track.Id);
             if (existing is null) TrackHeaders.Insert(i, new TrackHeaderViewModel(this, track.Id));
-            else if (TrackHeaders.IndexOf(existing) != i) TrackHeaders.Move(TrackHeaders.IndexOf(existing), i);
+            else TrackHeaders.Move(TrackHeaders.IndexOf(existing), i);
         }
     }
 

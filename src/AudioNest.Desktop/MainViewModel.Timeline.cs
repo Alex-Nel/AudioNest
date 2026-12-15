@@ -258,7 +258,9 @@ public sealed partial class MainViewModel
     /// <summary>Snap a group anchor while keeping all selected clips inside timeline bounds.</summary>
     public ClipSnap ResolveClipMove(AudioClip clip, long start, bool bypassSnapping = false)
     {
-        var members = Project.Tracks.SelectMany(t => t.Clips).Where(c => _selected.Contains(clip.Id) ? _selected.Contains(c.Id) : c.Id == clip.Id).ToArray();
+        var isSelected = _selected.Contains(clip.Id);
+        var members = Project.Tracks.SelectMany(t => t.Clips)
+            .Where(c => isSelected ? _selected.Contains(c.Id) : c.Id == clip.Id).ToArray();
         var minimum = clip.Start - members.Min(c => c.Start);
         var maximum = long.MaxValue - (members.Max(c => c.End) - clip.Start);
         start = Math.Clamp(start, minimum, maximum);
@@ -268,12 +270,5 @@ public sealed partial class MainViewModel
             : new ClipSnap(start, null);
         var bounded = Math.Clamp(snap.Start, minimum, maximum);
         return bounded == snap.Start ? snap : new ClipSnap(bounded, null);
-    }
-
-    /// <summary>Move the selected clip by a time increment on its current track.</summary>
-    public void Nudge(double seconds)
-    {
-        if (SelectedClip is { } c && SelectedTrackId is { } track)
-            Move(c.Id, track, Math.Max(0, c.Start + (long)(seconds * Project.SampleRate)));
     }
 }

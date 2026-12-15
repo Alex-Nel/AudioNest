@@ -184,11 +184,6 @@ public partial class MainWindow : Window
     private void SkipForwardClick(object? sender, RoutedEventArgs e) => _vm.SkipToEnd();
     private async void StopClick(object? sender, RoutedEventArgs e) => await _vm.StopAsync();
     private void RecordClick(object? sender, RoutedEventArgs e) => _vm.Record();
-    private void AddTrackClick(object? sender, RoutedEventArgs e) => _vm.AddTrack();
-    private void UndoClick(object? sender, RoutedEventArgs e) => _vm.Undo();
-    private void RedoClick(object? sender, RoutedEventArgs e) => _vm.Redo();
-    private void SplitClick(object? sender, RoutedEventArgs e) => _vm.Split();
-    private void DeleteClick(object? sender, RoutedEventArgs e) => _vm.Delete();
     private void ZoomInClick(object? sender, RoutedEventArgs e) => ZoomAroundPlayhead(1.4);
     private void ZoomOutClick(object? sender, RoutedEventArgs e) => ZoomAroundPlayhead(1 / 1.4);
     private void FitClick(object? sender, RoutedEventArgs e)
@@ -196,10 +191,4 @@ public partial class MainWindow : Window
         _vm.FitProject();
         TimelineScroll.Offset = default;
     }
-    private void ClipQuieterClick(object? sender, RoutedEventArgs e) => _vm.ApplyGain(-3, false);
-    private void ClipLouderClick(object? sender, RoutedEventArgs e) => _vm.ApplyGain(3, false);
-    private void ClipLimiterClick(object? sender, RoutedEventArgs e) => _vm.ToggleLimiter(false);
-    private void TrackLimiterClick(object? sender, RoutedEventArgs e) => _vm.ToggleLimiter(true);
-    private void NudgeLeftClick(object? sender, RoutedEventArgs e) => _vm.Nudge(-0.1);
-    private void NudgeRightClick(object? sender, RoutedEventArgs e) => _vm.Nudge(0.1);
 }

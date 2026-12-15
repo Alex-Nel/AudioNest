@@ -21,7 +21,6 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
 
     public ClipPropertiesViewModel Properties { get; }
     public string Title => _owner.IsTrackFocused ? "Track Inspector" : "Clip Inspector";
-    public string ClipName => _owner.SelectedClip?.Name ?? "No clip selected";
     public string SelectionText => _owner.IsTrackFocused && _owner.SelectedTrack is { } track
         ? $"{track.Clips.Length} {(track.Clips.Length == 1 ? "clip" : "clips")} · {track.Layout}"
         : _owner.SelectedClip is { } clip

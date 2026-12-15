@@ -46,7 +46,23 @@ public sealed partial class TimelineControl
     }
 
     /// <summary>Clamp a drag destination above or below all tracks to the nearest row.</summary>
-    private int TargetRow(double y) => y < 0 ? 0 : _vm!.TrackIndexAt(y) is var row && row >= 0 ? row : _vm!.Project.Tracks.Length - 1;
+    private int TargetRow(double y)
+    {
+        if (y < 0) return 0;
+        var row = _vm!.TrackIndexAt(y);
+        return row >= 0 ? row : _vm.Project.Tracks.Length - 1;
+    }
+
+    private void ResetDrag()
+    {
+        _dragClip = null;
+        _dragging = false;
+        _toggleSelectionOnClick = false;
+    }
+
+    private bool CanDrag(AudioClip clip) => !clip.Locked &&
+        (_gesture != Gesture.Move || !_vm!.Project.Tracks.SelectMany(t => t.Clips)
+            .Any(c => c.Locked && _vm.IsClipSelected(c.Id)));
 
     /// <summary>Capture the selected clip and defer all edits until pointer release.</summary>
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -56,9 +72,7 @@ public sealed partial class TimelineControl
         Focus();
 
         _press = _pointer = e.GetPosition(this);
-        _dragClip = null;
-        _dragging = false;
-        _toggleSelectionOnClick = false;
+        ResetDrag();
         _bypassSnapping = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
 
         var row = _vm.TrackIndexAt(_press.Y);
@@ -72,9 +86,7 @@ public sealed partial class TimelineControl
                 // A Shift-click still toggles selection, but a Shift-drag must
                 // retain the selected anchor/group so snapping can be inverted.
                 _toggleSelectionOnClick = _vm.IsSelectionTool && _vm.IsLeftShiftDown &&
-                    _vm.IsClipSelected(clip.Id) && !clip.Locked &&
-                    (_gesture != Gesture.Move || !_vm.Project.Tracks.SelectMany(t => t.Clips)
-                        .Any(c => c.Locked && _vm.IsClipSelected(c.Id)));
+                    _vm.IsClipSelected(clip.Id) && CanDrag(clip);
             }
 
             if (clip is null) _vm.ClearSelection(track.Id);
@@ -94,7 +106,7 @@ public sealed partial class TimelineControl
                 return;
             }
 
-            if (clip is not null && (clip.Locked || _gesture == Gesture.Move && _vm.Project.Tracks.SelectMany(t => t.Clips).Any(c => c.Locked && _vm.IsClipSelected(c.Id))))
+            if (clip is not null && !CanDrag(clip))
             {
                 _dragClip = null;
                 e.Handled = true;
@@ -153,10 +165,7 @@ public sealed partial class TimelineControl
         else if (_vm is not null && _dragClip is not null && _toggleSelectionOnClick)
             _vm.Select(ProjectEdits.FindTrack(_vm.Project, _dragClip.Id).Id, _dragClip.Id, additive: true, focusTrack: false);
 
-        _dragClip = null;
-        _dragging = false;
-        _toggleSelectionOnClick = false;
-
+        ResetDrag();
         e.Pointer.Capture(null);
         Refresh();
     }
@@ -165,9 +174,7 @@ public sealed partial class TimelineControl
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
-        _dragClip = null;
-        _dragging = false;
-        _toggleSelectionOnClick = false;
+        ResetDrag();
         Refresh();
     }
 
