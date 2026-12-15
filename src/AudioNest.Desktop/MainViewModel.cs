@@ -19,16 +19,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 {
     // Services own metadata/history, decoded media and the playing graph separately.
     private readonly ProjectSession _session;
-    private readonly AudioLibrary _library;
-    private readonly AudioTransport _transport;
-    private readonly IAudioBackend _backend;
+    private readonly IAudioEngine _engine;
+    private readonly ProjectAudioSession _audioSession;
+    private readonly Func<IAudioEngine> _createDraft;
     private readonly IProjectStore _store;
-    private IAudioRecording? _recording;
-    private string? _recordingPath;
-    private Guid _recordingTrack;
-    private long _recordingStart;
     private string? _projectPath;
     private string _status = "Ready. Import audio or record your first take.";
+    private JobProgress? _progress;
+    private bool _waitingForAudio;
     private readonly string _workspace;
     private double _timelineViewportWidth = 600;
     private double _timelineViewportHeight = 300;
@@ -37,37 +35,33 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _isDarkMode = true;
     private float _outputPeak;
     private float _inputPeak;
-    private ClipClipboardGroup? _clipboard;
-    private readonly Dictionary<Guid, AudioBuffer> _clipboardBuffers = [];
+    private ProjectClipboard? _clipboard;
     private readonly HashSet<Guid> _selected = [];
     private readonly Dictionary<Guid, double> _trackHeights = [];
     private TimelineTool _tool;
-    private bool _keepPlayingEdit;
     private bool _trackFocused;
-    private RenderPlan? _preparedPlan;
-    private RenderPlan? _pendingEditPlan;
-    private int _clockRate = 48000;
-    private readonly PluginRenderCache _pluginAudio;
-    private string _pluginAvailability = "";
-    private bool _pluginPreparationFailed;
 
     /// <summary>Wire project, audio, plugin, package, and inspector services to the UI session.</summary>
     public MainViewModel(ProjectSession session, AudioLibrary library, AudioTransport transport,
         IAudioBackend backend, IProjectStore store, string? workspace = null, PluginRegistry? plugins = null,
         IPluginAudioRenderer? pluginRenderer = null, EffectPackageLibrary? packages = null, AudioDeviceSettingsStore? audioDevices = null)
+        : this(session, DesktopAudio.Create(backend, workspace, plugins, pluginRenderer, library, transport),
+            store, workspace, packages, audioDevices)
+    { }
+
+    public MainViewModel(ProjectSession session, DesktopAudio audio, IProjectStore store, string? workspace = null,
+        EffectPackageLibrary? packages = null, AudioDeviceSettingsStore? audioDevices = null)
     {
         _session = session;
-        _library = library;
-        _transport = transport;
-        _backend = backend;
+        _engine = audio.Engine;
+        _createDraft = audio.CreateDraft;
+        _audioSession = new ProjectAudioSession(session, _engine);
         _store = store;
-        _workspace = workspace ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest", "Media");
+        _workspace = workspace ?? DesktopAudio.DefaultWorkspace;
         AudioDevices = audioDevices ?? new AudioDeviceSettingsStore(Path.Combine(Path.GetDirectoryName(_workspace)!, "Settings"));
-        _transport.SetOutputDevice(AudioDevices.Current.Output?.Id, AudioDevices.Current.MonoOutput);
+        _engine.Devices.SetOutput(AudioDevices.Current.Output?.Id, AudioDevices.Current.MonoOutput);
         if (AudioDevices.LoadError is { } deviceError) _status = deviceError;
-        Plugins = plugins ?? new PluginRegistry(Path.Combine(Path.GetDirectoryName(_workspace)!, "Plugins"));
-        _pluginAudio = new PluginRenderCache(pluginRenderer ?? new PluginAudioRenderer(Plugins));
+        Plugins = audio.Plugins;
         Plugins.Changed += OnPluginsChanged;
 
         Packages = packages ?? new EffectPackageLibrary(Path.Combine(Path.GetDirectoryName(_workspace)!, "EffectPackages"));
@@ -75,7 +69,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Inspector = new ClipInspectorViewModel(this);
         SelectionTool = new UiCommand(() => SetTool(TimelineTool.Selection), () => CanEdit);
         RazorTool = new UiCommand(() => SetTool(TimelineTool.Razor), () => CanEdit);
-        _session.Changed += OnProjectChanged;
+        _audioSession.Changed += OnProjectChanged;
         _session.Open(ProjectEdits.AddTrack(new AudioProject()));
     }
 
@@ -112,15 +106,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public EffectTarget? FocusedTarget => SelectedClip is { } clip ? new(clip.Id) :
         IsTrackFocused && SelectedTrack is { } track ? new(track.Id, true) : null;
     public bool HasEffectTarget => CanEdit && FocusedTarget is not null;
-    public long Position => _transport.Position;
+    public long Position => _engine.Transport.Position;
     public bool IsDirty => _session.IsDirty;
     public bool IsBusy { get; private set; }
-    public bool IsRecording => _recording is not null;
+    public bool IsRecording => _engine.Recording.State.Status != RecordingStatus.Idle;
     public bool CanEdit => !IsBusy && !IsRecording;
     public bool CanUndo => CanEdit && _session.CanUndo;
     public bool CanRedo => CanEdit && _session.CanRedo;
-    public bool CanPlay => CanEdit && !_transport.IsPlaying && !_pluginPreparationFailed && Project.Duration > 0;
-    public bool CanPause => CanEdit && _transport.IsPlaying;
+    public bool CanPlay => !IsBusy && _engine.State.CanPlay;
+    public bool CanPause => CanEdit && _engine.Transport.IsPlaying;
     public bool HasSelectedClip => CanEdit && SelectedClip is not null;
     public bool HasSelectedTrack => CanEdit && SelectedTrack is not null && FocusedTarget is not null;
 
@@ -151,11 +145,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public string Title => $"{Project.Name}{(IsDirty ? " •" : "")} — AudioNest";
-    public string Status => _status;
+    public string Status => _progress?.Text ?? (_waitingForAudio && _engine.Transport.IsPlaying ? "Waiting for audio…" : _status);
     public string SelectionStatus => SelectedClip is { } clip
         ? $"{(_selected.Count > 1 ? $"{_selected.Count} clips selected — " : "")}{ProjectEdits.FindTrack(Project, clip.Id).Name}  ·  {clip.Name}" : "";
     public string StatusBarText => SelectedClip is null ? Status :
-        IsBusy || IsRecording || Status.StartsWith("Error:", StringComparison.Ordinal)
+        IsBusy || IsRecording || _waitingForAudio || Status.StartsWith("Error:", StringComparison.Ordinal)
             ? $"{SelectionStatus} — {Status}" : SelectionStatus;
 
     public bool IsLeftAltDown { get; set; }
@@ -180,7 +174,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public string InputMeterText => IsRecording ? $"Microphone: {Decibels(_inputPeak)}" : "Microphone inactive";
     public string OutputDecibels => Decibels(_outputPeak);
     public string InputDecibels => IsRecording ? Decibels(_inputPeak) : "idle";
-    public string PlayLabel => _transport.IsPlaying ? "Pause" : "Play";
+    public string PlayLabel => _engine.Transport.IsPlaying ? "Pause" : "Play";
     public string RecordLabel => IsRecording ? "Recording…" : "● Record";
     public string PositionText
     {
@@ -196,13 +190,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public double PixelsPerSecond { get; private set; } = 90;
     public RecordingSnapshot? LiveRecording { get; private set; }
-    public Guid RecordingTrackId => _recordingTrack;
-    public long RecordingStart => _recordingStart;
+    public Guid RecordingTrackId => _engine.Recording.State.Take?.TrackId ?? Guid.Empty;
+    public long RecordingStart => _engine.Recording.State.Take?.Start ?? 0;
     public double TimelineWidth => Math.Max(_timelineViewportWidth, ((double)Math.Max(Math.Max(Project.Duration, Position),
         LiveRecording is null ? 0 : RecordingStart + LiveRecording.Frames) / Project.SampleRate + 5) * PixelsPerSecond);
     public double TrackContentHeight => Project.Tracks.Sum(t => TrackHeight(t.Id));
     public double TimelineHeight => Math.Max(_timelineViewportHeight, Math.Max(TimelineMetrics.TrackHeight, TrackContentHeight));
-    public AudioBuffer Buffer(Guid asset) => _library[asset, Format];
+    public AudioBuffer Buffer(Guid asset) => _engine.Media[asset, Format];
+    public IWaveform Waveform(Guid asset) => _engine.Waveforms.GetWaveform(asset, Format);
     private PcmFormat Format => new(Project.SampleRate, 2);
     public string? ProjectPath => _projectPath;
 
@@ -219,12 +214,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     // Session changes arrive after validation. Reconcile selection before refreshing bound editors.
-    private void OnProjectChanged()
+    private void OnProjectChanged(bool rateChanged)
     {
-        // Convert the cursor to the new clock before replacing the output graph.
-        var rateChanged = _clockRate != Project.SampleRate;
-        var cursor = rateChanged ? ProjectSampleRate.Cursor(Position, _clockRate, Project.SampleRate) : Position;
-
         if (SelectedTrack is null)
         {
             _trackFocused = false;
@@ -237,16 +228,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         if (SelectedClipId is { } selected) SelectedTrackId = ProjectEdits.FindTrack(Project, selected).Id;
         SyncTrackHeaders();
 
-        var plan = _pendingEditPlan ?? PreparePlan(Project);
-        _pluginPreparationFailed = false;
-        if (_keepPlayingEdit) _transport.UpdatePlan(plan);
-        else _transport.SetPlan(plan);
-        if (rateChanged)
-        {
-            _transport.Seek(cursor);
-            _outputPeak = _inputPeak = 0;
-            _clockRate = Project.SampleRate;
-        }
+        if (rateChanged) _outputPeak = _inputPeak = 0;
         Notify();
     }
 
@@ -256,39 +238,33 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         if (!CanEdit) return;
         try
         {
-            if (!keepPlaying) _transport.Pause();
-            _keepPlayingEdit = keepPlaying;
-
-            var next = edit(Project);
-            if (next != Project)
-            {
-                next.Validate();
-                // Analysis/processor preparation can fail. Do it before history
-                // publication so the project and playing graph remain in sync.
-                _pendingEditPlan = PreparePlan(next);
-                _session.Apply(name, _ => next);
-            }
+            _audioSession.Edit(name, edit, keepPlaying);
             _status = name;
             Notify();
         }
         catch (Exception ex) { ReportError(ex); }
-        finally
-        {
-            _keepPlayingEdit = false;
-            _pendingEditPlan = null;
-        }
     }
 
     // Busy state is shared by disk/decoder operations; their continuations publish on the UI thread.
+    // Poll only the latest value: a long export must not enqueue thousands of dispatcher callbacks.
+    private sealed class JobProgress(string operation) : IProgress<double>
+    {
+        private int _percent;
+        public string? Text { get; private set; }
+        public void Report(double value) => Volatile.Write(ref _percent, (int)(value * 100));
+        public void Refresh() => Text = $"{operation}… {Volatile.Read(ref _percent)}%";
+    }
+
     private async Task RunAsync(Func<Task> action)
     {
         IsBusy = true;
         _status = "Working…";
         Notify();
         try { await action(); }
-        catch (Exception ex) { ReportError(ex); }
+        catch (Exception ex) { _status = $"Error: {ex.Message}"; }
         finally
         {
+            _progress = null;
             IsBusy = false;
             Notify();
         }
@@ -321,12 +297,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Detach service events and release playback and recording resources.</summary>
     public void Dispose()
     {
-        _session.Changed -= OnProjectChanged;
+        _audioSession.Changed -= OnProjectChanged;
+        _clipboard = null;
+        _audioSession.Dispose();
         Plugins.Changed -= OnPluginsChanged;
         Packages.Changed -= OnPackagesChanged;
-        _pluginAudio.Clear();
-        _recording?.Dispose();
-        _recording = null;
-        _transport.Dispose();
+        _engine.Dispose();
     }
 }

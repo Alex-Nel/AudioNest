@@ -10,10 +10,10 @@ All paths below are relative to `src/`.
 | Module | Responsibility | Good starting points |
 | --- | --- | --- |
 | `AudioNest.Domain` | Immutable project metadata and validation. No devices, sample arrays or UI objects. | `AudioProject.cs`, `AudioTrack.cs`, `AudioClip.cs`, `EffectSpec.cs`, `EffectPackages.cs` |
-| `AudioNest.Application` | Pure edits, grouped selection operations, frame-based snapping and bounded history. | `ProjectEdits.cs`, `ProjectSession.cs`, `ClipTrimming.cs`, `ClipSnapping.cs`, `ProjectSampleRate.cs` |
+| `AudioNest.Application` | Pure edits, snapping, bounded history and coordination of audio publication. | `ProjectEdits.cs`, `ProjectSession.cs`, `ProjectAudioSession.cs`, `ClipTrimming.cs`, `ClipSnapping.cs`, `ProjectSampleRate.cs` |
 | `AudioNest.Hardware` | Framework-free device/codec contracts and callback-to-UI meter/preview handoffs. | `AudioContracts.cs`, `AudioPeakMeter.cs`, `RecordingPreview.cs` |
 | `AudioNest.Hardware.SoundFlow` | SoundFlow/MiniAudio devices and codec adaptation. Native types stop at this boundary. | `SoundFlowBackend.cs`, `.Codecs.cs`, `.Sessions.cs`, `AacFileEncoder.cs` |
-| `AudioNest.Audio` | Shared decoded PCM, prepared DSP graphs, transport and offline export. | `AudioLibrary.cs`, `RenderPlan.cs`, `RenderPlan.Preparation.cs`, `AudioTransport.cs`, `Effects/` |
+| `AudioNest.Audio` | Session audio API, media, playback and recording, DSP and export. | `Engine/AudioEngine.cs`, `Media/`, `Waveforms/`, `Rendering/`, `Transport/`, `Recording/`, `Devices/`, `Effects/`, `Export/` |
 | `AudioNest.Plugins` | Local registrations, native instance lifetimes and offline plugin preparation. | `PluginRegistry.cs`, `PluginSession.cs`, `PluginAudioRenderer.cs`, `PluginRenderCache.cs` |
 | `AudioNest.Persistence` | Portable project/media storage, the independent effect-package library, and application audio-device preferences. | `JsonProjectStore.cs`, `EffectPackageLibrary.cs`, `AudioDeviceSettingsStore.cs` |
 | `AudioNest.Desktop` | Avalonia composition, presentation state, commands, dialogs and pointer gestures. | `Program.cs`, `App.axaml.cs`, `MainViewModel.cs`, `MainWindow.axaml` |
@@ -29,20 +29,21 @@ not each assignment.
 
 - **`MainViewModel.cs`**: dependencies, construction, bound state, notifications,
   project reconciliation and the guarded `Edit` entry point.
-- **`.Timeline.cs`**: selection, geometry, zoom, clipboard, move/split/trim.
+- **`.Timeline.cs`**: selection, geometry, zoom, clipboard commands, move/split/trim.
+  `AudioNest.Application/ProjectClipboard.cs` retains sources and builds one paste edit.
 - **`.Mixing.cs`**: clip/track names, mix previews, mute/solo and channel layout.
 - **`.Effects.cs`**: effect/package/plugin commands, expected-description guards
-  and prepared-plan caching.
-- **`.Playback.cs`**: transport buttons, recording lifetime and UI meter/clock polling.
+  and isolated draft editors.
+- **`.Playback.cs`**: transport buttons, recording commands and UI meter/clock/progress polling.
 - **`.Devices.cs`**: detached audio-device options and app-level settings publication;
   `AudioDeviceOptionsViewModel` and `AudioDevicesWindow` own the draft/dialog.
-- **`.Files.cs`**: project/media I/O, sample-rate conversion and prepared undo/redo.
+- **`.Files.cs`**: project/media commands, workspace copies, and save/open UI state.
   Clip export uses `AudioNest.Application/ClipExport.cs` to build a detached
   single-clip project before using the same processing/encoding path as mixdown.
 
-These are organization boundaries, not new runtime objects. Shared fields and
-initialization stay in the core file; method moves do not introduce extra state,
-events or dependency injection.
+`App.axaml.cs` and `DesktopAudio.cs` compose one `IAudioEngine` per editor.
+Drafts share the backend and plugin registry with the main window, but own
+independent transport, capture, media and plugin render caches.
 
 `MainWindow.axaml.cs` wires the window lifetime, controls and subscriptions.
 Its **`.Timeline.cs`** owns layout/scroll synchronization and zoom anchors;
@@ -70,13 +71,14 @@ Other presentation entry points:
 1. A menu, inspector field or pointer release calls the view model.
 2. `ProjectEdits` (or an effect-chain transformation) produces immutable metadata.
    Move/trim previews reuse the same calculations without publishing history.
-3. `MainViewModel.Edit` validates and prepares audio before calling
-   `ProjectSession.Apply`. A preparation failure cannot publish the new history entry.
-4. `OnProjectChanged` reconciles selection/headers, publishes the matching plan
-   and refreshes bindings. Mixing/effect edits can retain playback; structural
-   edits use the stopped path.
-5. `AudioTransport` reads the plan at a callback boundary. `RenderPlan` mixes
-   source regions through clip and track chains using preallocated scratch buffers.
+3. `MainViewModel.Edit` delegates to `ProjectAudioSession.Edit`. `ProjectSession.Apply`
+   validates the target and calls the coordinator before mutating history.
+4. `ProjectAudioSession` publishes the matching plan, cursor and staged media.
+   After commit, `OnProjectChanged` reconciles selection/headers and bindings.
+   Saving notifies observers without rebuilding playback.
+   Mixing/effect previews use `IAudioEngine.Preview` without publishing history.
+5. `AudioTransport` reads one plan at a callback boundary. `RenderPlan` owns
+   processor continuity; `AudioMixer` mixes source blocks through clip and track chains.
 
 ## Important things not to accidentally simplify
 
@@ -85,8 +87,9 @@ Other presentation entry points:
 - **Metadata versus audio:** split/history snapshots share source media and PCM.
   Moving, trimming or changing Mono/Stereo does not rewrite a source file.
 - **Preparation versus rendering:** file access, plugin loading, allocations and
-  normalization scans happen outside the live callback. `RenderPlan.Preparation.cs`
-  contains those scans; `RenderPlan.cs` contains callback work and state handoff.
+   normalization scans happen outside the live callback. In `Rendering/`,
+   `RenderPlanBuilder.cs` compiles `PreparedGraph.cs` using `NormalizationAnalyzer.cs`.
+   `RenderPlan.cs` manages source reservations, rendering and state handoff.
 - **Identity versus value:** unchanged effect record references enable editor
   reuse and DSP envelope/delay transfer. Equivalent-looking new records are not
   automatically the same live instance.

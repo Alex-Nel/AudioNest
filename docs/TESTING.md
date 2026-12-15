@@ -6,6 +6,18 @@ including failed-preparation rollback, reference-identity reuse, callback alloca
 limits, capture cancellation and atomic saves. Run the full native-enabled suite,
 format checks and Native AOT smoke/startup checks rather than relying on compilation alone.
 
+## Engine boundaries
+
+`AudioEngineTests` uses a generated source with independent real-time/offline
+readers to check 64-bit positions, balanced reservations, whole-callback silence
+and echo continuity across retry and live replacement. It checks device-release
+failures during edits/history/open, save during playback, retained command guards,
+superseded jobs, clipboard source identity and cancellation during encoder
+finalization. `ClipExportTests` checks that detached exports with and without
+plugins preserve playback's prepared audio. `CodecTests` compares
+sequential decoder frames with the RAM import path and checks file release.
+Run `Category=AudioAllocation` separately with `Allocation.runsettings`.
+
 ## Track channel layout
 
 `TrackLayoutTests` checks pointer/keyboard selection, exclusive checked state,

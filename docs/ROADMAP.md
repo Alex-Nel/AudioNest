@@ -26,6 +26,7 @@
 ## Suggested sequence
 
 1. **Recording reliability and larger projects**
+   - [Disk-backed audio streaming implementation plan](DISK_STREAMING_PLAN.md)
    - Bounded capture queue/background encoder, buffer/latency settings, dropout reporting.
    - Peak-cache persistence, disk-backed source streaming, visible-range timeline
      rendering, cancellation/progress, and session CPU/memory budgets.

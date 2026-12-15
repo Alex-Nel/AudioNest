@@ -1,0 +1,127 @@
+using AudioNest.Audio.Effects;
+using AudioNest.Domain;
+using AudioNest.Hardware;
+
+namespace AudioNest.Audio;
+
+/// <summary>One execution of a prepared graph. Never share processor state or scratch between executions.</summary>
+public sealed class RenderPlan
+{
+    private readonly PreparedGraph _graph;
+    // Control-thread-only reuse snapshot. Lifetime follows this graph, including
+    // abandoned preparations. No native instance or mutable DSP state is shared.
+    internal IPluginPlanBuilder? PluginCache { get; set; }
+    private readonly AudioMixer _mixer;
+    private long? _nextFrame;
+    public PcmFormat Format { get; }
+    public long Duration { get; }
+    public int NormalizationAnalysisCount => _graph.NormalizationAnalysisCount;
+
+    public RenderPlan(AudioProject project, Func<Guid, AudioBuffer> getBuffer, IAudioEffectFactory? effects = null,
+        RenderPlan? previous = null, bool limitOutput = true, IReadOnlySet<Guid>? preparedClips = null,
+        bool centerMonoOutput = true, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        project.Validate();
+        Format = new(project.SampleRate, 2);
+        Duration = project.Duration;
+        _mixer = new AudioMixer(limitOutput, centerMonoOutput);
+        _graph = RenderPlanBuilder.Build(project, getBuffer, effects ?? BuiltInEffectFactory.Shared, _mixer,
+            previous?.Format == Format ? previous._graph : null, preparedClips, cancellationToken);
+        Reset();
+    }
+
+    /// <summary>Exact rendering for analysis, plugin preparation and export. Read failures propagate.</summary>
+    public void Render(long start, Span<float> output, CancellationToken cancellationToken = default) =>
+        RenderCore(start, output, realtime: false, cancellationToken);
+
+    // Acquire all voices before processing even the first quantum of a device
+    // callback. Mono output may require several stereo renders under one reservation.
+    internal bool TryReserve(long start, int frames)
+    {
+        var inputs = _graph.ReservableInputs;
+        for (var i = 0; i < inputs.Length; i++)
+        {
+            var input = inputs[i];
+            var from = Math.Max(start, input.Clip.Start);
+            var to = Math.Min(start + frames, input.Clip.End);
+            if (from >= to || input.Realtime.TryReserve(input.Clip.SourceOffset + (from - input.Clip.Start),
+                (int)(to - from))) continue;
+            Release(start, frames, i);
+            return false;
+        }
+        return true;
+    }
+
+    internal void Release(long start, int frames) => Release(start, frames, _graph.ReservableInputs.Length);
+
+    private void Release(long start, int frames, int count)
+    {
+        while (count > 0)
+        {
+            var input = _graph.ReservableInputs[--count];
+            var from = Math.Max(start, input.Clip.Start);
+            var to = Math.Min(start + frames, input.Clip.End);
+            if (from < to) input.Realtime.Release(input.Clip.SourceOffset + (from - input.Clip.Start), (int)(to - from));
+        }
+    }
+
+    /// <summary>Device callback path. Only resident reads are allowed.</summary>
+    internal bool TryRender(long start, Span<float> output) => RenderCore(start, output, realtime: true, default);
+
+    private bool RenderCore(long start, Span<float> output, bool realtime, CancellationToken cancellationToken)
+    {
+        output.Clear();
+        if (_nextFrame is { } expected && expected != start) Reset();
+        var totalFrames = output.Length / Format.Channels;
+        for (var offset = 0; offset < totalFrames; offset += AudioMixer.QuantumFrames)
+        {
+            var frames = Math.Min(AudioMixer.QuantumFrames, totalFrames - offset);
+            var block = output.Slice(offset * Format.Channels, frames * Format.Channels);
+            if (!_mixer.Mix(_graph.Tracks, start + offset, block, Duration, realtime, cancellationToken))
+            {
+                output.Clear();
+                return false;
+            }
+        }
+        _nextFrame = start <= long.MaxValue - totalFrames ? start + totalFrames : null;
+        return true;
+    }
+
+    /// <summary>Only the audio thread transfers matching envelopes and delays during a live handoff.</summary>
+    public void AdoptStateFrom(RenderPlan previous)
+    {
+        static void Transfer(IAudioProcessor[] next, EffectSpec[] descriptions, IAudioProcessor[] old, EffectSpec[] oldDescriptions)
+        {
+            for (var i = 0; i < next.Length; i++)
+                for (var j = 0; j < old.Length; j++)
+                    if (ReferenceEquals(descriptions[i], oldDescriptions[j]))
+                    {
+                        next[i].CopyStateFrom(old[j]);
+                        break;
+                    }
+        }
+
+        foreach (var track in _graph.Tracks)
+            foreach (var oldTrack in previous._graph.Tracks)
+            {
+                if (track.Id != oldTrack.Id || track.Mono != oldTrack.Mono) continue;
+                Transfer(track.Effects, track.Descriptions, oldTrack.Effects, oldTrack.Descriptions);
+                foreach (var clip in track.Clips)
+                    foreach (var oldClip in oldTrack.Clips)
+                        if (clip.Clip.Id == oldClip.Clip.Id)
+                            Transfer(clip.Effects, clip.Descriptions, oldClip.Effects, oldClip.Descriptions);
+                break;
+            }
+    }
+
+    public void Reset()
+    {
+        _nextFrame = null;
+        foreach (var track in _graph.Tracks)
+        {
+            AudioMixer.Reset(track.Effects);
+            foreach (var clip in track.Clips) AudioMixer.Reset(clip.Effects);
+        }
+    }
+}

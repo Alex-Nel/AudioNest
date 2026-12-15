@@ -6,13 +6,14 @@ namespace AudioNest.Audio;
 public static class WaveExporter
 {
     /// <summary>Stream a render plan as PCM16 WAV, replacing the destination only on success.</summary>
-    public static void Export(RenderPlan plan, string path, CancellationToken cancellationToken = default)
+    public static void Export(RenderPlan plan, string path, CancellationToken cancellationToken = default,
+        IProgress<double>? progress = null)
     {
         // Classic RIFF uses 32-bit chunk lengths, so reject oversized mixes before creating a file.
         var dataBytes = checked(plan.Duration * plan.Format.Channels * sizeof(short));
         if (dataBytes > uint.MaxValue - 36) throw new NotSupportedException("Mixdown exceeds WAV's 4 GB limit.");
 
-        AudioExporter.WriteAtomically(path, temp =>
+        AudioExporter.WriteAtomically(path, cancellationToken, temp =>
         {
             using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
             using var writer = new BinaryWriter(stream, Encoding.ASCII);
@@ -35,7 +36,7 @@ public static class WaveExporter
             {
                 foreach (var sample in block)
                     writer.Write((short)Math.Round(sample * short.MaxValue));
-            });
+            }, progress);
             stream.Flush(true);
         });
     }

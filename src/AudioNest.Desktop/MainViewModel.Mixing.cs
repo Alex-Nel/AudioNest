@@ -32,7 +32,7 @@ public sealed partial class MainViewModel
             Volume = (float)(volume ?? t.Volume),
             Pan = t.Layout == TrackChannelLayout.Mono ? 0 : (float)(pan ?? t.Pan)
         });
-        _transport.UpdatePlan(PreparePlan(preview));
+        _engine.Preview(preview);
     }
 
     public void SetClipName(Guid clip, string name) => Edit("Clip name",
@@ -58,7 +58,7 @@ public sealed partial class MainViewModel
     {
         if (!CanEdit) return;
         var preview = ProjectEdits.UpdateClip(Project, clip, c => ClipMix(c, volume, pan));
-        _transport.UpdatePlan(PreparePlan(preview));
+        _engine.Preview(preview);
     }
 
     public void SetTrackName(Guid id, string name) => Edit("Track name",
@@ -89,7 +89,7 @@ public sealed partial class MainViewModel
     /// <summary>Rebuild playback from committed metadata after a preview is cancelled.</summary>
     public void RestoreMixPreview()
     {
-        if (CanEdit) _transport.UpdatePlan(PreparePlan(Project));
+        if (CanEdit) _engine.Preview(Project);
     }
 
     public void SetTrackPan(Guid id, float pan) => Edit("Track stereo balance",

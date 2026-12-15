@@ -1,0 +1,102 @@
+using AudioNest.Hardware;
+
+namespace AudioNest.Audio;
+
+/// <summary>Immutable frame-addressed PCM. Readers live as long as their prepared graph.
+/// Destinations contain complete interleaved frames. Acquire readers outside the audio callback.</summary>
+public interface IAudioSource
+{
+    PcmFormat Format { get; }
+    long FrameCount { get; }
+    IRealtimeAudioReader Realtime { get; }
+    IOfflineAudioReader Offline { get; }
+}
+
+public interface IRealtimeAudioReader
+{
+    bool AlwaysResident => false;
+
+    /// <summary>Guarantee all subreads until Release, or return false holding nothing.
+    /// Evicting readers must pin the range. No allocation, I/O or waiting.
+    /// Reservations can overlap and release in reverse order.</summary>
+    bool TryReserve(long startFrame, int frames);
+    void Release(long startFrame, int frames);
+
+    /// <summary>Copy resident audio only. Never wait, allocate or perform I/O. False means unavailable.</summary>
+    bool TryRead(long startFrame, Span<float> destination);
+}
+
+public interface IOfflineAudioReader
+{
+    /// <summary>Fill the entire range or fail. For preparation and offline jobs only.</summary>
+    void Read(long startFrame, Span<float> destination, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Stable asset identity shared by clips, history, clipboard and prepared graphs.</summary>
+public sealed class AudioBuffer
+{
+    public AudioBuffer(DecodedAudio audio, CancellationToken cancellationToken = default)
+        : this(new MemoryAudioSource(audio), cancellationToken) { }
+    private AudioBuffer(MemoryAudioSource source, CancellationToken cancellationToken)
+        : this(source, new WaveformCache(source, cancellationToken)) { }
+
+    public AudioBuffer(IAudioSource source, IWaveform waveform)
+    {
+        source.Format.Validate();
+        if (source.FrameCount <= 0) throw new InvalidDataException("Audio contains no complete frames.");
+        Source = source;
+        Waveform = waveform;
+    }
+
+    public IAudioSource Source { get; }
+    public IWaveform Waveform { get; }
+    public PcmFormat Format => Source.Format;
+    public long FrameCount => Source.FrameCount;
+    public WavePeak Peak(long from, long to, bool mono = false) => Waveform.Peak(from, to, mono);
+
+    // Single-frame inspection only. Mixing and baking use contiguous ranges.
+    public float Sample(long frame, int channel)
+    {
+        Span<float> samples = stackalloc float[Format.Channels];
+        Source.Offline.Read(frame, samples);
+        return samples[channel];
+    }
+}
+
+internal sealed class MemoryAudioSource : IAudioSource, IRealtimeAudioReader, IOfflineAudioReader
+{
+    private readonly float[] _samples;
+    public PcmFormat Format { get; }
+    public long FrameCount => _samples.LongLength / Format.Channels;
+    public IRealtimeAudioReader Realtime => this;
+    public bool AlwaysResident => true;
+    public bool TryReserve(long startFrame, int frames) => startFrame >= 0 && frames >= 0 && startFrame <= FrameCount - frames;
+    public void Release(long startFrame, int frames) { }
+    public IOfflineAudioReader Offline => this;
+
+    public MemoryAudioSource(DecodedAudio audio)
+    {
+        audio.Format.Validate();
+        if (audio.Samples.Length == 0 || audio.Samples.Length % audio.Format.Channels != 0)
+            throw new InvalidDataException("Audio contains no complete frames.");
+        Format = audio.Format;
+        _samples = audio.Samples;
+    }
+
+    internal ReadOnlySpan<float> Range(long start, int samples) =>
+        _samples.AsSpan(checked((int)(start * Format.Channels)), samples);
+
+    public bool TryRead(long startFrame, Span<float> destination)
+    {
+        if (startFrame < 0 || destination.Length % Format.Channels != 0 ||
+            startFrame > FrameCount - destination.Length / Format.Channels) return false;
+        Range(startFrame, destination.Length).CopyTo(destination);
+        return true;
+    }
+
+    public void Read(long startFrame, Span<float> destination, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!TryRead(startFrame, destination)) throw new ArgumentOutOfRangeException(nameof(startFrame));
+    }
+}

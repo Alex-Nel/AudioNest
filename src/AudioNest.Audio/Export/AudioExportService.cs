@@ -1,0 +1,23 @@
+using AudioNest.Domain;
+using AudioNest.Hardware;
+
+namespace AudioNest.Audio;
+
+public interface IAudioExportService
+{
+    Task ExportAsync(AudioProject project, string path, AudioFileFormat format,
+        CancellationToken cancellationToken = default, IProgress<double>? progress = null);
+}
+
+internal sealed class AudioExportService(IAudioEncoderFactory encoders, Func<AudioProject, CancellationToken, Task<RenderPlan>> prepare)
+    : IAudioExportService
+{
+    public async Task ExportAsync(AudioProject project, string path, AudioFileFormat format,
+        CancellationToken cancellationToken = default, IProgress<double>? progress = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // Resolve shared media on the control thread, then render an independent graph on a worker.
+        var plan = await prepare(project, cancellationToken);
+        await Task.Run(() => AudioExporter.Export(plan, path, format, encoders, cancellationToken, progress), cancellationToken);
+    }
+}

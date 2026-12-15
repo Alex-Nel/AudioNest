@@ -9,6 +9,31 @@ namespace AudioNest.Tests;
 
 public sealed class CodecTests
 {
+    [Fact]
+    [Trait("Category", "NativeCodec")]
+    public void DecoderSessionReadsWholeFramesAndReleasesFileAfterCancellation()
+    {
+        using var directory = new TempDirectory();
+        var path = TestProjects.WriteWave(directory.Path, 4099);
+        using var backend = new SoundFlowBackend();
+        var expected = backend.Decode(path, new(48000, 2));
+        using (var decoder = backend.OpenDecoder(path, expected.Format))
+        {
+            Assert.Equal(expected.Format, decoder.Format);
+            var block = new float[254];
+            var offset = 0;
+            while (decoder.Read(block) is var frames && frames > 0)
+            {
+                var count = frames * decoder.Format.Channels;
+                Assert.True(expected.Samples.AsSpan(offset, count).SequenceEqual(block.AsSpan(0, count)));
+                offset += count;
+            }
+            Assert.Equal(expected.Samples.Length, offset);
+            Assert.Throws<OperationCanceledException>(() => decoder.Read(block, new CancellationToken(true)));
+        }
+        using var exclusive = File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+    }
+
     [Theory]
     [Trait("Category", "NativeCodec")]
     [InlineData(AudioFileFormat.Wav)]

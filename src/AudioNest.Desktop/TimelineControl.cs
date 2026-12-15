@@ -116,7 +116,7 @@ public sealed partial class TimelineControl : Control
                     if (clip.Locked) label += "  · LOCKED";
                     if (clip.Effects.Any(e => e.Kind == EffectKind.HardLimiter)) label += "  · LIM";
                     Text(context, label, new Point(Math.Max(rect.X + 8, visible.Left + 8), rect.Y + 4), palette.Text, 11);
-                    var buffer = vm.Buffer(clip.AssetId);
+                    var peaks = vm.Waveform(clip.AssetId);
                     var pen = new Pen(palette.Wave, 1);
                     var center = rect.Y + 30 + (rect.Height - 30) / 2;
                     var amplitude = Math.Max(8, (rect.Height - 44) / 2);
@@ -132,7 +132,7 @@ public sealed partial class TimelineControl : Control
                             var from = clip.SourceOffset + (long)(pixel / rect.Width * clip.Length);
                             var to = Math.Min(clip.SourceOffset + clip.Length,
                                 clip.SourceOffset + (long)((pixel + 2) / rect.Width * clip.Length) + 1);
-                            var peak = buffer.Peak(from, to, track.Layout == TrackChannelLayout.Mono);
+                            var peak = peaks.Peak(from, to, track.Layout == TrackChannelLayout.Mono);
                             var x = rect.X + pixel;
                             DrawWaveformColumn(context, pen, waveform, x, center, amplitude, peak.Minimum, peak.Maximum);
                         }
@@ -232,7 +232,7 @@ public sealed partial class TimelineControl : Control
             }
         }
     }
-    
+
     /// <summary>Draw a culture-aware label with the shared timeline typeface.</summary>
     internal static void Text(DrawingContext context, string value, Point point, IBrush brush, double size)
     {

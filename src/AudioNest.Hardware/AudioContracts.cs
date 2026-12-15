@@ -47,23 +47,52 @@ public interface IAudioRecording : IDisposable
 /// Replaceable boundary for devices and codecs. Framework/native types must stay in adapters.
 /// Decode returns data in targetFormat, not the source file's rate or channel layout.
 /// </summary>
-public interface IAudioBackend : IDisposable
+public interface IAudioBackend : IAudioDeviceProvider, IAudioOutputFactory, IAudioCaptureFactory,
+    IAudioDecoder, IAudioEncoderFactory, IDisposable
+{ }
+
+public interface IAudioDeviceProvider
 {
     /// <summary>Enumerate devices available for playback.</summary>
     IReadOnlyList<AudioDevice> GetOutputDevices();
 
     /// <summary>Enumerate devices available for recording.</summary>
     IReadOnlyList<AudioDevice> GetInputDevices();
+}
 
+public interface IAudioOutputFactory
+{
     /// <summary>Open an output device that fills buffers using the supplied callback.</summary>
     IAudioOutput OpenOutput(PcmFormat format, RenderAudio render, string? deviceId = null);
+}
 
+public interface IAudioCaptureFactory
+{
     /// <summary>Capture microphone audio into a file in the requested format.</summary>
     IAudioRecording StartRecording(PcmFormat format, string path, string? deviceId = null);
+}
 
+public interface IAudioDecoder
+{
     /// <summary>Read a media file as interleaved PCM in the target clock and layout.</summary>
     DecodedAudio Decode(string path, PcmFormat targetFormat, CancellationToken cancellationToken = default);
+}
 
+/// <summary>Sequential codec access before any fallback resampling or channel conversion.</summary>
+public interface IAudioDecoderFactory
+{
+    IAudioFileDecoder OpenDecoder(string path, PcmFormat preferredFormat);
+}
+
+public interface IAudioFileDecoder : IDisposable
+{
+    PcmFormat Format { get; }
+    /// <summary>Read complete interleaved frames in Format. Returns frames read, or zero at EOF.</summary>
+    int Read(Span<float> destination, CancellationToken cancellationToken = default);
+}
+
+public interface IAudioEncoderFactory
+{
     /// <summary>Create a streaming encoder for the requested file and PCM formats.</summary>
     IAudioFileEncoder OpenEncoder(string path, PcmFormat format, AudioFileFormat fileFormat);
 }

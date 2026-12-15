@@ -1,5 +1,4 @@
 using AudioNest.Application;
-using AudioNest.Audio;
 using AudioNest.Hardware;
 using AudioNest.Hardware.SoundFlow;
 using AudioNest.Persistence;
@@ -27,11 +26,9 @@ public partial class App : Avalonia.Application
             services.AddSingleton(_ => new AudioDeviceSettingsStore(Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest", "Settings")));
             services.AddSingleton(_ => new ProjectSession());
-            services.AddSingleton(p => new AudioLibrary(p.GetRequiredService<IAudioBackend>()));
-            services.AddSingleton(p => new AudioTransport(p.GetRequiredService<IAudioBackend>()));
+            services.AddSingleton(p => DesktopAudio.Create(p.GetRequiredService<IAudioBackend>()));
             services.AddSingleton(p => new MainViewModel(
-                p.GetRequiredService<ProjectSession>(), p.GetRequiredService<AudioLibrary>(),
-                p.GetRequiredService<AudioTransport>(), p.GetRequiredService<IAudioBackend>(),
+                p.GetRequiredService<ProjectSession>(), p.GetRequiredService<DesktopAudio>(),
                 p.GetRequiredService<IProjectStore>(), audioDevices: p.GetRequiredService<AudioDeviceSettingsStore>()));
             _services = services.BuildServiceProvider();
             desktop.MainWindow = new MainWindow(_services.GetRequiredService<MainViewModel>());

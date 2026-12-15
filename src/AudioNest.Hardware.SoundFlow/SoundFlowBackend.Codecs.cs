@@ -8,53 +8,90 @@ namespace AudioNest.Hardware.SoundFlow;
 // Decoding produces project-format, interleaved float PCM. No codec object escapes this adapter.
 public sealed partial class SoundFlowBackend
 {
-    /// <summary>Decode source media into bounded, target-format interleaved float PCM.</summary>
+    public IAudioFileDecoder OpenDecoder(string path, PcmFormat preferredFormat)
+    {
+        preferredFormat.Validate();
+        var extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        var stream = File.OpenRead(path);
+        try
+        {
+            var ffmpeg = extension is "aac" or "ogg" or "m4a" or "oga";
+            var decoder = ffmpeg
+                ? new FFmpegCodecFactory().CreateDecoder(stream, extension == "oga" ? "ogg" : extension, Convert(preferredFormat))
+                    ?? throw new NotSupportedException("Unsupported audio format.")
+                : Engine.CreateDecoder(stream, out _, Convert(preferredFormat));
+            if (decoder.Channels is < 1 or > 2 || decoder.SampleRate <= 0)
+            {
+                decoder.Dispose();
+                throw new NotSupportedException("Only mono and stereo sources are currently supported.");
+            }
+            return new FileDecoder(stream, decoder);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    private sealed class FileDecoder(FileStream stream, ISoundDecoder decoder) : IAudioFileDecoder
+    {
+        public PcmFormat Format { get; } = new(decoder.SampleRate, decoder.Channels);
+
+        public int Read(Span<float> destination, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (destination.IsEmpty || destination.Length % Format.Channels != 0)
+                throw new ArgumentException("Provide a nonempty buffer of complete frames.", nameof(destination));
+            var count = decoder.Decode(destination);
+            if (count < 0 || count > destination.Length || count % Format.Channels != 0)
+                throw new InvalidDataException("Decoder returned an invalid sample count.");
+            return count / Format.Channels;
+        }
+
+        public void Dispose()
+        {
+            try { decoder.Dispose(); }
+            finally { stream.Dispose(); }
+        }
+    }
+
+    /// <summary>Materialize a bounded RAM asset, preserving the existing whole-file resampling algorithm.</summary>
     public DecodedAudio Decode(string path, PcmFormat targetFormat, CancellationToken cancellationToken = default)
     {
-        using var stream = File.OpenRead(path);
-        var extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
-
-        // These containers need FFmpeg; other supported formats use the engine decoder.
-        var ffmpeg = extension is "aac" or "ogg" or "m4a" or "oga";
-        using var decoder = ffmpeg
-            ? new FFmpegCodecFactory().CreateDecoder(stream, extension == "oga" ? "ogg" : extension, Convert(targetFormat))
-                ?? throw new NotSupportedException("Unsupported audio format.")
-            : Engine.CreateDecoder(stream, out _, Convert(targetFormat));
-
-        if (decoder.Channels is < 1 or > 2 || decoder.SampleRate <= 0)
-            throw new NotSupportedException("Only mono and stereo sources are currently supported.");
+        cancellationToken.ThrowIfCancellationRequested();
+        using var decoder = OpenDecoder(path, targetFormat);
+        var source = decoder.Format;
 
         // RAM decoding is deliberately bounded; cancellation is checked between decoder blocks.
         var samples = new List<float>();
-        var block = new float[8192 * decoder.Channels];
-        var limit = checked(decoder.SampleRate * decoder.Channels * MaximumAssetSeconds);
+        var block = new float[8192 * source.Channels];
+        var limit = checked(source.SampleRate * source.Channels * MaximumAssetSeconds);
 
         while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var count = decoder.Decode(block);
+            var count = decoder.Read(block, cancellationToken) * source.Channels;
             if (count == 0) break;
-            if (count < 0 || count > block.Length) throw new InvalidDataException("Decoder returned an invalid sample count.");
             if (samples.Count > limit - count)
                 throw new NotSupportedException("The MVP supports up to 10 minutes per imported audio file.");
 
-            for (var i = 0; i < count; i++) samples.Add(block[i]);
+            samples.AddRange(block.AsSpan(0, count));
         }
 
         if (samples.Count == 0) throw new InvalidDataException("The file contains no decodable audio.");
 
         // Normalize rate before channel conversion; mono is duplicated, stereo is averaged.
         var data = samples.ToArray();
-        if (decoder.SampleRate != targetFormat.SampleRate)
-            data = MathHelper.ResampleLinear(data, decoder.Channels, decoder.SampleRate, targetFormat.SampleRate);
+        if (source.SampleRate != targetFormat.SampleRate)
+            data = MathHelper.ResampleLinear(data, source.Channels, source.SampleRate, targetFormat.SampleRate);
 
-        if (decoder.Channels != targetFormat.Channels)
+        if (source.Channels != targetFormat.Channels)
         {
             // Duplicate a mono frame for stereo, or average the two source channels for mono.
-            var converted = new float[data.Length / decoder.Channels * targetFormat.Channels];
-            for (var frame = 0; frame < data.Length / decoder.Channels; frame++)
+            var converted = new float[data.Length / source.Channels * targetFormat.Channels];
+            for (var frame = 0; frame < data.Length / source.Channels; frame++)
                 for (var ch = 0; ch < targetFormat.Channels; ch++)
-                    converted[frame * targetFormat.Channels + ch] = decoder.Channels == 1 ? data[frame]
+                    converted[frame * targetFormat.Channels + ch] = source.Channels == 1 ? data[frame]
                         : data[frame * 2] * 0.5f + data[frame * 2 + 1] * 0.5f;
             data = converted;
         }
@@ -73,7 +110,7 @@ public sealed partial class SoundFlowBackend
                 ?? throw new NotSupportedException("Encoder is not available.");
             return new FileEncoder(stream, encoder);
         }
-        
+
         // The file stream must be closed if encoder construction does not succeed.
         catch
         {

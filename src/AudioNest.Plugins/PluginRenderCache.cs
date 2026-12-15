@@ -11,17 +11,34 @@ namespace AudioNest.Plugins;
 /// Latency is removed per plugin before mixing. Native lifetimes end here.
 /// Playback, seek, live graph replacement, and export use ordinary managed buffers.
 /// </summary>
-public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
+public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegistry? registry = null) : IPluginPlanBuilder
 {
+    private string? _availability;
     private sealed record Cached(object Description, int Rate, bool Mono, long Duration, AudioBuffer[] Sources, Guid Asset, AudioBuffer Buffer);
-    private readonly Dictionary<Guid, Cached> _cache = [];
+    // Indexes are immutable after publication. Each staged plan replaces its own
+    // index, so an export or failed preparation cannot evict playback's bakes.
+    private IReadOnlyDictionary<Guid, Cached> _cache = ImmutableDictionary<Guid, Cached>.Empty;
+
+    public IPluginPlanBuilder Fork() => new PluginRenderCache(renderer, registry)
+    {
+        _availability = _availability,
+        _cache = _cache
+    };
 
     /// <summary>Invalidate prepared audio when plugin availability or registry state changes.</summary>
-    public void Clear() => _cache.Clear();
+    public void Clear() => _cache = ImmutableDictionary<Guid, Cached>.Empty;
 
     /// <summary>Bake plugin-containing chains into managed buffers before building a playback graph.</summary>
-    public RenderPlan Prepare(AudioProject project, Func<Guid, AudioBuffer> getBuffer, RenderPlan? previous = null)
+    public RenderPlan Prepare(AudioProject project, Func<Guid, AudioBuffer> getBuffer, RenderPlan? previous = null,
+        CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (registry is not null)
+        {
+            var stamp = $"{registry.Revision}:" + string.Join("|", registry.Entries.Select(e => $"{e.Key}:{e.Available}"));
+            if (_availability != stamp) Clear();
+            _availability = stamp;
+        }
         project.Validate();
 
         var format = new PcmFormat(project.SampleRate, 2);
@@ -42,7 +59,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
                 cached.Rate != project.SampleRate || cached.Mono != mono || cached.Duration != duration ||
                 !cached.Sources.AsSpan().SequenceEqual(sources))
             {
-                var audio = new AudioBuffer(new DecodedAudio(format, render()));
+                var audio = new AudioBuffer(new DecodedAudio(format, render()), cancellationToken);
                 cached = new(description, project.SampleRate, mono, duration, sources, Guid.NewGuid(), audio);
             }
 
@@ -73,15 +90,15 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
                 {
                     // Clip gain and mono folding precede its effect chain; pan stays in the live mixer.
                     var samples = Allocate(clip.Length);
-                    for (long i = 0; i < clip.Length; i++)
+                    var reader = source.Source.Offline;
+                    for (long at = 0; at < clip.Length; at += AudioBlock.Frames)
                     {
-                        var left = source.Sample(clip.SourceOffset + i, 0);
-                        var right = source.Sample(clip.SourceOffset + i, 1);
-                        samples[(int)i * 2] = (mono ? left * 0.5f + right * 0.5f : left) * clip.Volume;
-                        samples[(int)i * 2 + 1] = (mono ? left * 0.5f + right * 0.5f : right) * clip.Volume;
+                        var block = samples.AsSpan((int)at * 2, (int)Math.Min(AudioBlock.Frames, clip.Length - at) * 2);
+                        reader.Read(clip.SourceOffset + at, block, cancellationToken);
+                        AudioBlock.ApplyClipInput(block, mono, clip.Volume);
                     }
 
-                    return Process(samples, clip.Effects, format);
+                    return Process(samples, clip.Effects, format, cancellationToken);
                 });
 
                 // The baked source already includes clip effects and gain, so remove
@@ -111,11 +128,12 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
                         Tracks = [prepared with { Muted = false, Solo = false, Pan = 0, Effects = [] }]
                     };
 
-                    var sourcePlan = new RenderPlan(sourceProject, Resolve, limitOutput: false, preparedClips: preparedClips, centerMonoOutput: false);
+                    var sourcePlan = new RenderPlan(sourceProject, Resolve, limitOutput: false, preparedClips: preparedClips,
+                        centerMonoOutput: false, cancellationToken: cancellationToken);
                     var samples = Allocate(project.Duration);
-                    sourcePlan.Render(0, samples);
+                    sourcePlan.Render(0, samples, cancellationToken);
 
-                    return Process(samples, track.Effects, format);
+                    return Process(samples, track.Effects, format, cancellationToken);
                 });
 
                 // Replace the baked track mix with one synthetic full-duration clip.
@@ -131,45 +149,48 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer)
             tracks.Add(prepared);
         }
 
-        var plan = new RenderPlan(project with { Assets = assets.ToImmutable(), Tracks = tracks.ToImmutable() }, Resolve, previous: previous, preparedClips: preparedClips);
+        var plan = new RenderPlan(project with { Assets = assets.ToImmutable(), Tracks = tracks.ToImmutable() }, Resolve,
+            previous: previous, preparedClips: preparedClips, cancellationToken: cancellationToken);
 
         // Publish the cache only after the entire graph succeeds; failed native
         // preparation must not retain partial buffers or evict the working ones.
-        _cache.Clear();
-        foreach (var entry in staged) _cache.Add(entry.Key, entry.Value);
+        cancellationToken.ThrowIfCancellationRequested();
+        _cache = staged;
         return plan;
     }
 
     /// <summary>Process active built-in and native effects in their original serial order.</summary>
-    private float[] Process(float[] samples, ImmutableArray<EffectSpec> chain, PcmFormat format)
+    private float[] Process(float[] samples, ImmutableArray<EffectSpec> chain, PcmFormat format, CancellationToken cancellationToken)
     {
         // Preserve serial order across built-in/native boundaries, including normalizer input scans.
-        var builtins = new BuiltInEffectFactory();
+        var audio = new PluginAudioStream(samples, format.SampleRate, cancellationToken);
         foreach (var spec in EffectPackages.Active(chain))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (spec.Bypassed) continue;
-            
+
             if (spec.Kind == EffectKind.Plugin)
             {
-                samples = renderer.Render(spec.Plugin!, samples, format.SampleRate);
+                renderer.Process(spec.Plugin!, audio);
                 continue;
             }
 
-            var effect = builtins.Create(spec, format);
+            var effect = BuiltInEffectFactory.Shared.Create(spec, format);
             if (effect is IPeakNormalizer normalizer)
             {
                 // This array contains the actual output of every preceding effect,
                 // including plugins, so normalization measures the correct input.
                 double peak = 0;
-                foreach (var sample in samples) peak = Math.Max(peak, Math.Abs((double)sample));
+                audio.Transform(block => peak = AudioBlock.Peak(block, peak));
                 normalizer.SetInputPeak(peak);
             }
 
-            for (var at = 0; at < samples.Length; at += 2048)
-                effect.Process(samples.AsSpan(at, Math.Min(2048, samples.Length - at)));
-
-            foreach (var sample in samples)
-                if (!float.IsFinite(sample)) throw new InvalidDataException("Effect chain produced non-finite audio.");
+            audio.Transform(block =>
+            {
+                effect.Process(block);
+                foreach (var sample in block)
+                    if (!float.IsFinite(sample)) throw new InvalidDataException("Effect chain produced non-finite audio.");
+            });
         }
 
         return samples;

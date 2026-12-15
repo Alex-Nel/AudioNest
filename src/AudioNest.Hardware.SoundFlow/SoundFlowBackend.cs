@@ -13,7 +13,7 @@ namespace AudioNest.Hardware.SoundFlow;
 /// SoundFlow/MiniAudio adapter. Native initialization is lazy.
 /// Codec conversion and native session ownership are in the companion files.
 /// </summary>
-public sealed partial class SoundFlowBackend : IAudioBackend
+public sealed partial class SoundFlowBackend : IAudioBackend, IAudioDecoderFactory
 {
     private MiniAudioEngine? _engine;
 

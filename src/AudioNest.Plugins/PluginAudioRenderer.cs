@@ -1,12 +1,13 @@
 using AudioNest.Domain;
+using AudioNest.Audio;
 
 namespace AudioNest.Plugins;
 
 /// <summary>Preparation-time boundary for rendering one saved plugin instance over stereo PCM.</summary>
 public interface IPluginAudioRenderer
 {
-    /// <summary>Return processed interleaved stereo audio aligned to the input timeline.</summary>
-    float[] Render(PluginSpec specification, float[] input, int sampleRate);
+    /// <summary>Process private interleaved stereo working media in timeline order.</summary>
+    void Process(PluginSpec specification, IPluginAudioStream audio);
 }
 
 /// <summary>Offline render; native instances never escape preparation into a live graph.</summary>
@@ -18,10 +19,23 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
         // Missing or disabled registrations pass audio through while project settings remain intact.
         var registration = registry.Find(specification);
         if (registration?.Available != true) return input;
+        var result = (float[])input.Clone();
+        Process(registration, specification, new PluginAudioStream(result, sampleRate));
+        return result;
+    }
 
+    public void Process(PluginSpec specification, IPluginAudioStream audio)
+    {
+        if (registry.Find(specification) is { Available: true } registration)
+            Process(registration, specification, audio);
+    }
+
+    private static void Process(PluginRegistration registration, PluginSpec specification, IPluginAudioStream audio)
+    {
         using var session = new PluginSession(registration, specification);
         var plugin = session.Instance;
-        const int block = 1024;
+        const int block = AudioBlock.Frames;
+        var sampleRate = audio.SampleRate;
         plugin.Prepare(sampleRate, block);
         var latency = plugin.LatencySamples;
         if (latency < 0 || latency > sampleRate * 60)
@@ -30,14 +44,17 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
         var inputs = plugin.InputChannelCount;
         var outputs = plugin.OutputBuses.First(b => !b.IsAuxiliary).ChannelCount;
         var mainInputs = plugin.InputBuses.First(b => !b.IsAuxiliary).ChannelCount;
-        var frames = input.Length / 2;
-        var result = new float[input.Length];
+        var frames = audio.FrameCount;
+        var scratch = new float[block * 2];
+        var end = checked(frames + latency);
 
         // Render extra zero-input frames, then discard the reported latency from the front.
         // The prepared result retains the original timeline length.
-        for (long at = 0; at < (long)frames + latency; at += block)
+        for (long at = 0; at < end; at += block)
         {
-            var count = (int)Math.Min(block, (long)frames + latency - at);
+            var count = (int)Math.Min(block, end - at);
+            var available = (int)Math.Clamp(frames - at, 0, count);
+            if (available > 0) audio.Read(at, scratch.AsSpan(0, available * 2));
 
             // Native buses are planar. Feed main inputs from interleaved stereo,
             // averaging for mono and leaving auxiliary inputs and drain frames silent.
@@ -45,12 +62,13 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
             {
                 var buffer = plugin.GetInput(channel);
                 buffer.Clear();
-                if (channel >= mainInputs) continue; // unconnected sidechains receive silence
-                
-                for (var i = 0; i < count && at + i < frames; i++)
+                // Unconnected sidechains receive silence.
+                if (channel >= mainInputs) continue;
+
+                for (var i = 0; i < available; i++)
                 {
-                    var index = (int)(at + i) * 2;
-                    buffer[i] = mainInputs == 1 ? input[index] * 0.5f + input[index + 1] * 0.5f : input[index + channel];
+                    var index = i * 2;
+                    buffer[i] = mainInputs == 1 ? scratch[index] * 0.5f + scratch[index + 1] * 0.5f : scratch[index + channel];
                 }
             }
 
@@ -61,17 +79,16 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
             // Duplicate mono output into stereo and copy only the latency-corrected timeline range.
             var left = plugin.GetOutput(0);
             var right = plugin.GetOutput(outputs == 1 ? 0 : 1);
-            for (var i = 0; i < count; i++)
+            var skip = (int)Math.Clamp(latency - at, 0, count);
+            for (var i = skip; i < count; i++)
             {
-                var destination = at + i - latency;
-                if (destination < 0 || destination >= frames) continue;
                 if (!float.IsFinite(left[i]) || !float.IsFinite(right[i]))
                     throw new InvalidDataException($"{specification.Name} produced non-finite audio.");
-                result[(int)destination * 2] = left[i];
-                result[(int)destination * 2 + 1] = right[i];
+                scratch[(i - skip) * 2] = left[i];
+                scratch[(i - skip) * 2 + 1] = right[i];
             }
+            // Nonnegative latency means output only overwrites frames already read.
+            if (skip < count) audio.Write(at + skip - latency, scratch.AsSpan(0, (count - skip) * 2));
         }
-
-        return result;
     }
 }

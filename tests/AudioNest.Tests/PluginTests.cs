@@ -27,12 +27,16 @@ public sealed class PluginTests
         public int Calls;
         public bool Fail;
         public bool LeftOnly;
-        public float[] Render(PluginSpec specification, float[] input, int sampleRate)
+        public void Process(PluginSpec specification, IPluginAudioStream audio)
         {
             Calls++;
             if (Fail) throw new InvalidDataException("Test plugin failed");
             var gain = BitConverter.ToSingle(Convert.FromBase64String(specification.State));
-            return input.Select((s, i) => LeftOnly && i % 2 == 1 ? 0 : s * gain).ToArray();
+            audio.Transform(block =>
+            {
+                for (var i = 0; i < block.Length; i++)
+                    block[i] = LeftOnly && i % 2 == 1 ? 0 : block[i] * gain;
+            });
         }
     }
     private static AudioProject Chain(AudioProject project, bool track, params EffectSpec[] effects) => project with
