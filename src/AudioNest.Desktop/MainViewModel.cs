@@ -64,7 +64,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         _workspace = workspace ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest", "Media");
         AudioDevices = audioDevices ?? new AudioDeviceSettingsStore(Path.Combine(Path.GetDirectoryName(_workspace)!, "Settings"));
-        _transport.SetOutputDevice(AudioDevices.Current.Output?.Id);
+        _transport.SetOutputDevice(AudioDevices.Current.Output?.Id, AudioDevices.Current.MonoOutput);
         if (AudioDevices.LoadError is { } deviceError) _status = deviceError;
         Plugins = plugins ?? new PluginRegistry(Path.Combine(Path.GetDirectoryName(_workspace)!, "Plugins"));
         _pluginAudio = new PluginRenderCache(pluginRenderer ?? new PluginAudioRenderer(Plugins));

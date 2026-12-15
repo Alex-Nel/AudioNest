@@ -188,7 +188,7 @@ public sealed class SampleRateTests
         Assert.Contains(audio, s => s != 0);
         vm.Pause();
         vm.Record();
-        Assert.Equal(new PcmFormat(44100, 1), backend.RecordingFormat);
+        Assert.Equal(new PcmFormat(44100, 2), backend.RecordingFormat);
         await vm.ChangeSampleRateAsync(96000);
         Assert.Equal(44100, vm.Project.SampleRate);
         await vm.StopAsync();

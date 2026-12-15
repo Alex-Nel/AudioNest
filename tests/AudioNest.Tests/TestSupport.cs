@@ -82,7 +82,7 @@ internal sealed class FakeBackend : IAudioBackend
         OutputOpens++;
         OutputFormat = format;
         OutputDeviceId = deviceId;
-        return Output = new FakeOutput(render);
+        return Output = new FakeOutput(render, format.Channels);
     }
     public IAudioRecording StartRecording(PcmFormat format, string path, string? deviceId = null)
     {
@@ -97,7 +97,7 @@ internal sealed class FakeBackend : IAudioBackend
     public IAudioFileEncoder OpenEncoder(string path, PcmFormat format, AudioFileFormat fileFormat) =>
         throw new NotSupportedException("Fake backend only exports through the managed WAV writer.");
 
-    public sealed class FakeOutput(RenderAudio render) : IAudioOutput
+    public sealed class FakeOutput(RenderAudio render, int channels) : IAudioOutput
     {
         public bool Started { get; private set; }
         public int Stops { get; private set; }
@@ -106,7 +106,7 @@ internal sealed class FakeBackend : IAudioBackend
         public void Pull(Span<float> output) { output.Clear(); if (Started) render(output); }
         public float[] Pull(int frames)
         {
-            var output = new float[frames * 2];
+            var output = new float[frames * channels];
             Pull(output);
             return output;
         }

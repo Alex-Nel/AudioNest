@@ -4,6 +4,7 @@ using AudioNest.Audio;
 using AudioNest.Desktop;
 using AudioNest.Domain;
 using AudioNest.Hardware;
+using AudioNest.Hardware.SoundFlow;
 using AudioNest.Persistence;
 using Avalonia;
 using Avalonia.Controls;
@@ -71,6 +72,19 @@ public sealed class AudioDeviceSettingsTests
         store.Save(new());
         Assert.Equal(new(), new AudioDeviceSettingsStore(directory.Path).Current);
         Assert.Single(System.IO.Directory.GetFiles(directory.Path));
+    }
+
+    [Fact]
+    public void ExistingDeviceSettingsWithoutModesKeepDevicesAndDefaultToStereo()
+    {
+        using var directory = new TempDirectory();
+        File.WriteAllText(Path.Combine(directory.Path, "audio-devices.json"),
+            """{"version":1,"devices":{"input":{"id":"mic","name":"USB microphone"},"output":{"id":"speakers","name":"USB speakers"}}}""");
+        var store = new AudioDeviceSettingsStore(directory.Path);
+        Assert.Null(store.LoadError);
+        Assert.Equal(Chosen, store.Current);
+        Assert.False(store.Current.MonoInput);
+        Assert.False(store.Current.MonoOutput);
     }
 
     [Theory]
@@ -169,7 +183,7 @@ public sealed class AudioDeviceSettingsTests
         Assert.Equal(44100, f.Backend.OutputFormat!.Value.SampleRate);
         f.Vm.Record();
         Assert.Equal("mic", f.Backend.InputDeviceId);
-        Assert.Equal(new PcmFormat(44100, 1), f.Backend.RecordingFormat);
+        Assert.Equal(new PcmFormat(44100, 2), f.Backend.RecordingFormat);
         await f.Vm.StopAsync();
         var outputOpens = f.Backend.OutputOpens;
         await f.Vm.ExportAsync(Path.Combine(f.Directory.Path, "mix.wav"));
@@ -208,6 +222,122 @@ public sealed class AudioDeviceSettingsTests
         f.Vm.Play();
         Assert.Null(f.Backend.OutputDeviceId);
         Assert.Equal(position, f.Vm.Position);
+    }
+
+    [AvaloniaFact]
+    public async Task ChannelModesApplyIndependentlyAndMonoPlaybackFoldsOnlyTheFinalMix()
+    {
+        using var f = new Fixture();
+        var samples = new float[2049 * 2];
+        for (var frame = 0; frame < 2049; frame++)
+        {
+            samples[frame * 2] = frame / 4096f;
+            samples[frame * 2 + 1] = -0.25f;
+        }
+        f.Library.Add(TestProjects.AssetId, new AudioBuffer(new DecodedAudio(new(48000, 2), samples)));
+        f.Session.Open(TestProjects.Create(2049));
+        var project = f.Vm.Project;
+        f.Vm.Play();
+        Assert.Equal(new[] { 0f, -0.25f }, f.Backend.Output!.Pull(1));
+        var draft = f.Vm.CreateAudioDeviceOptions();
+        draft.MonoInput = true;
+        Assert.True(draft.Apply());
+        Assert.True(f.Transport.IsPlaying);
+        Assert.Equal(1, f.Backend.OutputOpens);
+
+        draft = f.Vm.CreateAudioDeviceOptions();
+        draft.MonoOutput = true;
+        Assert.True(draft.Apply());
+        Assert.False(f.Transport.IsPlaying);
+        Assert.Equal(1, f.Vm.Position);
+        Assert.Same(project, f.Vm.Project);
+        Assert.Equal(new AudioDeviceSettings(MonoInput: true, MonoOutput: true),
+            new AudioDeviceSettingsStore(f.Directory.Path).Current);
+        f.Vm.Play();
+        Assert.Equal(new PcmFormat(48000, 1), f.Backend.OutputFormat);
+        var mono = f.Backend.Output!.Pull(2050);
+        Assert.Equal(2050, mono.Length);
+        for (var i = 0; i < 2048; i++) Assert.Equal(((i + 1) / 4096f - 0.25f) / 2, mono[i]);
+        Assert.Equal(0, mono[^2]);
+        Assert.Equal(0, mono[^1]);
+        Assert.Equal(2049, f.Vm.Position);
+        Assert.False(f.Transport.IsPlaying);
+
+        var path = Path.Combine(f.Directory.Path, "stereo.wav");
+        await f.Vm.ExportAsync(path);
+        using (var reader = new BinaryReader(File.OpenRead(path)))
+        {
+            reader.BaseStream.Position = 22;
+            Assert.Equal(2, reader.ReadInt16());
+            reader.BaseStream.Position = 44;
+            Assert.Equal(0, reader.ReadInt16());
+            Assert.Equal(-8192, reader.ReadInt16());
+        }
+        Assert.Null(f.Vm.ApplyAudioDevices(new(MonoInput: true)));
+        f.Vm.Play();
+        Assert.Equal(new[] { 0f, -0.25f }, f.Backend.Output!.Pull(1));
+        f.Vm.SetTrackLayout(project.Tracks[0].Id, TrackChannelLayout.Mono);
+        var centered = f.Backend.Output.Pull(1);
+        Assert.Equal((1 / 4096f - 0.25f) / 2, centered[0]);
+        Assert.Equal(centered[0], centered[1]);
+    }
+
+    [AvaloniaFact]
+    public async Task RecordingChannelsFollowInputModeEvenOnAMonoTrack()
+    {
+        using var f = new Fixture();
+        f.Vm.SetTrackLayout(f.Vm.Project.Tracks[0].Id, TrackChannelLayout.Mono);
+        Assert.Null(f.Vm.ApplyAudioDevices(new(MonoInput: true)));
+        f.Vm.Record();
+        Assert.Equal(new PcmFormat(48000, 1), f.Backend.RecordingFormat);
+        await f.Vm.StopAsync();
+        Assert.Null(f.Vm.ApplyAudioDevices(new(MonoOutput: true)));
+        f.Vm.Record();
+        Assert.Equal(new PcmFormat(48000, 2), f.Backend.RecordingFormat);
+        await f.Vm.StopAsync();
+    }
+
+    [AvaloniaFact]
+    [Trait("Category", "NativeCodec")]
+    public async Task StereoTakeRecordedOnMonoTrackRetainsBothChannelsAfterSaveAndReopen()
+    {
+        using var f = new Fixture();
+        using var codec = new SoundFlowBackend();
+        f.Backend.DecodeAudio = (path, format) => codec.Decode(path, format);
+        var trackId = f.Vm.Project.Tracks[0].Id;
+        f.Vm.SetTrackLayout(trackId, TrackChannelLayout.Mono);
+        f.Vm.Record();
+        Assert.Equal(new PcmFormat(48000, 2), f.Backend.RecordingFormat);
+
+        // Stand in for the microphone with a real stereo WAV at the recorder's path.
+        var take = Assert.Single(Directory.GetFiles(Path.Combine(f.Directory.Path, "Media"), "*.wav"));
+        var samples = new float[480 * 2];
+        for (var i = 0; i < samples.Length; i += 2)
+        {
+            samples[i] = 0.25f;
+            samples[i + 1] = 0.75f;
+        }
+        var buffer = new AudioBuffer(new DecodedAudio(new(48000, 2), samples));
+        WaveExporter.Export(new RenderPlan(TestProjects.Create(480), _ => buffer), take);
+        var original = await File.ReadAllBytesAsync(take);
+        await f.Vm.StopAsync();
+        var project = Path.Combine(f.Directory.Path, "recording.audionest");
+        await f.Vm.SaveAsync(project);
+        f.Vm.New();
+        File.Delete(take);
+        await f.Vm.OpenAsync(project);
+        Assert.Equal(TrackChannelLayout.Mono, Assert.Single(f.Vm.Project.Tracks).Layout);
+        var savedTake = Assert.Single(f.Vm.Project.Assets).Path;
+        Assert.Equal(original, await File.ReadAllBytesAsync(savedTake));
+
+        f.Vm.Play();
+        var output = f.Backend.Output!;
+        Assert.All(output.Pull(1), sample => Assert.Equal(0.5f, sample, 4));
+        f.Vm.SetTrackLayout(trackId, TrackChannelLayout.Stereo);
+        var stereo = output.Pull(1);
+        Assert.Equal(0.25f, stereo[0], 4);
+        Assert.Equal(0.75f, stereo[1], 4);
+        Assert.Equal(original, await File.ReadAllBytesAsync(savedTake));
     }
 
     [AvaloniaFact]
@@ -347,11 +477,33 @@ public sealed class AudioDeviceSettingsTests
         var window = new MainWindow(f.Vm) { WindowState = WindowState.Normal };
         window.Show(); Layout();
         var edit = window.FindControl<Menu>("EditorMenuBar")!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Edit"));
-        var command = edit.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Audio devices…")).Command!;
+        var command = edit.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Input/Output Devices…")).Command!;
         command.Execute(null); Layout();
         var dialog = Assert.IsType<AudioDevicesWindow>(Assert.Single(window.OwnedWindows));
         var model = Assert.IsType<AudioDeviceOptionsViewModel>(dialog.DataContext);
+        Assert.Equal("Input/Output Devices", dialog.Title);
         Assert.False(dialog.FindControl<Button>("ApplyDevicesButton")!.IsEnabled);
+        var monoInput = dialog.FindControl<RadioButton>("InputMonoButton")!;
+        var stereoInput = dialog.FindControl<RadioButton>("InputStereoButton")!;
+        var monoOutput = dialog.FindControl<RadioButton>("OutputMonoButton")!;
+        var stereoOutput = dialog.FindControl<RadioButton>("OutputStereoButton")!;
+        Assert.False(monoInput.IsChecked);
+        Assert.False(monoOutput.IsChecked);
+        Assert.True(stereoInput.IsChecked);
+        Assert.True(stereoOutput.IsChecked);
+        Click(dialog, monoInput);
+        Assert.False(stereoInput.IsChecked);
+        Click(dialog, monoOutput);
+        Assert.True(monoInput.IsChecked);
+        Assert.True(monoOutput.IsChecked);
+        Assert.False(stereoOutput.IsChecked);
+        Click(dialog, stereoInput);
+        Click(dialog, stereoOutput);
+        Assert.False(model.CanApply);
+        Click(dialog, monoInput);
+        Assert.True(model.MonoInput);
+        Assert.False(model.MonoOutput);
+        Assert.True(dialog.FindControl<Button>("ApplyDevicesButton")!.IsEnabled);
         var input = dialog.FindControl<ComboBox>("InputDeviceBox")!;
         var outputLabel = dialog.FindControl<TextBlock>("OutputDeviceLabel")!;
         Assert.InRange(outputLabel.Bounds.Top - input.Bounds.Bottom, 25, 27);
@@ -363,6 +515,7 @@ public sealed class AudioDeviceSettingsTests
         Layout();
         Click(dialog, dialog.FindControl<Button>("RefreshDevicesButton")!);
         Assert.Equal("mic", model.Input!.Id);
+        Assert.True(monoInput.IsChecked);
         Assert.Equal(0, f.Backend.OutputOpens);
         Assert.Null(f.Backend.Recording);
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
@@ -377,10 +530,16 @@ public sealed class AudioDeviceSettingsTests
         dialog.FindControl<ComboBox>("InputDeviceBox")!.SelectedItem = model.Inputs.Single(c => c.Id == "mic");
         dialog.FindControl<ComboBox>("OutputDeviceBox")!.SelectedItem = model.Outputs.Single(c => c.Id == "speakers");
         Layout();
+        Click(dialog, dialog.FindControl<RadioButton>("OutputMonoButton")!);
         Assert.True(dialog.FindControl<Button>("ApplyDevicesButton")!.IsEnabled);
         Click(dialog, dialog.FindControl<Button>("ApplyDevicesButton")!);
         Assert.Empty(window.OwnedWindows);
-        Assert.Equal(Chosen, f.Settings.Current);
+        Assert.Equal(Chosen with { MonoOutput = true }, f.Settings.Current);
+        command.Execute(null); Layout();
+        dialog = Assert.IsType<AudioDevicesWindow>(Assert.Single(window.OwnedWindows));
+        Assert.True(dialog.FindControl<RadioButton>("InputStereoButton")!.IsChecked);
+        Assert.True(dialog.FindControl<RadioButton>("OutputMonoButton")!.IsChecked);
+        Click(dialog, dialog.FindControl<Button>("CancelDevicesButton")!);
         Assert.Same(project, f.Vm.Project);
         Assert.False(f.Vm.IsDirty);
         Assert.False(f.Vm.CanUndo);

@@ -158,17 +158,19 @@ internal static class PackageSmoke
     {
         var project = vm.Project;
         var edit = window.FindControl<Menu>("EditorMenuBar")!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Edit"));
-        edit.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Audio devices…")).Command!.Execute(null);
+        edit.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Input/Output Devices…")).Command!.Execute(null);
         await Task.Delay(100);
         var dialog = window.OwnedWindows.OfType<AudioDevicesWindow>().Single();
         var draft = (AudioDeviceOptionsViewModel)dialog.DataContext!;
         dialog.FindControl<ComboBox>("InputDeviceBox")!.SelectedItem = draft.Inputs[1];
         dialog.FindControl<ComboBox>("OutputDeviceBox")!.SelectedItem = draft.Outputs[1];
+        dialog.FindControl<RadioButton>("OutputMonoButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         dialog.FindControl<Button>("ApplyDevicesButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Task.Delay(50);
         var loaded = new AudioDeviceSettingsStore(Path.Combine(directory, "Settings"));
         if (loaded.LoadError is not null || loaded.Current.Input?.Id != "smoke-input" ||
-            loaded.Current.Output?.Id != "smoke-output" || !ReferenceEquals(project, vm.Project) || dialog.IsVisible)
+            loaded.Current.Output?.Id != "smoke-output" || !loaded.Current.MonoOutput || loaded.Current.MonoInput ||
+            !ReferenceEquals(project, vm.Project) || dialog.IsVisible)
             throw new InvalidOperationException("Native AOT application audio device settings did not apply/persist independently.");
         Console.WriteLine("Audio devices: Native AOT Edit-menu dialog, selectors, settings JSON and project independence passed without physical audio.");
     }

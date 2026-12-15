@@ -24,9 +24,8 @@ public sealed partial class MainViewModel
             }
             if (settings.Input is not null) Check(settings.Input, _backend.GetInputDevices());
             if (settings.Output is not null) Check(settings.Output, _backend.GetOutputDevices());
-            var outputChanged = settings.Output?.Id != AudioDevices.Current.Output?.Id;
             AudioDevices.Save(settings); // Write failure leaves the running output untouched.
-            _transport.SetOutputDevice(settings.Output?.Id);
+            var outputChanged = _transport.SetOutputDevice(settings.Output?.Id, settings.MonoOutput);
             if (outputChanged) _outputPeak = 0;
             _status = outputChanged ? "Audio devices saved. Playback is paused; press Play to use the selected output." : "Audio devices saved.";
             Notify();

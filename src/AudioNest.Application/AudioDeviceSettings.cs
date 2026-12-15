@@ -4,7 +4,8 @@ namespace AudioNest.Application;
 public sealed record AudioDevicePreference(string Id, string Name);
 
 /// <summary>Application preferences, never project metadata. Null follows the OS default.</summary>
-public sealed record AudioDeviceSettings(AudioDevicePreference? Input = null, AudioDevicePreference? Output = null)
+public sealed record AudioDeviceSettings(AudioDevicePreference? Input = null, AudioDevicePreference? Output = null,
+    bool MonoInput = false, bool MonoOutput = false)
 {
     public void Validate()
     {

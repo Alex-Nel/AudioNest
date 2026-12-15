@@ -15,10 +15,10 @@ A digital audio workstation with non-destructive multitrack editing.
   instances, reset/update, and `.audiopack` import/export.
 - **VST 2/VST 3 effects:** isolated scanning, native or generic editors, saved
   instance state, and latency-compensated cached processing shared by playback/export.
-- **Recording and formats:** mono microphone capture with a live waveform;
+- **Recording and formats:** stereo or mono capture with a live waveform;
   WAV/MP3/AAC/M4A/OGG/FLAC import, WAV/MP3/AAC/OGG/FLAC export, and undoable
   project-rate conversion from 8–192 kHz.
-- **Audio device preferences:** Edit → Audio devices… selects recording input and
+- **Audio device preferences:** Edit → Input/Output Devices… selects recording input and
   playback output independently, with System default and persistent app-wide choices.
 - **Individual clip export:** right-click a timeline clip → **Export clip…** to
   export its trimmed audio with clip and track effects, without mixing other clips.
@@ -72,8 +72,18 @@ dotnet run --project src/AudioNest.Desktop
 Compatible on Windows, macOS, and Linux.
 Microphone capture needs OS permission and an available input device.
 
-Choose **Edit → Audio devices…** to select recording/playback devices. **Apply**
-saves choices for every project and future application launches; **Cancel** leaves
+Choose **Edit → Input/Output Devices…** to select recording and playback devices.
+Each has a separate **Mono / Stereo** selector. Both default to **Stereo**.
+Input mode sets the channel count for new recordings. Mono output averages the
+left and right channels after track mixing, for playback only. It does not
+change recordings, track layouts, or exports.
+
+With stereo output, mono tracks play centered and stereo tracks preserve left
+and right. Recording in stereo on a mono track keeps both channels in the saved
+take. Switching the track to stereo restores their separation, even after reopening
+the project. A mono recording on a stereo track starts with identical channels.
+
+**Apply** saves choices for every project and future launches; **Cancel** leaves
 them unchanged. **Refresh** rescans connected devices without starting playback or
 recording. **System default** uses the OS-selected device.
 
@@ -146,18 +156,12 @@ clip's name; whole-project export remains available from File → Export….
   the hardware adapter. Export uses default codec settings (no bitrate/quality UI).
   Individual decoded assets are limited to
   **10 minutes** and kept in RAM; this is not a large-session streaming engine.
-- Gain, compressor, limiter, peak normalizer, multiband noise reduction, amplifier,
-  reverb, echo, and distortion
-  are included. The final mix is
-  still safety-clamped, not loudness-normalized. Unchanged dynamics retain envelopes
-  across live mix edits; newly edited/bypassed effects and seeks restart their
-  envelopes without pre-roll or parameter crossfades.
-- Capture uses the selected input in mono with a live peak-envelope preview,
-  but no monitoring, overdub playback, or recording-time effects.
+- The final mix is still safety-clamped, not loudness-normalized. Unchanged dynamics retain envelopes across live mix edits.
+- Newly edited/bypassed effects and seeks restart their envelopes without pre-roll or parameter crossfades.
+- Monitoring, overdub playback, and recording-time effects are unavailable.
   The envelope retains at most ten minutes; longer takes still exceed the import cap.
 - Pitch/tempo/speed processing, learned-profile/AI denoising, convolution reverb,
-  and oversampled distortion are
-  **not implemented**. Extension contracts are not claims of those capabilities.
+  and oversampled distortion are **not implemented**. Extension contracts are not claims of those capabilities.
 - Undo/redo retains 200 metadata edits and is not persisted across sessions.
 - Working media is intentionally retained; clean it manually only after saving
   and verifying all projects that need it.

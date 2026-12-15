@@ -52,7 +52,7 @@ public sealed partial class SoundFlowBackend : IAudioBackend
 
         var matches = devices.Where(d => AudioDeviceIdentity.Create(Engine.ActiveBackend, d) == deviceId).ToArray();
         if (matches.Length != 1)
-            throw new InvalidOperationException("The selected audio device is unavailable or ambiguous. Choose a device in Edit → Audio devices.");
+            throw new InvalidOperationException("The selected audio device is unavailable or ambiguous. Choose a device in Edit → Input/Output Devices.");
         return matches[0];
     }
 

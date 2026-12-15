@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using AudioNest.Hardware;
 
 namespace AudioNest.Desktop;
 
@@ -104,7 +103,7 @@ public sealed partial class MainViewModel
         });
     }
 
-    /// <summary>Start a mono microphone take in project-owned media storage.</summary>
+    /// <summary>Capture at the project sample rate, independent of the track's playback layout.</summary>
     public void Record()
     {
         if (!CanEdit) return;
@@ -117,8 +116,9 @@ public sealed partial class MainViewModel
             _recordingPath = Path.Combine(_workspace, $"Take-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.wav");
             _recordingStart = Position;
             _recordingTrack = SelectedTrackId!.Value;
-            // Mono capture avoids assuming a stereo microphone; decode normalizes for the project.
-            _recording = _backend.StartRecording(new PcmFormat(Project.SampleRate, 1), _recordingPath, AudioDevices.Current.Input?.Id);
+            var devices = AudioDevices.Current;
+            var format = Format with { Channels = devices.MonoInput ? 1 : 2 };
+            _recording = _backend.StartRecording(format, _recordingPath, devices.Input?.Id);
             LiveRecording = _recording.Preview.Snapshot();
             _status = "Recording microphone. Press Stop to finish. Live monitoring is off.";
             Notify();

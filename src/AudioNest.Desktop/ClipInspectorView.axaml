@@ -69,14 +69,6 @@
       <Setter Property="FontSize" Value="12" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
-    <Style Selector="RadioButton.trackLayout">
-      <Setter Property="Padding" Value="8,4" />
-      <Setter Property="MinHeight" Value="28" />
-      <Setter Property="FontSize" Value="12" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" />
-      <Setter Property="HorizontalAlignment" Value="Stretch" />
-      <Setter Property="BorderThickness" Value="0" />
-    </Style>
     <Style Selector="Border.effectHeader">
       <Setter Property="Background" Value="{DynamicResource EffectHeaderBackground}" />
     </Style>
@@ -258,12 +250,12 @@
           <Border IsVisible="{Binding IsTrack}" IsEnabled="{Binding CanEdit}" BorderThickness="1"
                   BorderBrush="{DynamicResource EditorBorder}" CornerRadius="3" Padding="1">
             <Grid ColumnDefinitions="*,*">
-              <RadioButton x:Name="TrackMonoButton" Classes="trackLayout" Content="Mono"
+              <RadioButton x:Name="TrackMonoButton" Classes="channelLayout" Content="Mono"
                            Theme="{StaticResource {x:Type ToggleButton}}" CornerRadius="2,0,0,2"
                            IsChecked="{Binding IsMono, Mode=OneWay}" Click="TrackLayoutClick"
                            a:AutomationProperties.Name="Mono track"
                            ToolTip.Tip="Average the left and right channels and center the output. Source audio and saved pan settings are preserved." />
-              <RadioButton x:Name="TrackStereoButton" Grid.Column="1" Classes="trackLayout" Content="Stereo"
+              <RadioButton x:Name="TrackStereoButton" Grid.Column="1" Classes="channelLayout" Content="Stereo"
                            Theme="{StaticResource {x:Type ToggleButton}}" CornerRadius="0,2,2,0"
                            IsChecked="{Binding IsStereo, Mode=OneWay}" Click="TrackLayoutClick"
                            a:AutomationProperties.Name="Stereo track"

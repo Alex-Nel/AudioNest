@@ -144,6 +144,39 @@ public sealed class AudioTests
 
     [Fact]
     [Trait("Category", "NativeCodec")]
+    public void MonoWavePlaysIdenticalChannelsOnAStereoTrack()
+    {
+        using var directory = new TempDirectory();
+        var path = Path.Combine(directory.Path, "mono.wav");
+        const int frames = 480;
+        using (var writer = new BinaryWriter(File.Create(path)))
+        {
+            writer.Write("RIFF"u8);
+            writer.Write(36 + frames * 2);
+            writer.Write("WAVEfmt "u8);
+            writer.Write(16);
+            writer.Write((short)1); // PCM
+            writer.Write((short)1); // mono
+            writer.Write(48000);
+            writer.Write(96000);
+            writer.Write((short)2);
+            writer.Write((short)16);
+            writer.Write("data"u8);
+            writer.Write(frames * 2);
+            for (var i = 0; i < frames; i++) writer.Write((short)(i * 50));
+        }
+
+        using var backend = new SoundFlowBackend();
+        var buffer = new AudioBuffer(backend.Decode(path, new PcmFormat(48000, 2)));
+        var plan = new RenderPlan(TestProjects.Create(frames), _ => buffer);
+        var output = new float[frames * 2];
+        plan.Render(0, output);
+        Assert.True(output[^1] > 0);
+        for (var i = 0; i < frames; i++) Assert.Equal(output[2 * i], output[2 * i + 1]);
+    }
+
+    [Fact]
+    [Trait("Category", "NativeCodec")]
     public void SoundFlowDecodesExportAndResamplesWithoutOpeningAudioDevices()
     {
         using var directory = new TempDirectory();

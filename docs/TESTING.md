@@ -331,13 +331,15 @@ Use disposable test material first:
 - Confirm maximized startup with normal OS decorations, and restore the window.
   Start the app with no default audio device: editing should still work; Play or
   Record should show an actionable error without crashing.
-- Open Edit → Audio devices… and choose distinct playback/capture devices. Verify
+- Open Edit → Input/Output Devices… and choose distinct playback/capture devices. Verify
   names, System default, Refresh after connecting/removing hardware, Cancel/Escape,
   Apply, keyboard access and both themes. Do not start capture merely by opening
   the dialog. Check routing through physical speakers/headphones/microphones,
   supported project rates, permission failures, long/duplicate device names and DPI.
   Output changes pause without moving the playhead; input-only changes do not
-  interrupt playback. The next recording uses the selected input in mono.
+  interrupt playback. Both selectors default to Stereo. Verify Mono input records
+  a single channel and Mono output centers the mix without changing a stereo export.
+  Switch output back to Stereo and check that left/right separation returns.
   Change/New/Open projects and restart the app: choices must persist independently.
   Disconnect a saved device: no silent fallback to a different microphone. Reconnect
   and Refresh, or explicitly choose System default. Verify recording/busy guards.
@@ -510,8 +512,9 @@ Use disposable test material first:
 - Confirm separate Play and Pause buttons, skip-to-start/end, and live status-bar
   microsecond time/exact frame count while playing and seeking.
 - Apply gain/limiter to one segment and its parent track. Check mute and solo.
-- Grant microphone permission. Record a short mono take, stop, listen, save,
-  close, reopen, and export. Confirm recording has no monitoring feedback.
+- Grant microphone permission. On a stereo track, record a stereo input with
+  distinct left and right signals. Stop, listen, save, close, reopen, and export.
+  Verify channel separation and confirm recording has no monitoring feedback.
   Watch the draft waveform grow before Stop; stopping replaces the draft with
   exactly one imported clip, without retaining a duplicate.
 - Open File → Export…; choose destination with Browse or type it, change formats,

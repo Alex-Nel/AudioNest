@@ -21,20 +21,27 @@ public sealed class AudioDeviceOptionsViewModel : INotifyPropertyChanged
     private string? _refreshError;
     private AudioDeviceChoice? _input;
     private AudioDeviceChoice? _output;
+    private bool _monoInput;
+    private bool _monoOutput;
     public IReadOnlyList<AudioDeviceChoice> Inputs { get; private set; } = [];
     public IReadOnlyList<AudioDeviceChoice> Outputs { get; private set; } = [];
     public string Error { get; private set; } = "";
     public AudioDeviceChoice? Input { get => _input; set { _input = value; Changed(); } }
     public AudioDeviceChoice? Output { get => _output; set { _output = value; Changed(); } }
+    public bool MonoInput { get => _monoInput; set { _monoInput = value; Changed(); } }
+    public bool MonoOutput { get => _monoOutput; set { _monoOutput = value; Changed(); } }
     public bool CanApply => _canEdit() && _loadError is null && _refreshError is null &&
         Input is { Available: true } && Output is { Available: true } &&
-        (Input.Id != _original.Input?.Id || Output.Id != _original.Output?.Id);
+        (Input.Id != _original.Input?.Id || Output.Id != _original.Output?.Id ||
+         MonoInput != _original.MonoInput || MonoOutput != _original.MonoOutput);
 
     public AudioDeviceOptionsViewModel(IAudioBackend backend, AudioDeviceSettings current,
         Func<AudioDeviceSettings, string?> apply, Func<bool> canEdit, string? loadError = null)
     {
         _backend = backend;
         _original = current;
+        _monoInput = current.MonoInput;
+        _monoOutput = current.MonoOutput;
         _apply = apply;
         _canEdit = canEdit;
         _loadError = loadError;
@@ -77,7 +84,7 @@ public sealed class AudioDeviceOptionsViewModel : INotifyPropertyChanged
     public bool Apply()
     {
         if (!CanApply) return false;
-        Error = _apply(new(Input!.Preference, Output!.Preference)) ?? "";
+        Error = _apply(new(Input!.Preference, Output!.Preference, MonoInput, MonoOutput)) ?? "";
         Changed();
         return Error.Length == 0;
     }
