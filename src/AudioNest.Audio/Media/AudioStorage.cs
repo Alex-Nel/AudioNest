@@ -13,6 +13,7 @@ public sealed class AudioStorage
     private readonly Lazy<string> _directory;
     public int AssetLimit { get; }
     internal WaveformTiles Tiles { get; } = new();
+    internal PlaybackIo Io { get; } = new();
     public long ResidentBytes => Interlocked.Read(ref _reserved);
 
     public AudioStorage(string? cacheDirectory = null, int assetLimit = 16 * MiB, long memoryBudget = 96 * MiB)
@@ -49,13 +50,8 @@ public sealed class AudioStorage
         return path;
     }
 
-    internal void CheckSpace(long expectedBytes)
-    {
-        var directory = _directory.Value;
-        var drive = new DriveInfo(OperatingSystem.IsWindows() ? Path.GetPathRoot(Path.GetFullPath(directory))! : directory);
-        if (drive.AvailableFreeSpace - 32 * MiB < expectedBytes)
-            throw new IOException($"Not enough space in {directory} for the audio cache. Free disk space and retry.");
-    }
+    internal void CheckSpace(long expectedBytes) =>
+        AudioDiskSpace.Require(_directory.Value, expectedBytes, "the audio cache");
 
     internal SafeFileHandle CreateFile(long expectedBytes)
     {
@@ -103,12 +99,21 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
         _storage = storage;
         _format = format;
         var bytes = checked(expectedFrames * format.Channels * sizeof(float));
-        if (bytes > storage.AssetLimit) _file = storage.CreateFile(checked(bytes + bytes / 32));
+        if (bytes > storage.AssetLimit) _file = storage.CreateFile(EstimatedBytes(bytes));
+    }
+
+    // Includes the header and waveform pyramid even for mono PCM.
+    private static long EstimatedBytes(long bytes) => checked(bytes + bytes / 32 + 4096);
+
+    internal void Preflight(long frames)
+    {
+        var bytes = checked(frames * _format.Channels * sizeof(float));
+        if (bytes > _storage.AssetLimit) _storage.CheckSpace(EstimatedBytes(bytes));
     }
 
     private void Spill()
     {
-        _file = _storage.CreateFile(_samples * sizeof(float));
+        _file = _storage.CreateFile(EstimatedBytes(_samples * sizeof(float)));
         long at = 0;
         foreach (var chunk in _chunks)
         {
@@ -126,8 +131,11 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
         _reserved = 0;
     }
 
-    private void WriteFile(long at, ReadOnlySpan<float> data) =>
+    private void WriteFile(long at, ReadOnlySpan<float> data)
+    {
+        _storage.Io.Yield();
         RandomAccess.Write(_file!, MemoryMarshal.AsBytes(data), checked(DiskPcm.HeaderBytes + at * sizeof(float)));
+    }
 
     public void Append(ReadOnlySpan<float> data)
     {
@@ -176,6 +184,7 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
         var at = Offset(startFrame, destination.Length);
         if (_file is not null)
         {
+            _storage.Io.Yield(cancellationToken);
             DiskPcm.ReadExactly(_file, checked(DiskPcm.HeaderBytes + at * sizeof(float)), MemoryMarshal.AsBytes(destination));
             return;
         }
@@ -225,7 +234,7 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
         }
         if (_file is null) Spill();
         _storage.CheckSpace(bytes / 32);
-        var disk = new DiskPcm(_file!, _format, FrameCount);
+        var disk = new DiskPcm(_file!, _format, FrameCount, _storage.Io);
         var waveform = new DiskWaveform(disk, _storage.Tiles, token);
         var result = new AudioBuffer(disk, waveform, disk.Close);
         _file = null;

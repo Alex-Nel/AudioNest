@@ -165,7 +165,9 @@ clip's name; whole-project export remains available from File → Export….
 - Newly edited/bypassed effects and seeks restart their envelopes without pre-roll or parameter crossfades.
 - Monitoring, overdub playback, and recording-time effects are unavailable.
   Recording stops at the classic WAV size limit. If importing a take fails,
-  its original WAV remains in the working-media folder.
+  its original WAV remains in the working-media folder. After an interruption,
+  AudioNest checks unfinished takes on startup and lists recovered WAVs for
+  import. Only complete frames written to disk can be recovered.
 - Pitch/tempo/speed processing, learned-profile/AI denoising, convolution reverb,
   and oversampled distortion are **not implemented**. Extension contracts are not claims of those capabilities.
 - Undo/redo retains 200 metadata edits and is not persisted across sessions.

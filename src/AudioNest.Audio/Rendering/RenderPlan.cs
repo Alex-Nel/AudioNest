@@ -11,6 +11,7 @@ public sealed class RenderPlan : IDisposable
     private readonly AudioBuffer[] _buffers;
     private readonly IDisposable _lease;
     internal PreparedClip[] DiskVoices { get; }
+    internal PlaybackIo[] PlaybackQueues { get; }
     internal IDisposable RetainMedia() => AudioBuffer.Retain(_buffers);
     // Control-thread-only reuse snapshot. Lifetime follows this graph, including
     // abandoned preparations. No native instance or mutable DSP state is shared.
@@ -40,6 +41,7 @@ public sealed class RenderPlan : IDisposable
         _graph = RenderPlanBuilder.Build(project, Resolve, effects ?? BuiltInEffectFactory.Shared, _mixer,
             previous?.Format == Format ? previous._graph : null, preparedClips, cancellationToken);
         DiskVoices = _graph.Tracks.SelectMany(t => t.Clips).Where(c => c.Realtime is PageReader).ToArray();
+        PlaybackQueues = DiskVoices.Select(c => c.Source).OfType<DiskPcm>().Select(d => d.Io).Distinct().ToArray();
         Reset();
         _buffers = buffers.ToArray();
         _lease = RetainMedia();

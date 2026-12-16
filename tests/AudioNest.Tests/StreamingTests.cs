@@ -56,6 +56,77 @@ public sealed class StreamingTests
     }
 
     [Fact]
+    public async Task StopDetachesBlockedReadButRetainsMediaUntilWorkerExits()
+    {
+        using var backend = new FakeBackend();
+        using var source = new ControlledSource(48000, 0.25f);
+        using var transport = new AudioTransport(backend);
+        var released = false;
+        using var buffer = new AudioBuffer(source, source, () => released = true);
+        transport.SetPlan(new RenderPlan(TestProjects.Create(source.FrameCount), _ => buffer));
+        buffer.Dispose();
+        transport.Play();
+        try
+        {
+            Assert.True(source.Reading.Wait(5000));
+            await Task.Run(transport.Stop).WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(transport.IsPlaying);
+            Assert.False(transport.ReaderCompletion.IsCompleted);
+            transport.Dispose();
+            Assert.False(released);
+        }
+        finally { source.Continue.Set(); }
+        await transport.ReaderCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(released);
+        Assert.False(backend.Output!.Started);
+    }
+
+    [Fact]
+    public async Task EndOfPlaybackRetiresWorkerAndReplayPrimesAgain()
+    {
+        using var backend = new FakeBackend();
+        using var source = new ControlledSource(128, 0.25f);
+        source.Continue.Set();
+        using var transport = new AudioTransport(backend);
+        transport.SetPlan(new RenderPlan(TestProjects.Create(128), _ => new(source, source)));
+        for (var i = 0; i < 2; i++)
+        {
+            transport.Play();
+            Pull(transport, backend, new float[256]);
+            Assert.Equal(128, transport.Position);
+            Assert.False(transport.IsPlaying);
+            await transport.ReaderCompletion.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [Fact]
+    public void BufferFeedbackScalesWithRateAndRecoversAfterAStall()
+    {
+        var target = new BufferTarget();
+        target.Observe(TimeSpan.FromMilliseconds(500), false);
+        Assert.Equal(96000, target.Frames(48000));
+        target.Observe(TimeSpan.Zero, true);
+        Assert.Equal(4 * 192000, target.Frames(192000));
+        target.Observe(TimeSpan.FromSeconds(20), true);
+        Assert.Equal(4 * 8000, target.Frames(8000));
+        for (var i = 0; i < 40; i++) target.Observe(TimeSpan.Zero, false);
+        Assert.Equal(48000, target.Frames(48000));
+    }
+
+    [Fact]
+    public void ImpossibleCacheAllocationFailsBeforeWritingAndLeavesStorageUsable()
+    {
+        using var temp = new TempDirectory();
+        var storage = new AudioStorage(temp.Path, 0);
+        Assert.Throws<IOException>(() => storage.Create(new(48000, 2), 1L << 55));
+        Assert.Empty(Directory.GetFiles(temp.Path));
+        using var spool = storage.Create(new(48000, 2), 1);
+        spool.Append([0.25f, -0.25f]);
+        using var buffer = spool.Complete();
+        Assert.Equal(-0.25f, buffer.Sample(0, 1));
+    }
+
+    [Fact]
     public void SlowLiveReplacementHoldsClockAtOldEndThenResumesAtLargeSourceOffset()
     {
         using var backend = new FakeBackend();
@@ -437,6 +508,62 @@ public sealed class StreamingTests
         var decoded = backend.Decode(path, format);
         Assert.Equal(frames, decoded.FrameCount);
         Assert.True(samples.AsSpan(0, frames * channels).SequenceEqual(decoded.Samples));
+    }
+
+    [Fact]
+    [Trait("Category", "NativeCodec")]
+    public void LowSpaceDuringCaptureStopsWriterAndPreservesFlushedAudio()
+    {
+        using var temp = new TempDirectory();
+        var path = Path.Combine(temp.Path, $"Take-20260901-133000-{Guid.NewGuid():N}.wav");
+        var format = new PcmFormat(8000, 2);
+        var samples = Signal(8000);
+        var checks = 0;
+        using var writer = new TakeWriter(path, format, checkSpace: () =>
+        {
+            if (++checks > 1) throw new IOException("Disk full");
+        });
+        Assert.Equal(samples.Length, writer.Append(samples));
+        Assert.True(SpinWait.SpinUntil(() => writer.ShouldStop, 5000));
+        Assert.Equal(0, writer.Append(samples));
+        Assert.Contains("Disk full", Assert.Throws<IOException>(writer.Dispose).Message);
+        Assert.Equal(path, Assert.Single(TakeRecovery.Recover(temp.Path)));
+        using var backend = new SoundFlowBackend();
+        Assert.Equal(samples, backend.Decode(path, format).Samples);
+    }
+
+    [Fact]
+    [Trait("Category", "NativeCodec")]
+    public void RecoveryKeepsOnlyCompleteFramesAndSkipsActiveAndUnmarkedFiles()
+    {
+        using var temp = new TempDirectory();
+        string Take() => Path.Combine(temp.Path, $"Take-20260901-133000-{Guid.NewGuid():N}.wav");
+        var path = Take();
+        var active = Take();
+        var foreign = Take();
+        var format = new PcmFormat(48000, 2);
+        var samples = Signal(400);
+        using (var writer = new TakeWriter(active, format))
+        {
+            File.Copy(active + ".pending", path + ".pending");
+            using (var interrupted = File.Create(path))
+            {
+                TakeWriter.WriteHeader(interrupted, format, 0);
+                interrupted.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(samples.AsSpan()));
+                interrupted.Write([1, 2, 3, 4]);
+            }
+            File.Copy(path, foreign);
+            var original = File.ReadAllBytes(foreign);
+            Assert.Equal(path, Assert.Single(TakeRecovery.Recover(temp.Path)));
+            Assert.True(File.Exists(active + ".pending"));
+            Assert.Equal(original, File.ReadAllBytes(foreign));
+            Assert.False(File.Exists(path + ".pending"));
+            Assert.Empty(TakeRecovery.Recover(temp.Path));
+        }
+        Assert.False(File.Exists(active + ".pending"));
+        Assert.Equal(56 + samples.Length * sizeof(float), new FileInfo(path).Length);
+        using var backend = new SoundFlowBackend();
+        Assert.Equal(samples, backend.Decode(path, format).Samples);
     }
 
     [Fact]

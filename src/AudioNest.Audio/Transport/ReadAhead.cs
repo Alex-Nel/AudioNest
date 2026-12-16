@@ -44,8 +44,11 @@ internal sealed class ReadAhead : IDisposable
     private sealed record Window(RenderPlan Plan, long Start, long End, Dictionary<PageKey, float[]> Pages);
     private readonly Func<RenderPlan?> _plan;
     private readonly Func<long> _position;
-    private readonly ManualResetEventSlim _stop = new();
-    private readonly Thread _worker;
+    private volatile bool _stopped;
+    private int _missed;
+    private readonly BufferTarget _target = new();
+    internal Task Completion { get; }
+    internal bool Stopped => _stopped;
     private readonly List<float[]> _pool = [];
     private Window? _ready;
     private Window? _reading;
@@ -64,13 +67,25 @@ internal sealed class ReadAhead : IDisposable
     // finish a pending OS read without making the UI wait for it on every seek.
     public void Reprime() => Interlocked.Exchange(ref _request, new()).Ready.TrySetResult();
 
-    public ReadAhead(Func<RenderPlan?> plan, Func<long> position)
+    public ReadAhead(Func<RenderPlan?> plan, Func<long> position, Task previous)
     {
         _plan = plan;
         _position = position;
-        _worker = new Thread(Run) { IsBackground = true, Name = "AudioNest read-ahead" };
-        _worker.Start();
+        Completion = StartAsync(previous);
     }
+
+    // Serialize generations without joining a blocked OS read on the control
+    // thread. Superseded starts never allocate pages or spawn another worker.
+    private async Task StartAsync(Task previous)
+    {
+        await previous.ConfigureAwait(false);
+        if (!_stopped)
+            await Task.Factory.StartNew(Run, CancellationToken.None, TaskCreationOptions.LongRunning,
+                TaskScheduler.Default).ConfigureAwait(false);
+    }
+
+    public void Miss() => Volatile.Write(ref _missed, 1);
+    public void Finish() => _stopped = true;
 
     // Single callback consumer: publish a hazard pointer, then revalidate.
     // Never retry in the callback. A concurrent publication can defer one block.
@@ -100,16 +115,26 @@ internal sealed class ReadAhead : IDisposable
 
     private void Run()
     {
-        while (!_stop.IsSet)
+        try { Pump(); }
+        finally
+        {
+            Interlocked.Exchange(ref _ready, null);
+            _pool.Clear();
+        }
+    }
+
+    private void Pump()
+    {
+        while (!_stopped)
         {
             var request = Volatile.Read(ref _request);
-            if (request.Error is not null) { _stop.Wait(8); continue; }
+            if (request.Error is not null) { Thread.Sleep(8); continue; }
             var plan = _plan();
             if (plan is null || plan.DiskVoices.Length == 0 || _position() >= plan.Duration)
             {
                 if (_ready is not null) Interlocked.Exchange(ref _ready, null);
                 request.Ready.TrySetResult();
-                _stop.Wait(8);
+                Thread.Sleep(8);
                 continue;
             }
             try
@@ -121,19 +146,24 @@ internal sealed class ReadAhead : IDisposable
                     (current.End == plan.Duration || current.End - start >= Math.Max(minimum, (current.End - current.Start) / 2)))
                 {
                     request.Ready.TrySetResult();
-                    _stop.Wait(3);
+                    Thread.Sleep(3);
                     continue;
                 }
-                var next = Fill(plan, start, minimum, current, request);
-                if (next is not null && plan == _plan() && request == Volatile.Read(ref _request))
+                var began = System.Diagnostics.Stopwatch.GetTimestamp();
+                Window? next;
+                foreach (var queue in plan.PlaybackQueues) queue.BeginFill();
+                try { next = Fill(plan, start, minimum, current, request); }
+                finally { foreach (var queue in plan.PlaybackQueues) queue.EndFill(); }
+                if (!_stopped && next is not null && plan == _plan() && request == Volatile.Read(ref _request))
                 {
+                    _target.Observe(System.Diagnostics.Stopwatch.GetElapsedTime(began), Interlocked.Exchange(ref _missed, 0) != 0);
                     Interlocked.Exchange(ref _ready, next);
                     request.Ready.TrySetResult();
                 }
             }
             catch (Exception error)
             {
-                if (plan != _plan() || _stop.IsSet) continue;
+                if (plan != _plan() || _stopped) continue;
                 request.Error = error;
                 request.Ready.TrySetResult();
             }
@@ -146,7 +176,7 @@ internal sealed class ReadAhead : IDisposable
         var requested = new HashSet<PageKey>();
         var ordered = new List<PageKey>();
         var end = start;
-        var goal = start + Math.Min(plan.Duration - start, Math.Max(plan.Format.SampleRate, minimum));
+        var goal = start + Math.Min(plan.Duration - start, Math.Max(_target.Frames(plan.Format.SampleRate), minimum));
         // Breadth first: cover every voice for the nearest slice before extending.
         while (end < goal)
         {
@@ -186,7 +216,7 @@ internal sealed class ReadAhead : IDisposable
         var index = 0;
         foreach (var key in ordered)
         {
-            if (_stop.IsSet || _plan() != plan || request != Volatile.Read(ref _request)) return null;
+            if (_stopped || _plan() != plan || request != Volatile.Read(ref _request)) return null;
             if (current is not null && current.Pages.TryGetValue(key, out var reused))
             {
                 pages.Add(key, reused);
@@ -197,7 +227,9 @@ internal sealed class ReadAhead : IDisposable
             var buffer = _pool[index++];
             var frame = key.Number * PageReader.Frames;
             var frames = (int)Math.Min(PageReader.Frames, key.Source.FrameCount - frame);
-            key.Source.Offline.Read(frame, buffer.AsSpan(0, frames * 2));
+            var destination = buffer.AsSpan(0, frames * 2);
+            if (key.Source is DiskPcm disk) disk.ReadPage(frame, destination);
+            else key.Source.Offline.Read(frame, destination);
             pages.Add(key, buffer);
         }
         return new(plan, start, end, pages);
@@ -205,9 +237,7 @@ internal sealed class ReadAhead : IDisposable
 
     public void Dispose()
     {
-        _stop.Set();
+        Finish();
         _request.Ready.TrySetResult();
-        _worker.Join();
-        _stop.Dispose();
     }
 }

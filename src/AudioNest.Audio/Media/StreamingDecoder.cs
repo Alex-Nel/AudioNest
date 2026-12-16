@@ -60,6 +60,7 @@ internal static class StreamingDecoder
         float[] output, CancellationToken token)
     {
         var length = checked((long)((Int128)native.FrameCount * target.SampleRate / source.SampleRate));
+        result.Preflight(length);
         var ratio = length <= 1 ? 0 : (double)(native.FrameCount - 1) / (length - 1);
         var channels = source.Channels;
         var window = new float[(Block + 1) * channels];

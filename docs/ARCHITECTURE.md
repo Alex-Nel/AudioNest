@@ -133,13 +133,20 @@ calls with cancellation. Read errors propagate instead of becoming silent files.
 
 For disk voices, `ReadAhead` primes the output asynchronously. Its single worker
 fills 8,192-frame stereo pages, sharing reads across voices by source and page
-number. It targets one second, prioritizing all voices in the closest slice.
+number. It starts with a one-second target, increasing to at most four seconds
+in response to fill latency or underruns and backing off after fast fills.
+Nearest slices cover all voices first. Offline PCM, plugin spool and waveform
+I/O sharing that storage yield for up to 5 ms per operation during a fill;
+playback bypasses the wait. This is cooperative, not OS-level I/O priority.
 Each window holds at most 512 pages (32 MiB); the building, published and
 callback-protected windows share a reuse pool. The callback publishes its
 window reference and rechecks publication before reading. The worker cannot
 recycle the published or in-flight pages. Seeking replaces the prime request,
 so a stale read cannot restart the device. The transport reports misses,
-buffering and read failures for UI polling.
+buffering and read failures for UI polling. Natural completion retires the
+worker and drops its page pool. Stop detaches it without joining a blocked
+read. A later start waits asynchronously for the previous worker to finish,
+so only one fill owns pages and media leases per transport generation at a time.
 
 `AudioTransport` owns the output session and frame position. Only device callbacks
 advance playback position; UI timers merely sample `ITransportClock`. Stop/seek
@@ -523,6 +530,11 @@ failure. `TakeWriter` accepts complete float frames in a preallocated two-second
 ring. A writer thread drains to IEEE float WAV. Stop joins it and patches the
 RIFF and fact sizes. Queue overflow and write failure stop acceptance and report
 an error; the UI warns before the RIFF limit and finalizes at that boundary.
+The writer flushes roughly once per second and checks for four seconds of
+headroom above the 32 MiB disk reserve. A `.pending` sidecar identifies an
+unfinished take. Startup recovery requires exclusive access and verifies the
+writer's float WAV layout before trimming partial frames and repairing sizes.
+Recovered paths are shown for manual import; no project metadata is inferred.
 
 `RecordingPreview` publishes roughly 40 bins/second into a separate bounded queue
 with an atomic frame count. The UI maintains a structurally shared overview,

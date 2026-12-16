@@ -96,8 +96,11 @@ internal sealed class DiskWaveform : IWaveform
         }
     }
 
-    private void Read(long offset, long index, Span<Peaks> peaks) =>
+    private void Read(long offset, long index, Span<Peaks> peaks)
+    {
+        _pcm.Io.Yield();
         DiskPcm.ReadExactly(_pcm.File, checked(offset + index * 16), MemoryMarshal.AsBytes(peaks));
+    }
 
     public WavePeak Peak(long from, long to, bool mono = false)
     {

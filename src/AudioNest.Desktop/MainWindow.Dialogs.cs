@@ -8,6 +8,32 @@ namespace AudioNest.Desktop;
 // Dialogs gather user decisions; the view model owns the resulting edits and I/O.
 public partial class MainWindow
 {
+    internal Task ShowRecoveredTakesAsync(IReadOnlyList<string> takes)
+    {
+        var dialog = new Window
+        {
+            Title = "Recovered recordings",
+            Width = 540,
+            Height = 270,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var close = new Button { Content = "Close", IsDefault = true, IsCancel = true };
+        close.Click += (_, _) => dialog.Close();
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(20),
+            Spacing = 12,
+            Children =
+            {
+                new TextBlock { Text = "Use Import to add these recovered recordings to a project:" },
+                new TextBox { Text = string.Join(Environment.NewLine, takes), IsReadOnly = true,
+                    AcceptsReturn = true, TextWrapping = Avalonia.Media.TextWrapping.Wrap, Height = 120 },
+                close
+            }
+        };
+        return dialog.ShowDialog(this);
+    }
+
     /// <summary>Prompt for a track name, then rename the captured track ID.</summary>
     private async Task RenameTrackAsync(Guid id)
     {

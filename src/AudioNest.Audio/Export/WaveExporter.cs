@@ -15,6 +15,7 @@ public static class WaveExporter
 
         AudioExporter.WriteAtomically(path, cancellationToken, temp =>
         {
+            Hardware.AudioDiskSpace.Require(Path.GetDirectoryName(Path.GetFullPath(temp))!, dataBytes + 44, "WAV export");
             using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);
             using var writer = new BinaryWriter(stream, Encoding.ASCII);
 
