@@ -629,6 +629,8 @@ public sealed class StreamingTests
         Assert.True(SpinWait.SpinUntil(() => writer.ShouldStop, 5000));
         Assert.Equal(0, writer.Append(samples));
         Assert.Contains("Disk full", Assert.Throws<IOException>(writer.Dispose).Message);
+        Assert.True(writer.Metrics.Failed);
+        Assert.Equal(8000, writer.Metrics.DroppedFrames);
         Assert.Equal(path, Assert.Single(TakeRecovery.Recover(temp.Path)));
         using var backend = new SoundFlowBackend();
         Assert.Equal(samples, backend.Decode(path, format).Samples);
@@ -828,6 +830,9 @@ public sealed class StreamingTests
         Assert.Equal(2, Directory.GetFiles(temp.Path).Length);
         using var copy = await engine.PrepareAsync(project);
         Assert.Equal(2, renderer.Calls);
+        var metrics = engine.Diagnostics.Snapshot();
+        Assert.Equal(2, metrics.Bakes);
+        Assert.Equal(2, metrics.Reuses);
         engine.Publish(engine.Prepare(new AudioProject()), false);
         var tail = new float[2];
         copy.Render(17412, tail);

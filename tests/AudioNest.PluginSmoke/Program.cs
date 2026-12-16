@@ -48,9 +48,14 @@ public sealed class SmokeApplication : Avalonia.Application
                         registry.Merge(new InProcessModuleScanner().Scan(Path.Combine(lifetime.Args[0], module), format, TimeSpan.FromSeconds(30)));
                         var registration = registry.EnabledEffects.Single(p => p.Description.Format == format);
                         var saved = registration.Specification;
-                        foreach (var apply in new[] { false, true })
+                        var cycles = int.TryParse(Environment.GetEnvironmentVariable("AUDIONEST_EDITOR_CYCLES"), out var requested)
+                            ? Math.Clamp(requested, 1, 100) : 1;
+                        var instances = new List<WeakReference>();
+                        for (var iteration = 0; iteration < cycles * 2; iteration++)
                         {
+                            var apply = iteration % 2 == 1;
                             using var session = new PluginSession(registration, saved);
+                            instances.Add(new WeakReference(session.Instance));
                             using var editor = new PluginEditorWindow(session, 48000);
                             var result = editor.ShowDialog<string?>(shell);
                             await Task.Delay(400);
@@ -91,6 +96,20 @@ public sealed class SmokeApplication : Avalonia.Application
                             }
                             else if (state is not null) throw new InvalidOperationException("Cancel returned modified state.");
                         }
+
+                        // The final instance can remain rooted in the async state machine.
+                        // Prior iterations should not accumulate as windows are reopened.
+                        if (cycles > 1)
+                        {
+                            await Task.Delay(100);
+                            GC.Collect();
+                            GC.WaitForPendingFinalizers();
+                            GC.Collect();
+                            var retained = instances.Take(instances.Count - 1).Count(reference => reference.IsAlive);
+                            Console.WriteLine($"{format}: {instances.Count} editor opens, {retained} earlier instances retained.");
+                            if (retained != 0) throw new InvalidOperationException("Plugin instances survived editor disposal.");
+                        }
+
                         using (var restored = new PluginSession(registration, saved))
                             if (Math.Abs(restored.Instance.GetParameter(restored.Instance.FindParameter("Gain")!.Id) - 0.625) > 0.0001)
                                 throw new InvalidOperationException("Editor state did not restore.");

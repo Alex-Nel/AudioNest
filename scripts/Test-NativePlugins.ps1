@@ -1,6 +1,7 @@
 param(
     [string]$Workspace = (Join-Path $env:LOCALAPPDATA "Temp/opencode/audionest-native-plugin-tests"),
-    [string]$Scanner = ""
+    [string]$Scanner = "",
+    [ValidateRange(1, 100)][int]$EditorCycles = 1
 )
 $ErrorActionPreference = "Stop"
 $repository = Split-Path $PSScriptRoot -Parent
@@ -24,6 +25,7 @@ Run "dotnet" @("publish", "$source/tests/PluginUI.Host.TestVst2/PluginUI.Host.Te
 Run "dotnet" @("build", "$repository/AudioNest.sln", "-c", "Release")
 $oldFixtures = $env:AUDIONEST_VST_FIXTURES
 $oldScanner = $env:AUDIONEST_PLUGIN_SCANNER
+$oldCycles = $env:AUDIONEST_EDITOR_CYCLES
 # Scope fixture/scanner overrides to this run; keep the caller's environment intact.
 try {
     $env:AUDIONEST_VST_FIXTURES = $fixtures
@@ -35,9 +37,11 @@ try {
         "--logger", "console;verbosity=minimal")
     Run "dotnet" @("publish", "$repository/tests/AudioNest.PluginSmoke/AudioNest.PluginSmoke.csproj",
         "-c", "Release", "-r", "win-x64", "-p:PublishAot=true", "-o", "$fixtures/smoke")
+    $env:AUDIONEST_EDITOR_CYCLES = "$EditorCycles"
     Run "$fixtures/smoke/AudioNest.PluginSmoke.exe" @($fixtures)
 }
 finally {
     $env:AUDIONEST_VST_FIXTURES = $oldFixtures
     $env:AUDIONEST_PLUGIN_SCANNER = $oldScanner
+    $env:AUDIONEST_EDITOR_CYCLES = $oldCycles
 }

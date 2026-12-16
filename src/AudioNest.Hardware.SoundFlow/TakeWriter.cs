@@ -17,6 +17,10 @@ internal sealed class TakeWriter : IDisposable
     private long _published;
     private volatile bool _done;
     private volatile bool _overflow;
+    private long _dropped;
+    internal WriterMetrics Metrics => new(Math.Max(0, PendingSamples) / _format.Channels,
+        Volatile.Read(ref _dropped), _failure is not null);
+
     private volatile Exception? _failure;
     private bool _closed;
     public long FrameLimit { get; }
@@ -53,11 +57,17 @@ internal sealed class TakeWriter : IDisposable
 
     public int Append(ReadOnlySpan<float> samples)
     {
-        if (ShouldStop || _done) return 0;
+        if (_done) return 0;
+        if (ShouldStop)
+        {
+            if (_overflow || _failure is not null) Interlocked.Add(ref _dropped, samples.Length / _format.Channels);
+            return 0;
+        }
         var start = _published;
         var count = (int)Math.Min(samples.Length, FrameLimit * _format.Channels - start);
         if (count % _format.Channels != 0 || start - Volatile.Read(ref _written) + count > _ring.Length)
         {
+            Interlocked.Add(ref _dropped, count / _format.Channels);
             _overflow = true;
             return 0;
         }

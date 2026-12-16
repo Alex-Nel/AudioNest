@@ -14,6 +14,26 @@ public sealed class AudioStorage
     private readonly long _budget;
     private long _reserved;
     private readonly Lazy<string> _directory;
+
+    internal long Budget => _budget;
+    internal long LiveBuffers, Leases;
+    internal long Bakes, Reuses, BakeFailures, BakeTicks;
+
+    // Forked plugin indexes share this storage, including for detached exports.
+    public void RecordBake(long started, bool succeeded)
+    {
+        if (!succeeded)
+        {
+            Interlocked.Increment(ref BakeFailures);
+            return;
+        }
+
+        Interlocked.Add(ref BakeTicks, System.Diagnostics.Stopwatch.GetTimestamp() - started);
+        Interlocked.Increment(ref Bakes);
+    }
+
+    public void RecordBakeReuse() => Interlocked.Increment(ref Reuses);
+
     public int AssetLimit { get; }
     public AudioCache? Cache { get; }
     internal WaveformTiles Tiles { get; } = new();
@@ -245,7 +265,7 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
                 Read(0, samples, token);
                 var source = new MemoryAudioSource(new(_format, samples));
                 var storage = _storage;
-                var buffer = new AudioBuffer(source, new WaveformCache(source, token), () => storage.Return(bytes));
+                var buffer = new AudioBuffer(source, new WaveformCache(source, token), () => storage.Return(bytes), storage);
                 Dispose();
                 return buffer;
             }
@@ -255,7 +275,7 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
         _storage.CheckSpace(bytes / 32);
         var disk = new DiskPcm(_file!, _format, FrameCount, _storage.Io);
         var waveform = new DiskWaveform(disk, _storage.Tiles, token);
-        var result = new AudioBuffer(disk, waveform, disk.Close);
+        var result = new AudioBuffer(disk, waveform, disk.Close, _storage);
         _file = null;
         _closed = true;
         return result;

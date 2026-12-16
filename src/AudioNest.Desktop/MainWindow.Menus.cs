@@ -11,6 +11,18 @@ public partial class MainWindow
     private MenuItem? _pluginMenu;
     private NativeMenu? _nativePluginMenu;
     private string? _pluginMenuStamp;
+    private AudioDiagnosticsWindow? _diagnostics;
+
+    private void ShowDiagnostics()
+    {
+        if (_diagnostics is null)
+        {
+            _diagnostics = new AudioDiagnosticsWindow(_vm.Diagnostics, _vm.Cache);
+            _diagnostics.Closed += (_, _) => _diagnostics = null;
+            _diagnostics.Show(this);
+        }
+        else _diagnostics.Activate();
+    }
 
     // The same command objects and enabled/check state drive both menu implementations.
     private void BuildMenus()
@@ -93,6 +105,8 @@ public partial class MainWindow
         AsyncItem(edit, "Input/Output Devices…", () => new AudioDevicesWindow(_vm.CreateAudioDeviceOptions()).ShowDialog(this), Editable);
         if (_vm.Cache is { } cache)
             AsyncItem(edit, "Audio Cache…", () => new AudioCacheWindow(cache).ShowDialog(this), Editable);
+
+        Item(Section("View"), "Audio Diagnostics…", ShowDiagnostics);
 
         var effects = Section("Effects");
         _pluginMenu = new MenuItem { Header = "Plugins" };

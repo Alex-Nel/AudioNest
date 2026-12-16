@@ -22,6 +22,9 @@ internal sealed class RecordingService(IAudioCaptureFactory capture, IAudioTrans
     : IRecordingService, IDisposable
 {
     private IAudioRecording? _recording;
+    private WriterMetrics _lastWriter;
+    internal WriterMetrics Writer => _recording?.Writer ?? _lastWriter;
+
     public RecordingState State => lifetime.Recording;
     public bool ShouldStop => _recording?.ShouldStop == true;
     public long FrameLimit => _recording?.FrameLimit ?? long.MaxValue;
@@ -53,6 +56,8 @@ internal sealed class RecordingService(IAudioCaptureFactory capture, IAudioTrans
         }
         finally
         {
+            // Keep the final fault visible after automatic stop.
+            _lastWriter = recording.Writer with { PendingFrames = 0 };
             lifetime.Recording = default;
             _recording = null;
             recording.Dispose();

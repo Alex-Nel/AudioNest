@@ -68,6 +68,9 @@ public sealed class AudioCacheTests
         Assert.Equal(1, cache.Usage().Entries);
         using var library = Library(temp, codec, cache);
         using var hit = await library.DecodeAsync(copy, Stereo);
+        Assert.Equal(1, cache.Hits);
+        Assert.Equal(1, cache.Inspect().Entries);
+        Assert.Equal(0, cache.Evictions);
         Assert.Equal(1, codec.Opens);
         Assert.Equal(0.25f, hit.Sample(0, 0));
         Assert.Equal(new WavePeak(-0.25f, 1), hit.Peak(0, hit.FrameCount));
@@ -76,6 +79,8 @@ public sealed class AudioCacheTests
         Assert.Equal(1, hit.Sample(300000, 0));
         Assert.Equal(new byte[] { 32 }, File.ReadAllBytes(original));
         using var rebuilt = await library.DecodeAsync(copy, Stereo);
+        Assert.Equal(1, cache.Misses);
+        Assert.Equal(1, cache.Evictions);
         Assert.Equal(2, codec.Opens);
         Assert.Equal(1, cache.Usage().Entries);
     }
@@ -234,5 +239,34 @@ public sealed class AudioCacheTests
     private sealed class Cancel(CancellationTokenSource source) : IProgress<long>
     {
         public void Report(long value) => source.Cancel();
+    }
+
+    [Fact]
+    public async Task EvictionAndCancellationDoNotInvalidateActiveReadersOrLeakLeases()
+    {
+        using var temp = new TempDirectory();
+        var cache = Cache(temp);
+        cache.SetLimit(3L << 20);
+        using var library = Library(temp, new CountingCodec(), cache);
+        var first = Source(temp, "pinned", 32);
+        using (var pinned = await library.DecodeAsync(first, Stereo))
+        {
+            for (byte i = 1; i <= 8; i++)
+            {
+                var path = Source(temp, $"pressure-{i}", i);
+                using var cancel = new CancellationTokenSource();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                    library.DecodeAsync(path, Stereo, cancel.Token, new Cancel(cancel)));
+                using var replacement = await library.DecodeAsync(path, Stereo);
+                Assert.InRange(cache.Inspect().Bytes, 1, cache.LimitBytes);
+                if (i % 2 == 0) cache.Clear();
+                Assert.Equal(.25f, pinned.Sample(120000, 0));
+                Assert.Equal(1, pinned.Sample(300000, 0));
+            }
+        }
+        Assert.True(cache.Evictions >= 8);
+        Assert.Empty(Directory.EnumerateFiles(cache.DirectoryPath));
+        Assert.Equal(0, library.Storage.LiveBuffers);
+        Assert.Equal(0, library.Storage.Leases);
     }
 }
