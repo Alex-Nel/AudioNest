@@ -7,7 +7,6 @@ namespace AudioNest.Hardware.SoundFlow;
 // nor a slow UI can stall capture. A full ring is an explicit failed take.
 internal sealed class TakeWriter : IDisposable
 {
-    internal const int Header = 56;
     private readonly string _marker;
     private readonly Action _checkSpace;
     private readonly FileStream _file;
@@ -24,7 +23,7 @@ internal sealed class TakeWriter : IDisposable
     internal long PendingSamples => Volatile.Read(ref _published) - Volatile.Read(ref _written);
     public bool ShouldStop => _overflow || _failure is not null || Volatile.Read(ref _published) / _format.Channels >= FrameLimit;
 
-    public TakeWriter(string path, PcmFormat format, long maxBytes = uint.MaxValue, Action? checkSpace = null)
+    public TakeWriter(string path, PcmFormat format, long maxBytes = long.MaxValue, Action? checkSpace = null)
     {
         format.Validate();
         var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
@@ -34,7 +33,8 @@ internal sealed class TakeWriter : IDisposable
         _checkSpace();
         _format = format;
         _ring = new float[format.SampleRate * format.Channels * 2];
-        FrameLimit = (Math.Min(maxBytes, uint.MaxValue) - Header) / (sizeof(float) * format.Channels);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, WaveHeader.TakeBytes);
+        FrameLimit = (maxBytes - WaveHeader.TakeBytes) / (sizeof(float) * format.Channels);
         _file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536);
         try
         {
@@ -42,7 +42,7 @@ internal sealed class TakeWriter : IDisposable
             _file.Flush(true);
             using (var marker = new FileStream(_marker, FileMode.CreateNew, FileAccess.Write))
             {
-                marker.Write("AudioNestTake1"u8);
+                marker.Write("AudioNestTake2"u8);
                 marker.Flush(true);
             }
             _worker = new Thread(Drain) { IsBackground = true, Name = "AudioNest take writer" };
@@ -100,28 +100,10 @@ internal sealed class TakeWriter : IDisposable
         catch (Exception error) { _failure = error; }
     }
 
-    // IEEE float WAV retains the F32 samples received from SoundFlow. Both
-    // classic RIFF size fields and the fact chunk are bounded before enqueue.
     internal static void WriteHeader(Stream file, PcmFormat format, long samples)
     {
-        var bytes = checked((uint)(samples * sizeof(float)));
         file.Position = 0;
-        using var writer = new BinaryWriter(file, System.Text.Encoding.ASCII, leaveOpen: true);
-        writer.Write("RIFF"u8);
-        writer.Write(bytes + Header - 8);
-        writer.Write("WAVEfmt "u8);
-        writer.Write(16);
-        writer.Write((ushort)3);
-        writer.Write((ushort)format.Channels);
-        writer.Write(format.SampleRate);
-        writer.Write(format.SampleRate * format.Channels * sizeof(float));
-        writer.Write((ushort)(format.Channels * sizeof(float)));
-        writer.Write((ushort)32);
-        writer.Write("fact"u8);
-        writer.Write(4);
-        writer.Write(checked((uint)(samples / format.Channels)));
-        writer.Write("data"u8);
-        writer.Write(bytes);
+        WaveHeader.Float32(format, samples / format.Channels).Write(file);
     }
 
     public void Dispose()

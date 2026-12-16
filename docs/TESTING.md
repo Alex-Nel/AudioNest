@@ -33,6 +33,36 @@ listed at startup and check the tail. Restart again to check it is not relisted.
 `CodecTests` compares all five round trips with sequential disk ingestion.
 The native smoke compares asynchronous VST2/VST3 disk bakes with the RAM renderer.
 
+`LargeWaveTests` checks both sides of the RIFF size boundary for PCM16 and
+float32, counts above 2³² frames, RF64/BW64 decoding, truncation and legacy
+take recovery. For a full-size check, allow at least 13 GiB of free space for
+the output and decoded PCM. Place one stereo frame (0.25, -0.5) at frame
+1,073,741,841 in an otherwise empty project. Export WAV and decode through
+`AudioLibrary`. The Windows x64 Release probe produced 4,294,967,448 bytes,
+1,073,741,842 decoded frames and the expected last sample in each channel.
+It also recovered a marked float32 stereo take containing 536,870,913 frames
+and one partial byte, preserving both final samples.
+
+`CompressedBoundaryTests` covers FLAC counts, unknown duration, resampling,
+truncated input, rejected mixdown and errors swallowed by native callbacks.
+`LongCodecTests` exercises MP3, AAC, FLAC and Ogg encoding, disk import,
+tail reads and backward access. By default it uses short signals. To run the
+full 2,147,495,993-frame case, set `AUDIONEST_LONG_CODEC_DIR` to a dedicated
+writable directory with at least 13 GiB free per concurrent test. For example:
+
+```powershell
+$env:AUDIONEST_LONG_CODEC_DIR = 'D:\AudioScratch'
+try {
+    dotnet test tests/AudioNest.Tests -c Release --filter 'FullyQualifiedName~LongCodecTests'
+} finally { Remove-Item Env:AUDIONEST_LONG_CODEC_DIR }
+```
+
+The large lossless cases use noise to force encoded output above 4 GiB.
+MP3 and AAC use a tone at the end of silence and allow bounded codec padding.
+For M4A, compare decoding an AAC fixture against a copy with a 4 GiB extended
+`free` box before `mdat` and corresponding `co64` offsets. The audio samples
+must match exactly. This checks container addressing separately from duration.
+
 `AudioCacheTests` verifies cross-session reuse for relocated media, corruption
 recovery, same-size source edits, format changes, concurrent publication,
 cancellation, quota eviction, age expiry, disabled/unavailable storage, and

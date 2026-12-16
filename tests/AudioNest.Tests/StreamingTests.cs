@@ -591,14 +591,14 @@ public sealed class StreamingTests
     [InlineData(8000, 1)]
     [InlineData(192000, 2)]
     [Trait("Category", "NativeCodec")]
-    public void WriterDrainsCompleteFloatFramesAndStopsAtRiffLimit(int rate, int channels)
+    public void WriterDrainsCompleteFloatFramesAndStopsAtExplicitByteLimit(int rate, int channels)
     {
         using var temp = new TempDirectory();
         var path = Path.Combine(temp.Path, "capture.wav");
         var format = new PcmFormat(rate, channels);
         var samples = Signal(5000);
         const int frames = 4097;
-        using (var writer = new TakeWriter(path, format, 56 + frames * channels * sizeof(float)))
+        using (var writer = new TakeWriter(path, format, WaveHeader.TakeBytes + frames * channels * sizeof(float)))
         {
             Assert.Equal(2000, writer.Append(samples.AsSpan(0, 2000)));
             Assert.False(writer.ShouldStop);
@@ -663,7 +663,7 @@ public sealed class StreamingTests
             Assert.Empty(TakeRecovery.Recover(temp.Path));
         }
         Assert.False(File.Exists(active + ".pending"));
-        Assert.Equal(56 + samples.Length * sizeof(float), new FileInfo(path).Length);
+        Assert.Equal(WaveHeader.TakeBytes + samples.Length * sizeof(float), new FileInfo(path).Length);
         using var backend = new SoundFlowBackend();
         Assert.Equal(samples, backend.Decode(path, format).Samples);
     }

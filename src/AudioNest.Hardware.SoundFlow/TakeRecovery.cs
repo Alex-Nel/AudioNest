@@ -19,9 +19,11 @@ public static class TakeRecovery
                 if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 ||
                     (File.GetAttributes(marker) & FileAttributes.ReparsePoint) != 0) continue;
                 using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-                if (new FileInfo(marker).Length != "AudioNestTake1"u8.Length ||
-                    !File.ReadAllBytes(marker).AsSpan().SequenceEqual("AudioNestTake1"u8)) continue;
-                if (!Repair(file)) continue;
+                if (new FileInfo(marker).Length != "AudioNestTake1"u8.Length) continue;
+                var version = File.ReadAllBytes(marker).AsSpan();
+                var legacy = version.SequenceEqual("AudioNestTake1"u8);
+                if (!legacy && !version.SequenceEqual("AudioNestTake2"u8)) continue;
+                if (!Repair(file, legacy)) continue;
                 File.Delete(marker);
                 recovered.Add(path);
             }
@@ -31,29 +33,39 @@ public static class TakeRecovery
         return recovered;
     }
 
-    private static bool Repair(FileStream file)
+    private static bool Repair(FileStream file, bool legacy)
     {
-        if (file.Length is <= TakeWriter.Header or > uint.MaxValue) return false;
-        Span<byte> header = stackalloc byte[TakeWriter.Header];
+        var size = legacy ? WaveHeader.LegacyTakeBytes : WaveHeader.TakeBytes;
+        if (file.Length <= size || (legacy && file.Length > uint.MaxValue)) return false;
+        Span<byte> header = stackalloc byte[size];
         file.ReadExactly(header);
-        var format = new PcmFormat(BinaryPrimitives.ReadInt32LittleEndian(header[24..]),
-            BinaryPrimitives.ReadUInt16LittleEndian(header[22..]));
+        var format = new PcmFormat(BinaryPrimitives.ReadInt32LittleEndian(header[^32..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(header[^34..]));
         try { format.Validate(); }
         catch (ArgumentOutOfRangeException) { return false; }
-        // Finalization may have been interrupted between any of the three size writes.
-        header.Slice(4, 4).Clear();
-        header.Slice(44, 4).Clear();
-        header.Slice(52, 4).Clear();
-        using var expected = new MemoryStream(TakeWriter.Header);
-        TakeWriter.WriteHeader(expected, format, 0);
-        expected.GetBuffer().AsSpan(4, 4).Clear();
-        if (!header.SequenceEqual(expected.GetBuffer())) return false;
+        // Only the container ID, reserved chunk and counts change on finalization.
+        using var expected = new MemoryStream(size);
+        WaveHeader.Float32(format, 0, legacy).Write(expected);
+        var initial = expected.GetBuffer().AsSpan();
+        if (!legacy)
+        {
+            if (!header[..4].SequenceEqual("RIFF"u8) && !header[..4].SequenceEqual("RF64"u8)) return false;
+            if (!header[12..16].SequenceEqual("JUNK"u8) && !header[12..16].SequenceEqual("ds64"u8)) return false;
+            initial[..4].CopyTo(header);
+            initial[12..16].CopyTo(header[12..]);
+            initial[20..44].CopyTo(header[20..]);
+        }
+        initial[4..8].CopyTo(header[4..]);
+        header[^12..^8].Clear();
+        header[^4..].Clear();
+        if (!header.SequenceEqual(initial)) return false;
 
         var stride = format.Channels * sizeof(float);
-        var frames = (file.Length - TakeWriter.Header) / stride;
+        var frames = (file.Length - size) / stride;
         if (frames == 0) return false;
-        file.SetLength(TakeWriter.Header + frames * stride);
-        TakeWriter.WriteHeader(file, format, frames * format.Channels);
+        file.SetLength(size + frames * stride);
+        file.Position = 0;
+        WaveHeader.Float32(format, frames, legacy).Write(file);
         file.Flush(true);
         return true;
     }

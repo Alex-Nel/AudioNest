@@ -40,7 +40,7 @@ substitute silence in a file, drop an effect, or reduce the project rate.
 | `AudioNest.Hardware/AudioContracts.cs` | `DecodedAudio` requires one `float[]`. SoundFlow 1.4.2's `ISoundDecoder.Decode(Span<float>)` returns sample counts; `Length` can be unknown and `Seek` takes an `int`. | Add a small synchronous block sink contract at the hardware boundary. Don't make live playback seek compressed decoders. |
 | `AudioNest.Audio/AudioLibrary.cs` | `AudioBuffer` owns all PCM and two peak arrays. Library keys are already `(asset ID, PCM format)`. | Keep the public buffer identity, library lookup and in-memory constructor. Hide storage inside the buffer. |
 | `RenderPlan.cs`, `RenderPlan.Preparation.cs`, `AudioTransport.cs` | Stereo DSP already uses 1,024-frame quanta, but `FillClip` reads one sample at a time. Normalization uses the same mixer outside playback. | Read contiguous ranges into existing scratch. Distinguish realtime from exact offline reads; share all DSP. |
-| `AudioExporter.cs`, `WaveExporter.cs`, `ClipExport.cs` | Both export paths already use bounded blocks, temporary output and independent graphs. Classic RIFF sizes are 32-bit. | Keep exporters and clip isolation. Preserve the explicit WAV size check. |
+| `AudioExporter.cs`, `WaveExporter.cs`, `ClipExport.cs` | Both export paths use bounded blocks, temporary output and independent graphs. | Keep clip isolation and select RF64 when classic RIFF sizes overflow. |
 | `AudioNest.Plugins/PluginRenderCache.cs`, `PluginAudioRenderer.cs` | A plugin can allocate the **whole clip or project**, then another array per plugin. Native processing itself already uses 1,024-frame blocks. | Change offline baking to read/write blocks with the same storage builder. Keep native instances out of live playback. |
 | `MainViewModel.Files.cs`, `.Effects.cs`, `.Playback.cs`, `MainViewModel.cs` | Import, Open and rate conversion call `Decode` directly. Stop reuses import. Some expensive preparation still runs synchronously after `await` or inside `Edit`. | Route these paths through one staged loader. Move only potentially long scans/bakes to background work. |
 | `TimelineControl.cs`, `TimelineRulerControl.cs`, `RecordingPreview.cs` | Painting already clips to the viewport. Partial peak ranges scan PCM. Recording stores `40 * 600` peaks and copies the growing prefix each tick. | Keep viewport drawing; provide bounded peak tiles and incremental recording updates. |
@@ -197,10 +197,8 @@ intermediate, saved media and export can coexist. Disk-backed is not disk-free.
 - Keep `Record` → `StopAsync` → `ImportCoreAsync`. Validate the installed
   SoundFlow recorder's actual WAV encoding, bytes/frame, large-file support,
   callback behavior and finalization errors **before** promising take lengths.
-  If classic RIFF is the constraint, calculate a safe stop boundary from the
-  actual format, warn in advance and finalize before overflow. Test at 192 kHz.
-  Treat RF64 or seamless segmentation as a separate decision requiring
-  decoder, portability and one-take editing tests.
+  Finalize oversized takes as RF64 without splitting the clip. Test at 192 kHz
+  and verify recovery across the RIFF boundary.
 - The stock recorder currently handles file output on capture callbacks.
   Measure sustained capture under disk contention. If unsafe, move only the
   adapter's writer behind a preallocated ring and background encoder; quiesce,
