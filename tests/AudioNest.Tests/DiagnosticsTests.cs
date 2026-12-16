@@ -56,7 +56,9 @@ public sealed class DiagnosticsTests
         window.Show();
         var menu = window.FindControl<Menu>("EditorMenuBar")!;
         var view = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "View"));
-        var command = Assert.Single(view.Items.OfType<MenuItem>()).Command!;
+        var diagnostics = Assert.IsType<MenuItem>(view.Items.Last());
+        Assert.Equal("Audio Diagnostics…", diagnostics.Header);
+        var command = diagnostics.Command!;
         command.Execute(null);
         command.Execute(null);
 
