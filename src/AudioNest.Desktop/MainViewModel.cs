@@ -201,6 +201,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public double TimelineHeight => Math.Max(_timelineViewportHeight, Math.Max(TimelineMetrics.TrackHeight, TrackContentHeight));
     public AudioBuffer Buffer(Guid asset) => _engine.Media[asset, Format];
     public IWaveform Waveform(Guid asset) => _engine.Waveforms.GetWaveform(asset, Format);
+    internal void DiscardPendingColumns() => _engine.Waveforms.DiscardPendingColumns();
     private PcmFormat Format => new(Project.SampleRate, 2);
     public string? ProjectPath => _projectPath;
 

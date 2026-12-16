@@ -7,6 +7,7 @@ public readonly record struct WavePeak(float Minimum, float Maximum);
 public interface IWaveformProvider
 {
     int WaveformRevision => 0;
+    void DiscardPendingColumns() { }
     IWaveform GetWaveform(Guid assetId, PcmFormat format);
 }
 

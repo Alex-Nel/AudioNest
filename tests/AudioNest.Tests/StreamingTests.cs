@@ -437,6 +437,103 @@ public sealed class StreamingTests
     }
 
     [Fact]
+    public void ShuffledDiskClipsPreserveSummationOrderAcrossOverlapsGapsAndSeeks()
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var spool = new AudioStorage(temp.Path, 0).Create(new(48000, 2));
+        var signal = Signal(4000);
+        spool.Append(signal);
+        using var buffer = spool.Complete();
+        var random = new Random(2718);
+        var clips = Enumerable.Range(0, 2048).Select(i => new AudioClip
+        {
+            AssetId = TestProjects.AssetId,
+            Start = i * 113L + (i >= 1024 ? 8000 : 0),
+            SourceOffset = random.Next(1000),
+            Length = random.Next(1, 3000),
+            Volume = 0.17f,
+            Pan = -0.25f
+        }).OrderBy(_ => random.Next()).ToArray();
+        var project = TestProjects.Create(4000) with
+        {
+            Tracks = [new AudioTrack { Clips = [.. clips], Effects = [new(EffectKind.Gain, 1)] }]
+        };
+        using var transport = new AudioTransport(backend);
+        transport.SetPlan(new RenderPlan(project, _ => buffer));
+        var actual = new float[1537 * 2];
+        foreach (var start in new[] { 0, 8201, 155000, 120000, 8120, 210030 })
+        {
+            var expected = new float[actual.Length];
+            foreach (var clip in clips)
+            {
+                for (var f = Math.Max(start, clip.Start); f < Math.Min(start + actual.Length / 2, clip.End); f++)
+                {
+                    var source = (clip.SourceOffset + f - clip.Start) * 2;
+                    expected[(f - start) * 2] += signal[source] * clip.Volume;
+                    expected[(f - start) * 2 + 1] += signal[source + 1] * clip.Volume * 0.75f;
+                }
+            }
+            transport.Seek(start);
+            transport.Play();
+            Pull(transport, backend, actual);
+            Assert.Equal(expected, actual);
+        }
+    }
+
+    [Fact]
+    public void ZoomedWaveformReadsMatchRamAcrossWindowAndSourceChanges()
+    {
+        using var temp = new TempDirectory();
+        var storage = new AudioStorage(temp.Path, 0);
+        var window = new WaveformReadWindow();
+        foreach (var gain in new[] { 1f, -0.25f })
+        {
+            var samples = Signal(40007).Select(s => s * gain).ToArray();
+            using var ram = new AudioBuffer(new DecodedAudio(new(48000, 2), samples));
+            using var spool = storage.Create(ram.Format);
+            spool.Append(samples);
+            using var disk = spool.Complete();
+            var waveform = Assert.IsType<DiskWaveform>(disk.Waveform);
+            foreach (var width in new[] { 7, 960, 2048, 8193 })
+                for (var from = 3; from < ram.FrameCount; from += width)
+                {
+                    var to = Math.Min(ram.FrameCount, from + width + 1);
+                    Assert.Equal(ram.Peak(from, to, true), waveform.Measure(from, to, true, window));
+                    Assert.Equal(ram.Peak(from, to), waveform.Measure(from, to, false, window));
+                }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NormalizerWorkerDecisionFollowsCachedAudioInputs(bool track)
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var engine = new AudioEngine(backend, library: new AudioLibrary(backend, new(temp.Path, 0)));
+        using var spool = engine.Media.Storage.Create(new(48000, 2));
+        spool.Append(Signal(4000));
+        engine.Media.Add(TestProjects.AssetId, spool.Complete());
+        var project = TestProjects.Create(4000);
+        var row = project.Tracks[0];
+        var clip = row.Clips[0];
+        var normalizer = new EffectSpec(EffectKind.Normalizer, 0.9f);
+        row = track ? row with { Effects = [normalizer] } : row with { Clips = [clip with { Effects = [normalizer] }] };
+        project = project with { Tracks = [row] };
+        Assert.True(engine.NeedsWorker(project));
+        engine.Publish(engine.Prepare(project), false);
+        var renamed = project with { Tracks = [row with { Name = "New", Pan = 0.5f }] };
+        Assert.False(engine.NeedsWorker(renamed));
+        using var plan = engine.Prepare(renamed);
+        Assert.Equal(0, plan.NormalizationAnalysisCount);
+        var moved = ProjectEdits.SetClipStart(renamed, clip.Id, 5);
+        Assert.Equal(track, engine.NeedsWorker(moved));
+        Assert.True(engine.NeedsWorker(ProjectEdits.UpdateClip(renamed, clip.Id, c => c with { Volume = 0.4f })));
+    }
+
+    [Fact]
     [Trait("Category", "AudioAllocation")]
     public void ResidentDiskPagesDoNotAllocateInTheDeviceCallback()
     {
@@ -446,7 +543,12 @@ public sealed class StreamingTests
         spool.Append(Signal(65536));
         using var buffer = spool.Complete();
         using var transport = new AudioTransport(backend);
-        transport.SetPlan(new RenderPlan(TestProjects.Create(buffer.FrameCount), _ => buffer));
+        var project = TestProjects.Create(buffer.FrameCount);
+        var clip = project.Tracks[0].Clips[0];
+        var clips = Enumerable.Range(0, 2048).Reverse().Select(i =>
+            clip with { Id = Guid.NewGuid(), Start = i * 128L, Length = 512 });
+        project = project with { Tracks = [new AudioTrack { Clips = [.. clips], Effects = [new(EffectKind.Gain, 1)] }] };
+        transport.SetPlan(new RenderPlan(project, _ => buffer));
         transport.Play();
         var block = new float[512];
         Pull(transport, backend, block);

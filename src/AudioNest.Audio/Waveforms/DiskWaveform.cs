@@ -114,8 +114,15 @@ internal sealed class DiskWaveform : IWaveform
         return mono ? sum.Mono : sum.Stereo;
     }
 
-    internal WavePeak Measure(long from, long to, bool mono)
+    internal WavePeak Measure(long from, long to, bool mono, WaveformReadWindow window)
     {
+        // Adjacent zoomed-in columns usually overlap by one frame. Serve them
+        // from a single sequential read; wide columns still use the pyramid.
+        if (to - from <= Base * 8)
+        {
+            var exact = Peaks.Scan(window.Read(_identity, _pcm, from, to), _pcm.Format.Channels);
+            return mono ? exact.Mono : exact.Stereo;
+        }
         Span<float> samples = stackalloc float[Base * 2];
         Span<Peaks> peaks = stackalloc Peaks[Fanout];
         var sum = default(Peaks);
@@ -143,6 +150,31 @@ internal sealed class DiskWaveform : IWaveform
     }
 }
 
+// One worker-local buffer per tile queue. The identity never keeps a closed
+// source alive. Invalidate before reading so a failed read cannot poison hits.
+internal sealed class WaveformReadWindow
+{
+    private const int Frames = 8192;
+    private readonly float[] _samples = new float[Frames * 2];
+    private WeakReference<DiskWaveform>? _owner;
+    private long _start, _end;
+
+    public ReadOnlySpan<float> Read(WeakReference<DiskWaveform> owner, DiskPcm pcm, long from, long to)
+    {
+        var channels = pcm.Format.Channels;
+        if (_owner != owner || from < _start || to > _end)
+        {
+            _owner = null;
+            _start = from;
+            var frames = (int)Math.Min(Frames, pcm.FrameCount - from);
+            pcm.Read(from, _samples.AsSpan(0, frames * channels));
+            _end = from + frames;
+            _owner = owner;
+        }
+        return _samples.AsSpan((int)(from - _start) * channels, (int)(to - from) * channels);
+    }
+}
+
 // One shared, bounded queue of visible column requests. UI polling coalesces
 // completions; no dispatcher event per pixel and no I/O under the queue lock.
 internal sealed class WaveformTiles
@@ -152,9 +184,16 @@ internal sealed class WaveformTiles
     private readonly Queue<Column> _order = [];
     private readonly Queue<Column> _pending = [];
     private readonly HashSet<Column> _queued = [];
+    private readonly WaveformReadWindow _window = new();
     private int _revision;
     private bool _running;
     public int Revision => Volatile.Read(ref _revision);
+
+    public void DiscardPending()
+    {
+        lock (_pending)
+            while (_pending.TryDequeue(out var column)) _queued.Remove(column);
+    }
 
     public bool TryGet(WeakReference<DiskWaveform> waveform, long from, long to, bool mono, out WavePeak value)
     {
@@ -187,7 +226,7 @@ internal sealed class WaveformTiles
                 lock (_pending) _queued.Remove(column);
                 continue;
             }
-            try { peak = waveform.Measure(column.From, column.To, column.Mono); }
+            try { peak = waveform.Measure(column.From, column.To, column.Mono, _window); }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
                 lock (_pending) _queued.Remove(column);

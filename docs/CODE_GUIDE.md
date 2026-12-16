@@ -89,6 +89,8 @@ Other presentation entry points:
 - **Preparation versus rendering:** file access, plugin loading, allocations and
    normalization scans happen outside the live callback. In `Rendering/`,
    `RenderPlanBuilder.cs` compiles `PreparedGraph.cs` using `NormalizationAnalyzer.cs`.
+   `ClipSchedule.cs` indexes interval queries for playback, analysis and export.
+   `PreparationCost.cs` predicts which edits require worker-side scans or plugin bakes.
    `RenderPlan.cs` manages source reservations, rendering and state handoff.
 - **Media ownership:** `Media/StreamingDecoder.cs` feeds `AudioStorage.cs`.
   `DiskPcm.cs` performs exact positional I/O; `Transport/ReadAhead.cs` supplies

@@ -68,6 +68,42 @@ public sealed class PluginTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void DiskBakeIgnoresMetadataAndPostBakeBalanceButInvalidatesChangedInputs(bool track)
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        var renderer = new GainRenderer();
+        using var engine = new AudioEngine(backend, new PluginRenderCache(renderer), new AudioLibrary(backend, new(temp.Path, 0)));
+        using var spool = engine.Media.Storage.Create(new(48000, 2));
+        spool.Append(Enumerable.Repeat(0.125f, 8000).ToArray());
+        engine.Media.Add(TestProjects.AssetId, spool.Complete());
+        var project = Chain(TestProjects.Create(4000), track, Plugin());
+        engine.Publish(engine.Prepare(project), false);
+        var row = project.Tracks[0];
+        var clip = row.Clips[0] with { Name = "Changed", Locked = true };
+        var edited = project with
+        {
+            Tracks = [row with
+            {
+                Name = "Renamed",
+                Pan = track ? 0.5f : 0,
+                Clips = [track ? clip : clip with { Start = 34, Pan = 0.5f }]
+            }]
+        };
+        Assert.False(engine.NeedsWorker(edited));
+        using var reused = engine.Prepare(edited);
+        Assert.Equal(1, renderer.Calls);
+        Assert.Equal(new[] { 0.125f, 0.25f }, Render(reused, 1, 34));
+        var changed = project with { Tracks = [row with { Clips = [clip with { Volume = 0.5f }] }] };
+        Assert.True(engine.NeedsWorker(changed));
+        using var updated = engine.Prepare(changed);
+        Assert.Equal(2, renderer.Calls);
+        Assert.All(Render(updated, 2), value => Assert.Equal(0.125f, value));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     [Trait("Category", "AudioAllocation")]
     public void OrderedChainsCachePreparedAudioWithoutModifyingSourcesAndSeekDeterministically(bool track)
     {

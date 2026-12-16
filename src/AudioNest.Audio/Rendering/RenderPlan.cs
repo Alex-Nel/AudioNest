@@ -8,11 +8,35 @@ namespace AudioNest.Audio;
 public sealed class RenderPlan : IDisposable
 {
     private readonly PreparedGraph _graph;
-    private readonly AudioBuffer[] _buffers;
     private readonly IDisposable _lease;
-    internal PreparedClip[] DiskVoices { get; }
+    private int _mediaReferences = 1;
+    private int _disposed;
+    internal ClipSchedule DiskVoices { get; }
+    internal PageBinding Binding { get; } = new();
+    private int _reserved;
     internal PlaybackIo[] PlaybackQueues { get; }
-    internal IDisposable RetainMedia() => AudioBuffer.Retain(_buffers);
+    // A fill pins the plan's single aggregate lease, not every asset again.
+    internal MediaPin RetainMedia()
+    {
+        var count = Volatile.Read(ref _mediaReferences);
+        while (count > 0)
+        {
+            var observed = Interlocked.CompareExchange(ref _mediaReferences, count + 1, count);
+            if (observed == count) return new(this);
+            count = observed;
+        }
+        throw new ObjectDisposedException(nameof(RenderPlan));
+    }
+
+    internal readonly struct MediaPin(RenderPlan plan) : IDisposable
+    {
+        public void Dispose() => plan.ReleaseMedia();
+    }
+
+    private void ReleaseMedia()
+    {
+        if (Interlocked.Decrement(ref _mediaReferences) == 0) _lease.Dispose();
+    }
     // Control-thread-only reuse snapshot. Lifetime follows this graph, including
     // abandoned preparations. No native instance or mutable DSP state is shared.
     internal IPluginPlanBuilder? PluginCache { get; set; }
@@ -21,6 +45,7 @@ public sealed class RenderPlan : IDisposable
     public PcmFormat Format { get; }
     public long Duration { get; }
     public int NormalizationAnalysisCount => _graph.NormalizationAnalysisCount;
+    internal IReadOnlyDictionary<(Guid Id, bool Track, int Slot), NormalizationResult> Analyses => _graph.Analyses;
 
     public RenderPlan(AudioProject project, Func<Guid, AudioBuffer> getBuffer, IAudioEffectFactory? effects = null,
         RenderPlan? previous = null, bool limitOutput = true, IReadOnlySet<Guid>? preparedClips = null,
@@ -40,16 +65,18 @@ public sealed class RenderPlan : IDisposable
         }
         _graph = RenderPlanBuilder.Build(project, Resolve, effects ?? BuiltInEffectFactory.Shared, _mixer,
             previous?.Format == Format ? previous._graph : null, preparedClips, cancellationToken);
-        DiskVoices = _graph.Tracks.SelectMany(t => t.Clips).Where(c => c.Realtime is PageReader).ToArray();
-        PlaybackQueues = DiskVoices.Select(c => c.Source).OfType<DiskPcm>().Select(d => d.Io).Distinct().ToArray();
+        var disk = _graph.Tracks.SelectMany(t => t.Clips).Where(c => c.Realtime is PageReader).ToArray();
+        DiskVoices = new(disk);
+        foreach (var voice in disk) ((PageReader)voice.Realtime).Binding = Binding;
+        PlaybackQueues = disk.Select(c => c.Source).OfType<DiskPcm>().Select(d => d.Io).Distinct().ToArray();
         Reset();
-        _buffers = buffers.ToArray();
-        _lease = RetainMedia();
+        _lease = AudioBuffer.Retain(buffers);
     }
 
     public void Dispose()
     {
-        _lease.Dispose();
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        ReleaseMedia();
         PluginCache?.Dispose();
     }
 
@@ -62,9 +89,11 @@ public sealed class RenderPlan : IDisposable
     internal bool TryReserve(long start, int frames)
     {
         var inputs = _graph.ReservableInputs;
-        for (var i = 0; i < inputs.Length; i++)
+        var matches = inputs.Overlapping(start, start + frames);
+        _reserved = matches.Length;
+        for (var i = 0; i < matches.Length; i++)
         {
-            var input = inputs[i];
+            var input = inputs[matches[i]];
             var from = Math.Max(start, input.Clip.Start);
             var to = Math.Min(start + frames, input.Clip.End);
             if (from >= to || input.Realtime.TryReserve(input.Clip.SourceOffset + (from - input.Clip.Start),
@@ -75,13 +104,13 @@ public sealed class RenderPlan : IDisposable
         return true;
     }
 
-    internal void Release(long start, int frames) => Release(start, frames, _graph.ReservableInputs.Length);
+    internal void Release(long start, int frames) => Release(start, frames, _reserved);
 
     private void Release(long start, int frames, int count)
     {
         while (count > 0)
         {
-            var input = _graph.ReservableInputs[--count];
+            var input = _graph.ReservableInputs.Match(--count);
             var from = Math.Max(start, input.Clip.Start);
             var to = Math.Min(start + frames, input.Clip.End);
             if (from < to) input.Realtime.Release(input.Clip.SourceOffset + (from - input.Clip.Start), (int)(to - from));
@@ -125,16 +154,13 @@ public sealed class RenderPlan : IDisposable
         }
 
         foreach (var track in _graph.Tracks)
-            foreach (var oldTrack in previous._graph.Tracks)
-            {
-                if (track.Id != oldTrack.Id || track.Mono != oldTrack.Mono) continue;
-                Transfer(track.Effects, track.Descriptions, oldTrack.Effects, oldTrack.Descriptions);
-                foreach (var clip in track.Clips)
-                    foreach (var oldClip in oldTrack.Clips)
-                        if (clip.Clip.Id == oldClip.Clip.Id)
-                            Transfer(clip.Effects, clip.Descriptions, oldClip.Effects, oldClip.Descriptions);
-                break;
-            }
+        {
+            if (!previous._graph.ById.TryGetValue(track.Id, out var oldTrack) || track.Mono != oldTrack.Mono) continue;
+            Transfer(track.Effects, track.Descriptions, oldTrack.Effects, oldTrack.Descriptions);
+            foreach (var (id, clip) in track.Stateful)
+                if (oldTrack.Stateful.TryGetValue(id, out var oldClip))
+                    Transfer(clip.Effects, clip.Descriptions, oldClip.Effects, oldClip.Descriptions);
+        }
     }
 
     public void Reset()
@@ -143,7 +169,7 @@ public sealed class RenderPlan : IDisposable
         foreach (var track in _graph.Tracks)
         {
             AudioMixer.Reset(track.Effects);
-            foreach (var clip in track.Clips) AudioMixer.Reset(clip.Effects);
+            foreach (var (_, clip) in track.Stateful) AudioMixer.Reset(clip.Effects);
         }
     }
 }

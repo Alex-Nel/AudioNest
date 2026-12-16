@@ -25,6 +25,9 @@ public sealed partial class TimelineControl : Control
     private bool _bypassSnapping;
     private bool _toggleSelectionOnClick;
     private Rect _viewport;
+    private Rect _lastViewport;
+    private double _lastZoom;
+    private AudioProject? _lastProject;
     private enum Gesture { Move, TrimStart, TrimEnd }
     private Gesture _gesture;
 
@@ -63,6 +66,13 @@ public sealed partial class TimelineControl : Control
         var trim = _dragging && _dragClip is not null && _gesture != Gesture.Move ? TrimPosition() : (ClipTrimSnap?)null;
         var palette = TimelinePalette.For(vm);
         var visible = _viewport.Width > 0 ? _viewport : new Rect(Bounds.Size);
+        if (visible != _lastViewport || _lastZoom != vm.PixelsPerSecond || !ReferenceEquals(vm.Project, _lastProject))
+        {
+            vm.DiscardPendingColumns();
+            _lastViewport = visible;
+            _lastZoom = vm.PixelsPerSecond;
+            _lastProject = vm.Project;
+        }
 
         // Paint only visible rows/grid columns; the canvas can be much larger than the viewport.
         context.FillRectangle(palette.Surface, new Rect(Bounds.Size));

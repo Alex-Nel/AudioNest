@@ -1,4 +1,6 @@
 using AudioNest.Audio.Effects;
+using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace AudioNest.Audio;
 
@@ -16,8 +18,10 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
         var samples = TrackScratch.AsSpan(0, block.Length);
         foreach (var track in tracks)
         {
+            var active = track.Schedule.Overlapping(start, start + block.Length / 2);
+            if (active.IsEmpty && track.Effects.Length == 0) continue;
             samples.Clear();
-            if (!MixClips(track.Clips, start, samples, realtime, cancellationToken)) return false;
+            if (!MixActive(track.Schedule, active, start, samples, realtime, cancellationToken)) return false;
             AudioBlock.Scale(samples, track.Volume);
             Process(samples, track.Effects);
             if (track.Mono && centerMonoOutput) AudioBlock.FoldMono(samples);
@@ -28,12 +32,17 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
         return true;
     }
 
-    internal bool MixClips(PreparedClip[] clips, long start, Span<float> samples, bool realtime,
+    internal bool MixClips(ClipSchedule clips, long start, Span<float> samples, bool realtime,
+        CancellationToken cancellationToken) =>
+        MixActive(clips, clips.Overlapping(start, start + samples.Length / 2), start, samples, realtime, cancellationToken);
+
+    private bool MixActive(ClipSchedule clips, ReadOnlySpan<int> active, long start, Span<float> samples, bool realtime,
         CancellationToken cancellationToken)
     {
         var frames = samples.Length / 2;
-        foreach (var clip in clips)
+        foreach (var index in active)
         {
+            var clip = clips[index];
             var from = Math.Max(start, clip.Clip.Start);
             var to = Math.Min(start + frames, clip.Clip.End);
             if (from >= to) continue;
@@ -62,6 +71,19 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
 
     private static void Add(ReadOnlySpan<float> source, Span<float> destination, float left, float right)
     {
+        if (Vector.IsHardwareAccelerated && source.Length >= Vector<float>.Count)
+        {
+            var input = MemoryMarshal.Cast<float, Vector<float>>(source);
+            var output = MemoryMarshal.Cast<float, Vector<float>>(destination);
+            // Broadcast the two channel gains as one pair, without folding
+            // multiplication into addition (the scalar rounding order matters).
+            var pair = new Vector2(left, right);
+            var gain = Vector.AsVectorSingle(new Vector<long>(System.Runtime.CompilerServices.Unsafe.BitCast<Vector2, long>(pair)));
+            for (var i = 0; i < input.Length; i++) output[i] += input[i] * gain;
+            var processed = input.Length * Vector<float>.Count;
+            source = source[processed..];
+            destination = destination[processed..];
+        }
         for (var i = 0; i < source.Length; i += 2)
         {
             destination[i] += source[i] * left;

@@ -43,6 +43,7 @@ public interface IAudioEngine : IDisposable
     IAudioDeviceService Devices { get; }
     IAudioExportService Export { get; }
     AudioEngineState State { get; }
+    bool NeedsWorker(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null);
     RenderPlan Prepare(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null);
     Task<RenderPlan> PrepareAsync(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null,
         CancellationToken cancellationToken = default);
@@ -88,14 +89,21 @@ public sealed class AudioEngine : IAudioEngine
     private IPluginPlanBuilder? PluginBuilder(AudioProject project)
     {
         if (_plugins is null) return null;
-        static bool HasPlugins(IEnumerable<EffectSpec> chain) =>
-            EffectPackages.Active(chain).Any(effect => effect.Kind == EffectKind.Plugin);
+        static bool HasPlugins(System.Collections.Immutable.ImmutableArray<EffectSpec> chain) =>
+            !chain.IsEmpty && EffectPackages.Active(chain).Any(effect => effect.Kind == EffectKind.Plugin);
         if (!project.Tracks.Any(t => HasPlugins(t.Effects) || t.Clips.Any(c => HasPlugins(c.Effects)))) return null;
         return (_current?.PluginCache ?? _plugins).Fork(Media.Storage);
     }
 
     private AudioBuffer Resolve(Guid id, PcmFormat format, IReadOnlyDictionary<Guid, AudioBuffer>? staged) =>
         staged is not null && staged.TryGetValue(id, out var source) ? source : Media[id, format];
+
+    public bool NeedsWorker(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null)
+    {
+        var format = new PcmFormat(project.SampleRate, 2);
+        return PreparationCost.NeedsWorker(project, _current, Media.Storage.AssetLimit / 8,
+            id => Resolve(id, format, staged));
+    }
 
     // Interactive edits need immediate success/failure before the UI commits their metadata.
     public RenderPlan Prepare(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null)

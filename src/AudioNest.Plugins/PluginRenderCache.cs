@@ -41,6 +41,57 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
 
     public void Dispose() => Clear();
 
+    private string? Availability() => registry is null ? null :
+        $"{registry.Revision}:" + string.Join("|", registry.Entries.Select(e => $"{e.Key}:{e.Available}"));
+
+    public bool HasCurrentBakes => _jobs.CurrentCount != 0 && _cache.Count > 0 && _availability == Availability();
+
+    // Clip placement and balance are applied after its bake. A track bake,
+    // however, includes the timing, order and balance of all its inputs.
+    private static bool SameInput(object previous, object next)
+    {
+        static bool SameClip(AudioClip a, AudioClip b) =>
+            a.AssetId == b.AssetId && a.SourceOffset == b.SourceOffset && a.Length == b.Length &&
+            a.Volume == b.Volume && a.Effects == b.Effects;
+        if (ReferenceEquals(previous, next)) return true;
+        if (previous is AudioClip a && next is AudioClip b) return SameClip(a, b);
+        if (previous is not AudioTrack x || next is not AudioTrack y ||
+            x.Volume != y.Volume || x.Effects != y.Effects || x.Clips.Length != y.Clips.Length) return false;
+        if (x.Clips == y.Clips) return true;
+        for (var i = 0; i < x.Clips.Length; i++)
+        {
+            var left = x.Clips[i];
+            var right = y.Clips[i];
+            if (left.Start != right.Start || left.Pan != right.Pan || left.Muted != right.Muted ||
+                !SameClip(left, right)) return false;
+        }
+        return true;
+    }
+
+    public bool CanReuse(AudioTrack track, AudioClip? clip, int rate, long duration, Func<Guid, AudioBuffer> resolve)
+    {
+        if (!_cache.TryGetValue(clip?.Id ?? track.Id, out var entry) ||
+            entry.Rate != rate || entry.Duration != duration || entry.Mono != (track.Layout == TrackChannelLayout.Mono) ||
+            !SameInput(entry.Description, (object?)clip ?? track)) return false;
+        if (clip is not null) return ReferenceEquals(entry.Sources[0], resolve(clip.AssetId));
+        for (var i = 0; i < track.Clips.Length; i++)
+        {
+            var input = track.Clips[i];
+            var source = resolve(input.AssetId);
+            if (!input.Muted && HasPlugins(input.Effects))
+            {
+                if (!_cache.TryGetValue(input.Id, out var baked) || !SameInput(baked.Description, input) ||
+                    !ReferenceEquals(baked.Sources[0], source) || baked.Mono != entry.Mono) return false;
+                source = baked.Buffer;
+            }
+            if (!ReferenceEquals(entry.Sources[i], source)) return false;
+        }
+        return true;
+    }
+
+    private static bool HasPlugins(ImmutableArray<EffectSpec> chain) =>
+        !chain.IsEmpty && EffectPackages.Active(chain).Any(e => e.Kind == EffectKind.Plugin);
+
     // Keep the complete native instance lifetime on a single thread. On macOS
     // retain main-thread hosting until vendor main-thread requirements are verified.
     public async Task<RenderPlan> PrepareAsync(AudioProject project, Func<Guid, AudioBuffer> getBuffer,
@@ -95,11 +146,12 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         cancellationToken.ThrowIfCancellationRequested();
         if (registry is not null)
         {
-            var stamp = $"{registry.Revision}:" + string.Join("|", registry.Entries.Select(e => $"{e.Key}:{e.Available}"));
+            var stamp = Availability();
             if (_availability != stamp) Clear();
             _availability = stamp;
         }
         project.Validate();
+        var projectDuration = project.Duration;
 
         var format = new PcmFormat(project.SampleRate, 2);
         var assets = project.Assets.ToBuilder();
@@ -109,13 +161,12 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
 
         // Synthetic assets exist only in the prepared graph; the serializable project stays untouched.
         AudioBuffer Resolve(Guid id) => buffers.TryGetValue(id, out var buffer) ? buffer : getBuffer(id);
-        static bool HasPlugins(ImmutableArray<EffectSpec> chain) => EffectPackages.Active(chain).Any(e => e.Kind == EffectKind.Plugin);
 
         // Reuse unchanged audio or stage a replacement without changing the working cache yet.
         Cached PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Action<AudioSpool> render)
         {
             // Layout/rate/source identity all affect audio, even when effect settings are unchanged.
-            if (!_cache.TryGetValue(id, out var cached) || !Equals(cached.Description, description) ||
+            if (!_cache.TryGetValue(id, out var cached) || !SameInput(cached.Description, description) ||
                 cached.Rate != project.SampleRate || cached.Mono != mono || cached.Duration != duration ||
                 !cached.Sources.AsSpan().SequenceEqual(sources))
             {
@@ -178,12 +229,13 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
             // Effects can be inserted on an empty track before any media exists.
             // Keep their descriptions in the domain, but no native/built-in chain
             // should be instantiated for a zero-duration prepared project.
-            if (HasPlugins(track.Effects) && project.Duration == 0)
+            var bakeTrack = HasPlugins(track.Effects);
+            if (bakeTrack && projectDuration == 0)
                 prepared = prepared with { Effects = [] };
 
-            if (HasPlugins(track.Effects) && project.Duration > 0)
+            if (bakeTrack && projectDuration > 0)
             {
-                var duration = project.Duration;
+                var duration = projectDuration;
                 var cached = PrepareBuffer(track.Id, track, mono, duration, prepared.Clips.Select(c => Resolve(c.AssetId)).ToArray(), spool =>
                 {
                     // Raw track mix: final output ceiling belongs after all track processing.
@@ -211,7 +263,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                 {
                     Volume = 1,
                     Effects = [],
-                    Clips = [new AudioClip { Id = Guid.NewGuid(), AssetId = cached.Asset, Length = project.Duration, Name = track.Name }]
+                    Clips = [new AudioClip { Id = Guid.NewGuid(), AssetId = cached.Asset, Length = duration, Name = track.Name }]
                 };
             }
 

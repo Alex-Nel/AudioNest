@@ -1,3 +1,6 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+
 namespace AudioNest.Audio;
 
 /// <summary>Shared PCM operations for the mixer, normalization and offline effect adapters.</summary>
@@ -19,7 +22,14 @@ public static class AudioBlock
 
     internal static void Scale(Span<float> samples, float gain)
     {
-        for (var i = 0; i < samples.Length; i++) samples[i] *= gain;
+        if (gain == 1) return;
+        if (Vector.IsHardwareAccelerated)
+        {
+            var vectors = MemoryMarshal.Cast<float, Vector<float>>(samples);
+            foreach (ref var vector in vectors) vector *= gain;
+            samples = samples[(vectors.Length * Vector<float>.Count)..];
+        }
+        foreach (ref var sample in samples) sample *= gain;
     }
 
     public static double Peak(ReadOnlySpan<float> samples, double peak)

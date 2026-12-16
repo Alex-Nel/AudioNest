@@ -33,6 +33,26 @@ listed at startup and check the tail. Restart again to check it is not relisted.
 `CodecTests` compares all five round trips with sequential disk ingestion.
 The native smoke compares asynchronous VST2/VST3 disk bakes with the RAM renderer.
 
+The scalability tests compare shuffled, overlapping disk clips against a
+scalar reference in project order, including silent gaps and backward seeks.
+Allocation checks use 2,048 out-of-order disk clips with track processing.
+Waveform checks compare adjacent mono/stereo columns to RAM across read
+boundaries and source changes. Preparation tests cover reuse and invalidation.
+
+Windows x64 Release microbenchmark, before/after clip scheduling and vectorized
+mixing: one track, reverse-ordered contiguous 256-frame clips, one active at a
+time, shared RAM stereo source, volume 0.84 and pan 0.25. Tiered compilation
+disabled; median of five 6,000-block `RenderPlan.Render` loops after 2,000
+warmup blocks. Both versions allocated zero managed bytes in a separate
+2,000-block loop. These numbers exclude disk, device and graph preparation.
+
+| Clips | Previous µs/block | Updated µs/block |
+|---:|---:|---:|
+| 8 | 2.159 | 1.199 |
+| 128 | 2.410 | 1.214 |
+| 2,048 | 9.335 | 1.261 |
+| 10,000 | 30.342 | 1.308 |
+
 Windows x64 development probe (i7-8700, Samsung 870 QVO SATA SSD): generated
 48 kHz float stereo, eight offset voices sharing a source, 30 seeks, then
 1,200 paced 256-frame fake-device callbacks per duration. Managed data is
