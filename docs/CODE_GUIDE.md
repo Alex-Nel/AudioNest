@@ -76,7 +76,7 @@ Other presentation entry points:
 4. `ProjectAudioSession` publishes the matching plan, cursor and staged media.
    After commit, `OnProjectChanged` reconciles selection/headers and bindings.
    Saving notifies observers without rebuilding playback.
-   Mixing/effect previews use `IAudioEngine.Preview` without publishing history.
+   Mixing/effect previews publish a temporary graph without changing history.
 5. `AudioTransport` reads one plan at a callback boundary. `RenderPlan` owns
    processor continuity; `AudioMixer` mixes source blocks through clip and track chains.
 
@@ -90,6 +90,11 @@ Other presentation entry points:
    normalization scans happen outside the live callback. In `Rendering/`,
    `RenderPlanBuilder.cs` compiles `PreparedGraph.cs` using `NormalizationAnalyzer.cs`.
    `RenderPlan.cs` manages source reservations, rendering and state handoff.
+- **Media ownership:** `Media/StreamingDecoder.cs` feeds `AudioStorage.cs`.
+  `DiskPcm.cs` performs exact positional I/O; `Transport/ReadAhead.cs` supplies
+  resident pages to playback. `Waveforms/DiskWaveform.cs` handles asynchronous
+  display queries. Dispose staged buffers and detached plans; publication
+  transfers a plan to the transport. `TakeWriter.cs` drains capture separately.
 - **Identity versus value:** unchanged effect record references enable editor
   reuse and DSP envelope/delay transfer. Equivalent-looking new records are not
   automatically the same live instance.

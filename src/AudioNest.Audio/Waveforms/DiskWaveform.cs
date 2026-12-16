@@ -1,0 +1,203 @@
+using System.Runtime.InteropServices;
+
+namespace AudioNest.Audio;
+
+// The overview stays resident. The file stores 256-frame extrema followed by
+// successive 16:1 reductions. Only a worker reads PCM for partial edge windows.
+internal sealed class DiskWaveform : IWaveform
+{
+    private const int Base = 256;
+    private const int Fanout = 16;
+    private readonly DiskPcm _pcm;
+    private readonly WeakReference<DiskWaveform> _identity;
+    private readonly WaveformTiles _tiles;
+    private readonly List<(long Offset, long Width)> _levels = [];
+    private readonly Peaks[] _overview;
+    private readonly long _width;
+
+    private readonly record struct Peaks(WavePeak Stereo, WavePeak Mono)
+    {
+        private static WavePeak Merge(WavePeak a, WavePeak b) =>
+            new(Math.Min(a.Minimum, b.Minimum), Math.Max(a.Maximum, b.Maximum));
+
+        public Peaks Add(Peaks other) => new(Merge(Stereo, other.Stereo), Merge(Mono, other.Mono));
+
+        public static Peaks Scan(ReadOnlySpan<float> samples, int channels)
+        {
+            float min = 0, max = 0, low = 0, high = 0;
+            for (var i = 0; i < samples.Length; i += channels)
+            {
+                var left = samples[i];
+                var right = samples[i + channels - 1];
+                if (!float.IsFinite(left) || !float.IsFinite(right))
+                    throw new InvalidDataException("Audio contains non-finite samples.");
+                var mono = channels == 1 ? left : left * 0.5f + right * 0.5f;
+                min = Math.Min(min, Math.Min(left, right));
+                max = Math.Max(max, Math.Max(left, right));
+                low = Math.Min(low, mono);
+                high = Math.Max(high, mono);
+            }
+            return new(new(min, max), new(low, high));
+        }
+    }
+
+    public DiskWaveform(DiskPcm pcm, WaveformTiles tiles, CancellationToken token)
+    {
+        _pcm = pcm;
+        _identity = new(this);
+        _tiles = tiles;
+        var channels = pcm.Format.Channels;
+        var samples = new float[8192 * channels];
+        var peaks = new Peaks[1024];
+        var end = pcm.DataEnd;
+        long width = Base;
+        long count = (pcm.FrameCount + Base - 1) / Base;
+        _levels.Add((end, width));
+        for (long at = 0; at < pcm.FrameCount;)
+        {
+            var frames = (int)Math.Min(8192, pcm.FrameCount - at);
+            pcm.Read(at, samples.AsSpan(0, frames * channels), token);
+            for (var i = 0; i < frames; i += Base)
+                peaks[i / Base] = Peaks.Scan(samples.AsSpan(i * channels, Math.Min(Base, frames - i) * channels), channels);
+            Append(peaks.AsSpan(0, (frames + Base - 1) / Base));
+            at += frames;
+        }
+        while (count > peaks.Length)
+        {
+            var offset = _levels[^1].Offset;
+            width = checked(width * Fanout);
+            _levels.Add((end, width));
+            for (long i = 0; i < count; i += peaks.Length)
+            {
+                token.ThrowIfCancellationRequested();
+                var n = (int)Math.Min(peaks.Length, count - i);
+                Read(offset, i, peaks.AsSpan(0, n));
+                for (var j = 0; j < n; j += Fanout)
+                {
+                    var sum = default(Peaks);
+                    for (var k = j; k < Math.Min(j + Fanout, n); k++) sum = sum.Add(peaks[k]);
+                    peaks[j / Fanout] = sum;
+                }
+                Append(peaks.AsSpan(0, (n + Fanout - 1) / Fanout));
+            }
+            count = (count + Fanout - 1) / Fanout;
+        }
+        token.ThrowIfCancellationRequested();
+        _width = width;
+        _overview = new Peaks[count];
+        Read(_levels[^1].Offset, 0, _overview);
+        pcm.Seal(end);
+
+        void Append(ReadOnlySpan<Peaks> values)
+        {
+            var bytes = MemoryMarshal.AsBytes(values);
+            RandomAccess.Write(pcm.File, bytes, end);
+            end = checked(end + bytes.Length);
+        }
+    }
+
+    private void Read(long offset, long index, Span<Peaks> peaks) =>
+        DiskPcm.ReadExactly(_pcm.File, checked(offset + index * 16), MemoryMarshal.AsBytes(peaks));
+
+    public WavePeak Peak(long from, long to, bool mono = false)
+    {
+        from = Math.Clamp(from, 0, _pcm.FrameCount);
+        to = Math.Clamp(to, from, _pcm.FrameCount);
+        if (from == to) return default;
+        if ((from % _width != 0 || (to != _pcm.FrameCount && to % _width != 0)) &&
+            _tiles.TryGet(_identity, from, to, mono, out var exact)) return exact;
+        var sum = default(Peaks);
+        for (var i = from / _width; i <= (to - 1) / _width; i++) sum = sum.Add(_overview[i]);
+        return mono ? sum.Mono : sum.Stereo;
+    }
+
+    internal WavePeak Measure(long from, long to, bool mono)
+    {
+        Span<float> samples = stackalloc float[Base * 2];
+        Span<Peaks> peaks = stackalloc Peaks[Fanout];
+        var sum = default(Peaks);
+        while (from < to)
+        {
+            if (from % Base != 0 || to - from < Base)
+            {
+                var n = (int)Math.Min(to - from, Base - from % Base);
+                var block = samples[..(n * _pcm.Format.Channels)];
+                _pcm.Read(from, block);
+                sum = sum.Add(Peaks.Scan(block, _pcm.Format.Channels));
+                from += n;
+                continue;
+            }
+            var level = _levels.Count - 1;
+            while (level > 0 && (_levels[level].Width > to - from || from % _levels[level].Width != 0)) level--;
+            var (offset, width) = _levels[level];
+            var index = from / width;
+            var count = (int)Math.Min((to - from) / width, Fanout - index % Fanout);
+            Read(offset, index, peaks[..count]);
+            for (var i = 0; i < count; i++) sum = sum.Add(peaks[i]);
+            from += count * width;
+        }
+        return mono ? sum.Mono : sum.Stereo;
+    }
+}
+
+// One shared, bounded queue of visible column requests. UI polling coalesces
+// completions; no dispatcher event per pixel and no I/O under the queue lock.
+internal sealed class WaveformTiles
+{
+    private readonly record struct Column(WeakReference<DiskWaveform> Waveform, long From, long To, bool Mono);
+    private readonly Dictionary<Column, WavePeak> _ready = [];
+    private readonly Queue<Column> _order = [];
+    private readonly Queue<Column> _pending = [];
+    private readonly HashSet<Column> _queued = [];
+    private int _revision;
+    private bool _running;
+    public int Revision => Volatile.Read(ref _revision);
+
+    public bool TryGet(WeakReference<DiskWaveform> waveform, long from, long to, bool mono, out WavePeak value)
+    {
+        var column = new Column(waveform, from, to, mono);
+        lock (_pending)
+        {
+            if (_ready.TryGetValue(column, out value)) return true;
+            if (_pending.Count < 8192 && _queued.Add(column)) _pending.Enqueue(column);
+            if (!_running)
+            {
+                _running = true;
+                _ = Task.Run(Drain);
+            }
+            return false;
+        }
+    }
+
+    private void Drain()
+    {
+        while (true)
+        {
+            Column column;
+            lock (_pending)
+            {
+                if (!_pending.TryDequeue(out column)) { _running = false; return; }
+            }
+            WavePeak peak;
+            if (!column.Waveform.TryGetTarget(out var waveform))
+            {
+                lock (_pending) _queued.Remove(column);
+                continue;
+            }
+            try { peak = waveform.Measure(column.From, column.To, column.Mono); }
+            catch (Exception e) when (e is IOException or ObjectDisposedException)
+            {
+                lock (_pending) _queued.Remove(column);
+                continue;
+            }
+            lock (_pending)
+            {
+                _queued.Remove(column);
+                if (_order.Count >= 65536) _ready.Remove(_order.Dequeue());
+                _ready[column] = peak;
+                _order.Enqueue(column);
+                Interlocked.Increment(ref _revision);
+            }
+        }
+    }
+}

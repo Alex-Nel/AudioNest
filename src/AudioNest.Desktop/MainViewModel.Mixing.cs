@@ -6,6 +6,51 @@ namespace AudioNest.Desktop;
 // Mix previews replace only the playing graph. Release commits metadata through Edit.
 public sealed partial class MainViewModel
 {
+    private AudioProject? _previewBase;
+    private Task _previewWork = Task.CompletedTask;
+
+    internal Task CancelPreviewsAsync()
+    {
+        _preview?.Cancel();
+        return _previewWork;
+    }
+
+    private void Preview(AudioProject project)
+    {
+        _preview?.Cancel();
+        if (!_audioSession.NeedsWorker(project))
+        {
+            _engine.Preview(project);
+            _previewBase = ReferenceEquals(project, Project) ? null : Project;
+            return;
+        }
+        var work = PreviewAsync();
+        _previewWork = _previewWork.IsCompleted ? work : Task.WhenAll(_previewWork, work);
+
+        async Task PreviewAsync()
+        {
+            using var job = new CancellationTokenSource();
+            _preview = job;
+            var original = Project;
+            try
+            {
+                await Task.Delay(75, job.Token);
+                var plan = await _engine.PrepareAsync(project, cancellationToken: job.Token);
+                if (job.IsCancellationRequested || !CanEdit || !ReferenceEquals(original, Project))
+                {
+                    plan.Dispose();
+                    return;
+                }
+                try { _engine.Publish(plan, true); }
+                catch { plan.Dispose(); throw; }
+                _previewBase = ReferenceEquals(original, project) ? null : original;
+            }
+            catch (OperationCanceledException) when (job.IsCancellationRequested) { }
+            catch (Exception error) { if (!job.IsCancellationRequested) ReportError(error); }
+            finally { if (ReferenceEquals(_preview, job)) _preview = null; }
+        }
+    }
+
     /// <summary>Validate and commit a trimmed track display name.</summary>
     public void RenameTrack(Guid id, string name)
     {
@@ -32,7 +77,7 @@ public sealed partial class MainViewModel
             Volume = (float)(volume ?? t.Volume),
             Pan = t.Layout == TrackChannelLayout.Mono ? 0 : (float)(pan ?? t.Pan)
         });
-        _engine.Preview(preview);
+        Preview(preview);
     }
 
     public void SetClipName(Guid clip, string name) => Edit("Clip name",
@@ -58,7 +103,7 @@ public sealed partial class MainViewModel
     {
         if (!CanEdit) return;
         var preview = ProjectEdits.UpdateClip(Project, clip, c => ClipMix(c, volume, pan));
-        _engine.Preview(preview);
+        Preview(preview);
     }
 
     public void SetTrackName(Guid id, string name) => Edit("Track name",
@@ -89,7 +134,7 @@ public sealed partial class MainViewModel
     /// <summary>Rebuild playback from committed metadata after a preview is cancelled.</summary>
     public void RestoreMixPreview()
     {
-        if (CanEdit) _engine.Preview(Project);
+        if (CanEdit) Preview(Project);
     }
 
     public void SetTrackPan(Guid id, float pan) => Edit("Track stereo balance",

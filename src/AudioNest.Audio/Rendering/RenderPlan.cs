@@ -5,9 +5,13 @@ using AudioNest.Hardware;
 namespace AudioNest.Audio;
 
 /// <summary>One execution of a prepared graph. Never share processor state or scratch between executions.</summary>
-public sealed class RenderPlan
+public sealed class RenderPlan : IDisposable
 {
     private readonly PreparedGraph _graph;
+    private readonly AudioBuffer[] _buffers;
+    private readonly IDisposable _lease;
+    internal PreparedClip[] DiskVoices { get; }
+    internal IDisposable RetainMedia() => AudioBuffer.Retain(_buffers);
     // Control-thread-only reuse snapshot. Lifetime follows this graph, including
     // abandoned preparations. No native instance or mutable DSP state is shared.
     internal IPluginPlanBuilder? PluginCache { get; set; }
@@ -26,9 +30,25 @@ public sealed class RenderPlan
         Format = new(project.SampleRate, 2);
         Duration = project.Duration;
         _mixer = new AudioMixer(limitOutput, centerMonoOutput);
-        _graph = RenderPlanBuilder.Build(project, getBuffer, effects ?? BuiltInEffectFactory.Shared, _mixer,
+        var buffers = new HashSet<AudioBuffer>();
+        AudioBuffer Resolve(Guid id)
+        {
+            var buffer = getBuffer(id);
+            buffers.Add(buffer);
+            return buffer;
+        }
+        _graph = RenderPlanBuilder.Build(project, Resolve, effects ?? BuiltInEffectFactory.Shared, _mixer,
             previous?.Format == Format ? previous._graph : null, preparedClips, cancellationToken);
+        DiskVoices = _graph.Tracks.SelectMany(t => t.Clips).Where(c => c.Realtime is PageReader).ToArray();
         Reset();
+        _buffers = buffers.ToArray();
+        _lease = RetainMedia();
+    }
+
+    public void Dispose()
+    {
+        _lease.Dispose();
+        PluginCache?.Dispose();
     }
 
     /// <summary>Exact rendering for analysis, plugin preparation and export. Read failures propagate.</summary>

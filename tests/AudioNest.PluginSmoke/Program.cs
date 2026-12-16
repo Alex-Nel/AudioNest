@@ -1,4 +1,6 @@
 using AudioNest.Desktop;
+using AudioNest.Audio;
+using AudioNest.Domain;
 using AudioNest.Plugins;
 using Avalonia;
 using Avalonia.Controls;
@@ -95,6 +97,20 @@ public sealed class SmokeApplication : Avalonia.Application
                         var output = new PluginAudioRenderer(registry).Render(saved, Enumerable.Repeat(0.1f, 4096).ToArray(), 48000);
                         if (output.Any(s => !float.IsFinite(s)) || output.Max() <= 0.1f)
                             throw new InvalidOperationException("Native processing did not apply the edited gain.");
+                        var storage = new AudioStorage(directory, 0);
+                        using var input = storage.Create(new(48000, 2));
+                        input.Append(Enumerable.Repeat(0.1f, output.Length).ToArray());
+                        using var source = input.Complete();
+                        var asset = new AudioAsset(Guid.NewGuid(), "smoke.wav", source.FrameCount);
+                        var clip = new AudioClip { AssetId = asset.Id, Length = asset.FrameCount, Effects = [new(EffectKind.Plugin, 0, Plugin: saved)] };
+                        var project = new AudioProject { Assets = [asset], Tracks = [new AudioTrack { Clips = [clip] }] };
+                        using var cache = new PluginRenderCache(new PluginAudioRenderer(registry), registry);
+                        using var worker = cache.Fork(storage);
+                        using var plan = await worker.PrepareAsync(project, _ => source, null, default);
+                        var baked = new float[output.Length];
+                        plan.Render(0, baked);
+                        if (!baked.AsSpan().SequenceEqual(output))
+                            throw new InvalidOperationException("Disk bake differs from native in-memory processing.");
                         Console.WriteLine($"{format}: native window, {(format == PluginFormat.Vst2 ? "attached editor" : "generic editor")}, Cancel/Apply, state restore, processing, disposal passed.");
                     }
                     // Verify native-created UI surfaces before running project/package integration checks.

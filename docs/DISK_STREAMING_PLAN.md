@@ -1,11 +1,14 @@
 # Disk-backed audio streaming plan
 
-**Status:** proposal, not implemented. The current ten-minute limit still applies.
+**Status:** hybrid streaming implemented. Desktop imports have no fixed
+duration limit. Sustained device and platform acceptance remains open. See
+[architecture](ARCHITECTURE.md) for the implementation and
+[testing](TESTING.md#disk-streaming) for measurements and open gates.
 
 **Engine prerequisite:** the [modular engine](ARCHITECTURE.md#editor-audio-api)
 now provides frame-based readers, callback range reservations, waveform lookup,
 staged media operations, sequential decoder sessions and block-based plugin processing. Reuse these
-contracts. Materialized assets and plugin bakes still live in RAM. The findings
+contracts. The findings
 below describe the original baseline before this refactor.
 
 ## Decision and scope
@@ -250,8 +253,7 @@ intermediate, saved media and export can coexist. Disk-backed is not disk-free.
 
 ## Delivery sequence and gates
 
-Each step should be independently reviewable. Keep the old production cap
-until all required long-file paths are safe. Force the disk path in tests with
+Each step should be independently reviewable. Force the disk path in tests with
 tiny budgets instead of adding a user-facing experimental mode.
 
 1. **Baseline and spikes.** Capture reference PCM, waveform peaks, frame

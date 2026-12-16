@@ -26,6 +26,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     private string? _projectPath;
     private string _status = "Ready. Import audio or record your first take.";
     private JobProgress? _progress;
+    private CancellationTokenSource? _job;
+    private CancellationTokenSource? _preview;
+    private bool _refreshPending;
     private bool _waitingForAudio;
     private readonly string _workspace;
     private double _timelineViewportWidth = 600;
@@ -216,6 +219,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     // Session changes arrive after validation. Reconcile selection before refreshing bound editors.
     private void OnProjectChanged(bool rateChanged)
     {
+        if (!ReferenceEquals(Project, _previewBase)) _previewBase = null;
         if (SelectedTrack is null)
         {
             _trackFocused = false;
@@ -233,40 +237,80 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>Prepare first, then publish one undoable edit and its matching audio graph.</summary>
-    public void Edit(string name, Func<AudioProject, AudioProject> edit, bool keepPlaying = false)
+    public void Edit(string name, Func<AudioProject, AudioProject> edit, bool keepPlaying = false,
+        Action? afterCommit = null)
     {
         if (!CanEdit) return;
         try
         {
-            _audioSession.Edit(name, edit, keepPlaying);
+            var next = edit(Project);
+            _preview?.Cancel();
+            if (next == Project && _previewBase is not null) RestoreMixPreview();
+            if (next != Project && _audioSession.NeedsWorker(next))
+            {
+                _ = CommitAsync();
+                return;
+            }
+            _audioSession.Edit(name, _ => next, keepPlaying);
             _status = name;
             Notify();
+            afterCommit?.Invoke();
+
+            async Task CommitAsync()
+            {
+                await RunAsync(async token =>
+                {
+                    await _audioSession.EditAsync(name, next, keepPlaying, token);
+                    _status = name;
+                });
+                if (ReferenceEquals(Project, next)) afterCommit?.Invoke();
+                else if (_previewBase is not null) RestoreMixPreview();
+            }
         }
-        catch (Exception ex) { ReportError(ex); }
+        catch (Exception ex)
+        {
+            ReportError(ex);
+            if (_previewBase is not null) RestoreMixPreview();
+        }
     }
 
     // Busy state is shared by disk/decoder operations; their continuations publish on the UI thread.
     // Poll only the latest value: a long export must not enqueue thousands of dispatcher callbacks.
-    private sealed class JobProgress(string operation) : IProgress<double>
+    private sealed class JobProgress(string operation) : IProgress<double>, IProgress<long>
     {
         private int _percent;
+        private long _frames;
         public string? Text { get; private set; }
         public void Report(double value) => Volatile.Write(ref _percent, (int)(value * 100));
-        public void Refresh() => Text = $"{operation}… {Volatile.Read(ref _percent)}%";
+        public void Report(long value) => Interlocked.Exchange(ref _frames, value);
+        public void Refresh()
+        {
+            var frames = Interlocked.Read(ref _frames);
+            var amount = frames > 0 ? $"{frames:N0} frames" : $"{Volatile.Read(ref _percent)}%";
+            Text = $"{operation}… {amount} (Esc to cancel)";
+        }
     }
 
-    private async Task RunAsync(Func<Task> action)
+    public void CancelOperation() => _job?.Cancel();
+
+    private async Task RunAsync(Func<CancellationToken, Task> action)
     {
+        _preview?.Cancel();
+        using var job = new CancellationTokenSource();
+        _job = job;
         IsBusy = true;
-        _status = "Working…";
+        _status = "Working… (Esc to cancel)";
         Notify();
-        try { await action(); }
+        try { await action(job.Token); }
+        catch (OperationCanceledException) when (job.IsCancellationRequested) { _status = "Cancelled."; }
         catch (Exception ex) { _status = $"Error: {ex.Message}"; }
         finally
         {
+            _job = null;
             _progress = null;
             IsBusy = false;
             Notify();
+            if (_refreshPending) OnPluginsChanged();
         }
     }
 
@@ -297,7 +341,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Detach service events and release playback and recording resources.</summary>
     public void Dispose()
     {
+        _refreshPending = false;
+        CancelOperation();
+        _preview?.Cancel();
         _audioSession.Changed -= OnProjectChanged;
+        _clipboard?.Dispose();
         _clipboard = null;
         _audioSession.Dispose();
         Plugins.Changed -= OnPluginsChanged;

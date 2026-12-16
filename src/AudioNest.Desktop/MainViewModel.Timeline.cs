@@ -117,11 +117,16 @@ public sealed partial class MainViewModel
     public void AddMonoTrack() => AddTrack(TrackChannelLayout.Mono);
 
     /// <summary>Append a track in one edit, then focus it if the edit succeeded.</summary>
-    private void AddTrack(TrackChannelLayout layout)
+    private void AddTrack(TrackChannelLayout layout, Action? afterSelect = null)
     {
         var count = Project.Tracks.Length;
-        Edit(layout == TrackChannelLayout.Mono ? "Add mono track" : "Add stereo track", p => ProjectEdits.AddTrack(p, layout));
-        if (Project.Tracks.Length > count) Select(Project.Tracks[^1].Id, null);
+        Edit(layout == TrackChannelLayout.Mono ? "Add mono track" : "Add stereo track", p => ProjectEdits.AddTrack(p, layout),
+            afterCommit: () =>
+            {
+                if (Project.Tracks.Length <= count) return;
+                Select(Project.Tracks[^1].Id, null);
+                afterSelect?.Invoke();
+            });
     }
 
     /// <summary>Switch between selection and razor interactions.</summary>
@@ -156,7 +161,9 @@ public sealed partial class MainViewModel
     public void Copy()
     {
         if (!HasSelectedClip) return;
-        _clipboard = _audioSession.Copy(_selected);
+        var captured = _audioSession.Copy(_selected);
+        _clipboard?.Dispose();
+        _clipboard = captured;
         _status = $"{_clipboard.Count} clip(s) copied.";
         Notify();
     }
@@ -181,17 +188,16 @@ public sealed partial class MainViewModel
 
         if (baseIndex < 0) baseIndex = Project.Tracks.Length;
 
-        try
+        _ = RunAsync(async token =>
         {
-            var inserted = _audioSession.Paste(_clipboard!, baseIndex, frame);
+            var inserted = await _audioSession.PasteAsync(_clipboard!, baseIndex, frame, token);
             _selected.Clear();
             _selected.UnionWith(inserted);
             SelectedClipId = inserted[0];
             SelectedTrackId = ProjectEdits.FindTrack(Project, inserted[0]).Id;
             _status = "Paste clips";
             Notify();
-        }
-        catch (Exception ex) { ReportError(ex); }
+        });
     }
 
     public void DeleteTrack(Guid id) => Edit("Delete track", p => ProjectEdits.DeleteTrack(p, id), keepPlaying: true);

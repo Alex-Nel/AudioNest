@@ -9,6 +9,8 @@ public readonly record struct RecordingState(RecordingStatus Status, RecordingTa
 public interface IRecordingService
 {
     RecordingState State { get; }
+    bool ShouldStop { get; }
+    long FrameLimit { get; }
     void Start(string directory, Guid trackId, PcmFormat format, string? deviceId);
     Task<RecordingTake> StopAsync();
     RecordingSnapshot? Snapshot();
@@ -21,6 +23,8 @@ internal sealed class RecordingService(IAudioCaptureFactory capture, IAudioTrans
 {
     private IAudioRecording? _recording;
     public RecordingState State => lifetime.Recording;
+    public bool ShouldStop => _recording?.ShouldStop == true;
+    public long FrameLimit => _recording?.FrameLimit ?? long.MaxValue;
     public RecordingSnapshot? Snapshot() => _recording?.Preview.Snapshot();
     public float ReadInputPeak() => _recording?.InputMeter.ReadAndReset() ?? 0;
 

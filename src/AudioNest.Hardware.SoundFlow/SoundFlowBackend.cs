@@ -19,7 +19,6 @@ public sealed partial class SoundFlowBackend : IAudioBackend, IAudioDecoderFacto
 
     // Device enumeration and session creation initialize the native engine on first use.
     private MiniAudioEngine Engine => _engine ??= new MiniAudioEngine();
-    private const int MaximumAssetSeconds = 600;
 
     /// <summary>Refresh and expose available playback devices through hardware contracts.</summary>
     public IReadOnlyList<Hardware.AudioDevice> GetOutputDevices()
@@ -101,31 +100,28 @@ public sealed partial class SoundFlowBackend : IAudioBackend, IAudioDecoderFacto
         var meter = new AudioPeakMeter();
         var preview = new RecordingPreview(format);
 
-        // The device callback only measures samples; the recorder owns file output.
+        TakeWriter? writer = null;
         AudioProcessCallback observe = (samples, _) =>
         {
+            samples = samples[..writer!.Append(samples)];
             meter.Measure(samples);
             preview.Append(samples);
         };
 
-        Recorder? recorder = null;
-
         try
         {
+            writer = new TakeWriter(path, format);
             device.OnAudioProcessed += observe;
-            recorder = new Recorder(device, path);
-            var result = recorder.StartRecording();
-            if (result.IsFailure) throw new IOException($"Cannot start recording: {result.Error}");
             device.Start();
-            return new Recording(device, recorder, meter, preview, observe);
+            return new Recording(device, writer, meter, preview, observe);
         }
 
         // Undo subscriptions and native resources in reverse order if startup fails.
         catch
         {
             device.OnAudioProcessed -= observe;
-            recorder?.Dispose();
-            device.Dispose();
+            try { device.Dispose(); }
+            finally { writer?.Dispose(); }
             throw;
         }
     }

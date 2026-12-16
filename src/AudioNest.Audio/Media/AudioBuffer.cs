@@ -33,8 +33,66 @@ public interface IOfflineAudioReader
 }
 
 /// <summary>Stable asset identity shared by clips, history, clipboard and prepared graphs.</summary>
-public sealed class AudioBuffer
+public sealed class AudioBuffer : IDisposable
 {
+    private readonly Action? _release;
+    private int _references = 1;
+    private int _released;
+
+    internal AudioBuffer(IAudioSource source, IWaveform waveform, Action release) : this(source, waveform) =>
+        _release = release;
+
+    public bool IsDiskBacked => Source is DiskPcm;
+
+    /// <summary>Keep backing stores alive across library replacement, without copying PCM.</summary>
+    public static IDisposable Retain(IEnumerable<AudioBuffer> buffers) => new Lease(buffers);
+
+    private sealed class Lease : IDisposable
+    {
+        private AudioBuffer[]? _held;
+
+        public Lease(IEnumerable<AudioBuffer> buffers)
+        {
+            var held = buffers.Where(b => b._release is not null).Distinct().ToArray();
+            for (var i = 0; i < held.Length; i++)
+            {
+                if (held[i].TryRetain()) continue;
+                while (i > 0) held[--i].Release();
+                throw new ObjectDisposedException(nameof(AudioBuffer));
+            }
+            _held = held;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _held, null) is { } held)
+                foreach (var buffer in held) buffer.Release();
+        }
+    }
+
+    private bool TryRetain()
+    {
+        var count = Volatile.Read(ref _references);
+        while (count != 0)
+        {
+            var previous = Interlocked.CompareExchange(ref _references, count + 1, count);
+            if (previous == count) return true;
+            count = previous;
+        }
+        return false;
+    }
+
+    private void Release()
+    {
+        if (Interlocked.Decrement(ref _references) == 0) _release?.Invoke();
+    }
+
+    /// <summary>Release the initial builder ownership. Other leases are independent.</summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _released, 1) == 0) Release();
+    }
+
     public AudioBuffer(DecodedAudio audio, CancellationToken cancellationToken = default)
         : this(new MemoryAudioSource(audio), cancellationToken) { }
     private AudioBuffer(MemoryAudioSource source, CancellationToken cancellationToken)
