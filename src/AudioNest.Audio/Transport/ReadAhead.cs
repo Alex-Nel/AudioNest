@@ -2,16 +2,22 @@ namespace AudioNest.Audio;
 
 internal readonly record struct PageKey(IAudioSource Source, long Number);
 
+// One callback-owned pointer per plan, independent of the number of voices.
+internal sealed class PageBinding
+{
+    public Dictionary<PageKey, float[]>? Pages;
+}
+
 // A reader belongs to one compiled voice. The callback binds all voices to
 // one protected snapshot before reserving any source range.
 internal sealed class PageReader(IAudioSource source) : IRealtimeAudioReader
 {
     internal const int Frames = 8192;
-    internal Dictionary<PageKey, float[]>? Pages { get; set; }
+    internal PageBinding? Binding { get; set; }
 
     public bool TryReserve(long startFrame, int frames)
     {
-        if (Pages is not { } pages) return false;
+        if (Binding?.Pages is not { } pages) return false;
         var last = (startFrame + frames - 1) / Frames;
         for (var page = startFrame / Frames; page <= last; page++)
             if (!pages.ContainsKey(new(source, page))) return false;
@@ -22,7 +28,7 @@ internal sealed class PageReader(IAudioSource source) : IRealtimeAudioReader
 
     public bool TryRead(long startFrame, Span<float> destination)
     {
-        if (Pages is not { } pages) return false;
+        if (Binding?.Pages is not { } pages) return false;
         while (!destination.IsEmpty)
         {
             if (!pages.TryGetValue(new(source, startFrame / Frames), out var page)) return false;
@@ -50,6 +56,9 @@ internal sealed class ReadAhead : IDisposable
     internal Task Completion { get; }
     internal bool Stopped => _stopped;
     private readonly List<float[]> _pool = [];
+    private readonly HashSet<PageKey> _requested = [];
+    private readonly List<PageKey> _ordered = [];
+    private readonly HashSet<float[]> _protectedPages = [];
     private Window? _ready;
     private Window? _reading;
     private int _minimum = PageReader.Frames;
@@ -102,14 +111,13 @@ internal sealed class ReadAhead : IDisposable
             Exit();
             return null;
         }
-        foreach (var voice in window.Plan.DiskVoices) ((PageReader)voice.Realtime).Pages = window.Pages;
+        window.Plan.Binding.Pages = window.Pages;
         return window.Plan;
     }
 
     public void Exit()
     {
-        if (_reading is { } window)
-            foreach (var voice in window.Plan.DiskVoices) ((PageReader)voice.Realtime).Pages = null;
+        if (_reading is { } window) window.Plan.Binding.Pages = null;
         Volatile.Write(ref _reading, null);
     }
 
@@ -120,6 +128,9 @@ internal sealed class ReadAhead : IDisposable
         {
             Interlocked.Exchange(ref _ready, null);
             _pool.Clear();
+            _requested.Clear();
+            _ordered.Clear();
+            _protectedPages.Clear();
         }
     }
 
@@ -173,8 +184,10 @@ internal sealed class ReadAhead : IDisposable
     private Window? Fill(RenderPlan plan, long start, int minimum, Window? current, Request request)
     {
         using var media = plan.RetainMedia();
-        var requested = new HashSet<PageKey>();
-        var ordered = new List<PageKey>();
+        var requested = _requested;
+        var ordered = _ordered;
+        requested.Clear();
+        ordered.Clear();
         var end = start;
         var goal = start + Math.Min(plan.Duration - start, Math.Max(_target.Frames(plan.Format.SampleRate), minimum));
         // Breadth first: cover every voice for the nearest slice before extending.
@@ -182,8 +195,9 @@ internal sealed class ReadAhead : IDisposable
         {
             var next = end + Math.Min(goal - end, end == start ? minimum : PageReader.Frames);
             var previous = ordered.Count;
-            foreach (var voice in plan.DiskVoices)
+            foreach (var match in plan.DiskVoices.Overlapping(end, next))
             {
+                var voice = plan.DiskVoices[match];
                 var clip = voice.Clip;
                 var from = Math.Max(end, clip.Start);
                 var to = Math.Min(next, clip.End);
@@ -209,7 +223,8 @@ internal sealed class ReadAhead : IDisposable
 
         // No reader can newly acquire an older window after the ready exchange.
         // The current window and the one already held are the only possible readers.
-        var protectedPages = new HashSet<float[]>();
+        var protectedPages = _protectedPages;
+        protectedPages.Clear();
         if (current is not null) protectedPages.UnionWith(current.Pages.Values);
         if (Volatile.Read(ref _reading) is { } pinned) protectedPages.UnionWith(pinned.Pages.Values);
         var pages = new Dictionary<PageKey, float[]>(ordered.Count);

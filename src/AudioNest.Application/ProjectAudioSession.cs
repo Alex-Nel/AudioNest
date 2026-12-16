@@ -96,27 +96,8 @@ public sealed class ProjectAudioSession : IDisposable
 
     // Short edits stay synchronous. Disk scans and long native bakes use the
     // same revision-checked worker path as import, including undo and redo.
-    public bool NeedsWorker(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null)
-    {
-        static bool Scans(IEnumerable<EffectSpec> chain) =>
-            EffectPackages.Active(chain).Any(e => e.Kind is EffectKind.Normalizer or EffectKind.Plugin);
-        var format = new PcmFormat(project.SampleRate, 2);
-        var limit = _engine.Media.Storage.AssetLimit / 8;
-        foreach (var track in project.Tracks)
-        {
-            var scanTrack = Scans(track.Effects);
-            if (scanTrack && project.Duration > limit) return true;
-            foreach (var clip in track.Clips)
-            {
-                if (!scanTrack && !Scans(clip.Effects)) continue;
-                if (clip.Length > limit) return true;
-                var buffer = staged is not null && staged.TryGetValue(clip.AssetId, out var added)
-                    ? added : _engine.Media[clip.AssetId, format];
-                if (buffer.IsDiskBacked) return true;
-            }
-        }
-        return false;
-    }
+    public bool NeedsWorker(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null) =>
+        _engine.NeedsWorker(project, staged);
 
     public Task EditAsync(string label, AudioProject next, bool live, CancellationToken cancellationToken,
         IReadOnlyDictionary<Guid, AudioBuffer>? staged = null) => PrepareAsync(cancellationToken, async token =>

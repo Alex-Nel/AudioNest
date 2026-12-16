@@ -51,12 +51,14 @@ internal static class RenderPlanBuilder
 
         PreparedClip CompileClip(AudioClip clip, bool mono)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var buffer = getBuffer(clip.AssetId);
             if (buffer.Format != format || clip.SourceOffset + clip.Length > buffer.FrameCount)
                 throw new InvalidDataException("Decoded audio does not match the project.");
             var input = new PreparedClip(clip, buffer.Source, [], [],
                 mono ? 1 : 1 - Math.Max(0, clip.Pan), mono ? 1 : 1 + Math.Min(0, clip.Pan),
                 mono && preparedClips?.Contains(clip.Id) != true);
+            if (clip.Effects.IsEmpty) return input;
             var chain = Prepare(clip.Effects, (prefix, descriptions) => PeakFor(clip.Id, false,
                 [input], mono, 1, descriptions, () => analyzer.AnalyzeClip(input, prefix)));
             return input with { Effects = chain.Processors, Descriptions = chain.Descriptions };
@@ -67,9 +69,10 @@ internal static class RenderPlanBuilder
         {
             var mono = t.Layout == TrackChannelLayout.Mono;
             var clips = t.Clips.Where(c => !c.Muted).Select(c => CompileClip(c, mono)).ToArray();
+            var schedule = new ClipSchedule(clips);
             var chain = Prepare(t.Effects, (prefix, descriptions) => PeakFor(t.Id, true, clips, mono,
-                t.Volume, descriptions, () => analyzer.AnalyzeTrack(clips, t.Volume, prefix)));
-            return new PreparedTrack(t.Id, clips, chain.Processors, chain.Descriptions,
+                t.Volume, descriptions, () => analyzer.AnalyzeTrack(clips, schedule, t.Volume, prefix)));
+            return new PreparedTrack(t.Id, clips, schedule, chain.Processors, chain.Descriptions,
                 mono ? 1 : 1 - Math.Max(0, t.Pan), mono ? 1 : 1 + Math.Min(0, t.Pan), mono, t.Volume);
         }).ToArray();
 
@@ -79,6 +82,6 @@ internal static class RenderPlanBuilder
         PreparedClip[] inputs = needsReservation
             ? tracks.SelectMany(t => t.Clips).Where(c => !c.Realtime.AlwaysResident).ToArray() : [];
         cancellationToken.ThrowIfCancellationRequested();
-        return new(tracks, inputs, analyses, scans);
+        return new(tracks, new(inputs), analyses, scans);
     }
 }

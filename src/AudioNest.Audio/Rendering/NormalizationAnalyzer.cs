@@ -32,7 +32,7 @@ internal sealed class NormalizationAnalyzer(AudioMixer mixer, long duration, Can
     }
 
     /// <summary>Measure a track's mixed signal and effect tails before its normalizer.</summary>
-    public double AnalyzeTrack(PreparedClip[] clips, float volume, IAudioProcessor[] prefix)
+    public double AnalyzeTrack(PreparedClip[] clips, ClipSchedule schedule, float volume, IAudioProcessor[] prefix)
     {
         // Analysis borrows the processors, then restores their fresh state for playback.
         void ClearState()
@@ -54,7 +54,7 @@ internal sealed class NormalizationAnalyzer(AudioMixer mixer, long duration, Can
                 var samples = mixer.TrackScratch.AsSpan(0, frames * 2);
                 samples.Clear();
                 cancellationToken.ThrowIfCancellationRequested();
-                mixer.MixClips(clips, at, samples, realtime: false, cancellationToken);
+                mixer.MixClips(schedule, at, samples, realtime: false, cancellationToken);
                 AudioBlock.Scale(samples, volume);
                 Process(samples, prefix);
                 peak = AudioBlock.Peak(samples, peak);

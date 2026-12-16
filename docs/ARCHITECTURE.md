@@ -107,7 +107,15 @@ clips and their tails cannot contribute. Duration is exactly the clip length,
 without pre-roll or post-clip tail expansion. File-menu export still starts at
 project frame zero and ends at the latest clip end.
 
-At the callback boundary, `AdoptStateFrom` transfers compressor/limiter envelopes
+`ClipSchedule` indexes start times and subtree end frames during preparation.
+Mixing, source reservations and read-ahead each have their own preallocated
+query workspace. Sparse queries skip unrelated intervals; dense overlaps and
+small schedules can use a linear scan. Matches retain project order for
+floating-point summation and reverse reservation release. The mixer skips
+empty blocks only on tracks without effects, so delay tails still run.
+
+At the callback boundary, `AdoptStateFrom` uses prepared track and effect-bearing
+clip ID indexes to transfer compressor/limiter envelopes
 and noise-reduction filter/gain and echo/reverb delay state
 for unchanged immutable effect records on the same track/clip. Only the audio
 thread reads/copies that mutable state, after the old callback has completed.
@@ -360,6 +368,9 @@ page, decoder, DSP and native memory are separate from the PCM budget.
 `DiskWaveform` reduces 256-frame stereo/mono extrema by 16:1 until at most
 1,024 bins remain. Painting uses that overview immediately; `WaveformTiles`
 measures partial columns on a worker and the UI polls a completion revision.
+Viewport, zoom and project changes discard pending work, retaining ready
+columns. Adjacent narrow columns share an 8,192-frame PCM window; the worker
+holds only a weak identity between requests.
 The cache is regenerated on Open and never saved in the project.
 
 `ProjectSampleRate` performs pure clock conversion using Int128 rational arithmetic,
@@ -662,8 +673,12 @@ auxiliary inputs, and zero-input draining to remove reported latency before the
 next effect/mixing. A changing or invalid latency aborts preparation.
 Clip tails end at the clip edge; track tails render through gaps up to project end.
 
-Prepared buffers are keyed by target description, source buffer identity, format,
-mono layout and duration. Registry/availability changes invalidate the cache.
+Prepared buffers are keyed by audio inputs, source buffer identity, format,
+mono layout and duration. Clip position and pan are applied after clip baking
+but are inputs to track baking. Names, lock state and track pan don't require
+new bakes. Registry/availability changes invalidate the cache. The engine's
+`PreparationCost` checks existing bakes and normalization analyses before
+scheduling a long edit. Preparation independently verifies reuse at build time.
 Plugin preparation forks the active plan's index and stages replacements
 privately. Only publishing a plan selects its cache for future reuse. A detached
 export or abandoned preparation cannot evict playback's entries. Native sessions

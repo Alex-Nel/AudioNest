@@ -12,12 +12,19 @@ internal sealed record PreparedClip(AudioClip Clip, IAudioSource Source, IAudioP
     public IOfflineAudioReader Offline { get; } = Source.Offline;
 }
 
-internal sealed record PreparedTrack(Guid Id, PreparedClip[] Clips, IAudioProcessor[] Effects,
-    EffectSpec[] Descriptions, float Left, float Right, bool Mono, float Volume);
+internal sealed record PreparedTrack(Guid Id, PreparedClip[] Clips, ClipSchedule Schedule, IAudioProcessor[] Effects,
+    EffectSpec[] Descriptions, float Left, float Right, bool Mono, float Volume)
+{
+    public Dictionary<Guid, PreparedClip> Stateful { get; } =
+        Clips.Where(c => c.Effects.Length != 0).ToDictionary(c => c.Clip.Id);
+}
 
-internal sealed record PreparedGraph(PreparedTrack[] Tracks, PreparedClip[] ReservableInputs,
+internal sealed record PreparedGraph(PreparedTrack[] Tracks, ClipSchedule ReservableInputs,
     IReadOnlyDictionary<(Guid Id, bool Track, int Slot), NormalizationResult> Analyses,
-    int NormalizationAnalysisCount);
+    int NormalizationAnalysisCount)
+{
+    public Dictionary<Guid, PreparedTrack> ById { get; } = Tracks.ToDictionary(t => t.Id);
+}
 
 internal sealed record NormalizationResult(PreparedClip[] Clips, bool Mono, float Volume,
     EffectSpec[] Prefix, double Peak, long Duration)

@@ -28,6 +28,7 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
 {
     public AudioStorage Storage { get; } = storage ?? new();
     public int WaveformRevision => Storage.Tiles.Revision;
+    public void DiscardPendingColumns() => Storage.Tiles.DiscardPending();
     private IDisposable? _owners;
     private Dictionary<(Guid Id, PcmFormat Format), AudioBuffer> _buffers = [];
     private bool _disposed;
