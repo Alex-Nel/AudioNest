@@ -7,7 +7,7 @@ internal static class StreamingDecoder
     private const int Block = 8192;
 
     internal static AudioBuffer Decode(IAudioDecoderFactory factory, AudioStorage storage, string path,
-        PcmFormat target, CancellationToken token, IProgress<long>? progress)
+        PcmFormat target, CancellationToken token, IProgress<long>? progress, AudioCache.Candidate? candidate = null)
     {
         token.ThrowIfCancellationRequested();
         target.Validate();
@@ -16,7 +16,7 @@ internal static class StreamingDecoder
         source.Validate();
         var input = new float[Block * source.Channels];
         var converted = new float[Block * target.Channels];
-        using var result = storage.Create(target);
+        using var result = new AudioSpool(storage, target, 0, candidate);
         // SoundFlow maps both *endpoints*, so the fallback ratio depends on the
         // actual decoded length. Spool the native rate once, never seek a codec.
         using var native = source.SampleRate == target.SampleRate ? null : storage.Create(source);

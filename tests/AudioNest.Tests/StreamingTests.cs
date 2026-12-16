@@ -724,6 +724,7 @@ public sealed class StreamingTests
         var asset = Assert.Single(history.Project.Assets);
         Assert.Equal(frames, asset.FrameCount);
         Assert.True(editor.Buffer(asset.Id).IsDiskBacked);
+        Assert.Equal(1, audio.Engine.Media.Storage.Cache!.Usage().Entries);
         editor.Undo();
         Assert.Empty(history.Project.Assets);
         editor.Redo();
@@ -732,6 +733,7 @@ public sealed class StreamingTests
         Assert.Equal(0, audio.Engine.Media.Storage.ResidentBytes);
         await editor.OpenAsync(projectPath);
         Assert.DoesNotContain("Error:", editor.Status);
+        Assert.Equal(1, audio.Engine.Media.Storage.Cache.Usage().Entries);
         Assert.Equal(new FileInfo(path).Length, new FileInfo(history.Project.Assets[0].Path).Length);
         editor.Edit("Restore stereo", p => ProjectEdits.UpdateTrack(p, p.Tracks[0].Id, t => t with
         {

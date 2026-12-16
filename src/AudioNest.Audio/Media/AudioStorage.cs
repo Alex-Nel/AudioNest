@@ -12,15 +12,18 @@ public sealed class AudioStorage
     private long _reserved;
     private readonly Lazy<string> _directory;
     public int AssetLimit { get; }
+    public AudioCache? Cache { get; }
     internal WaveformTiles Tiles { get; } = new();
     internal PlaybackIo Io { get; } = new();
     public long ResidentBytes => Interlocked.Read(ref _reserved);
 
-    public AudioStorage(string? cacheDirectory = null, int assetLimit = 16 * MiB, long memoryBudget = 96 * MiB)
+    public AudioStorage(string? cacheDirectory = null, int assetLimit = 16 * MiB, long memoryBudget = 96 * MiB,
+        AudioCache? cache = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(assetLimit);
         ArgumentOutOfRangeException.ThrowIfNegative(memoryBudget);
         AssetLimit = assetLimit;
+        Cache = cache;
         _budget = memoryBudget;
         _directory = new(() => Initialize(cacheDirectory ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest", "Cache")),
@@ -50,13 +53,24 @@ public sealed class AudioStorage
         return path;
     }
 
-    internal void CheckSpace(long expectedBytes) =>
-        AudioDiskSpace.Require(_directory.Value, expectedBytes, "the audio cache");
+    internal void CheckSpace(long expectedBytes)
+    {
+        var directory = _directory.Value;
+        try { AudioDiskSpace.Require(directory, expectedBytes, "the audio cache"); }
+        catch (IOException) when (Cache is not null)
+        {
+            Cache.Reclaim();
+            AudioDiskSpace.Require(directory, expectedBytes, "the audio cache");
+        }
+    }
 
-    internal SafeFileHandle CreateFile(long expectedBytes)
+    internal SafeFileHandle CreateFile(long expectedBytes, AudioCache.Candidate? candidate)
     {
         CheckSpace(expectedBytes);
-        var file = File.OpenHandle(Path.Combine(_directory.Value, $"an-{Guid.NewGuid():N}.pcm"), FileMode.CreateNew,
+        SafeFileHandle? file = null;
+        try { file = candidate?.Create(); }
+        catch (Exception e) when (AudioCache.Unavailable(e)) { }
+        file ??= File.OpenHandle(Path.Combine(_directory.Value, $"an-{Guid.NewGuid():N}.pcm"), FileMode.CreateNew,
             FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose | FileOptions.RandomAccess);
         try
         {
@@ -82,6 +96,7 @@ public sealed class AudioStorage
 public sealed class AudioSpool : IDisposable, IOfflineAudioReader
 {
     private readonly AudioStorage _storage;
+    private readonly AudioCache.Candidate? _candidate;
     private readonly PcmFormat _format;
     private const int ChunkSamples = 16384;
     private readonly List<float[]> _chunks = [];
@@ -92,14 +107,15 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
     private bool _closed;
     public long FrameCount => _samples / _format.Channels;
 
-    internal AudioSpool(AudioStorage storage, PcmFormat format, long expectedFrames)
+    internal AudioSpool(AudioStorage storage, PcmFormat format, long expectedFrames, AudioCache.Candidate? candidate = null)
     {
         format.Validate();
         ArgumentOutOfRangeException.ThrowIfNegative(expectedFrames);
         _storage = storage;
+        _candidate = candidate;
         _format = format;
         var bytes = checked(expectedFrames * format.Channels * sizeof(float));
-        if (bytes > storage.AssetLimit) _file = storage.CreateFile(EstimatedBytes(bytes));
+        if (bytes > storage.AssetLimit) _file = storage.CreateFile(EstimatedBytes(bytes), _candidate);
     }
 
     // Includes the header and waveform pyramid even for mono PCM.
@@ -113,7 +129,7 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
 
     private void Spill()
     {
-        _file = _storage.CreateFile(EstimatedBytes(_samples * sizeof(float)));
+        _file = _storage.CreateFile(EstimatedBytes(_samples * sizeof(float)), _candidate);
         long at = 0;
         foreach (var chunk in _chunks)
         {

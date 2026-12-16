@@ -91,6 +91,8 @@ public partial class MainWindow
         AsyncItem(edit, "Project sample rate…", ChangeSampleRateAsync, Editable);
         Separate(edit);
         AsyncItem(edit, "Input/Output Devices…", () => new AudioDevicesWindow(_vm.CreateAudioDeviceOptions()).ShowDialog(this), Editable);
+        if (_vm.Cache is { } cache)
+            AsyncItem(edit, "Audio Cache…", () => new AudioCacheWindow(cache).ShowDialog(this), Editable);
 
         var effects = Section("Effects");
         _pluginMenu = new MenuItem { Header = "Plugins" };

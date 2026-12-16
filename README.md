@@ -159,8 +159,16 @@ clip's name; whole-project export remains available from File → Export….
   Imports have no fixed duration limit. Files decode before editing. Allow about
   22 MiB per minute at 48 kHz stereo for each disk-backed source, rate variant
   or plugin bake, in addition to the original media and any temporary conversion.
-  The `AudioNest/Cache` folder under local application data is disposable; project
-  saves use the original media. Classic WAV exports must fit the RIFF size limit.
+  Classic WAV exports must fit the RIFF size limit.
+- **Edit → Audio Cache…** shows disk usage, clears cached audio and sets the
+  maximum retained size (8 GiB by default; enter 0 to disable). AudioNest
+  reuses decoded disk-backed audio and waveforms across projects under
+  `AudioNest/Cache/Decoded` in local application data. It checks original
+  file contents on reopen and removes the least recently used entries first.
+  Files unused for 30 days expire during cleanup. Clearing is immediate;
+  active clips remain playable and release space when closed. Temporary
+  processing files and open audio can use additional space. Always keep
+  the original media: projects never depend on the cache.
 - The final mix is still safety-clamped, not loudness-normalized. Unchanged dynamics retain envelopes across live mix edits.
 - Newly edited/bypassed effects and seeks restart their envelopes without pre-roll or parameter crossfades.
 - Monitoring, overdub playback, and recording-time effects are unavailable.
