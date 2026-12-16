@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace AudioNest.Audio;
 
-// One private, delete-on-close file. PCM comes first, followed by waveform levels.
+// PCM comes first, followed by waveform levels and an optional persistent checksum.
 // All positional I/O is on preparation/reader workers, never the device callback.
 internal sealed class DiskPcm(SafeFileHandle file, PcmFormat format, long frames, PlaybackIo io) : IAudioSource, IOfflineAudioReader
 {

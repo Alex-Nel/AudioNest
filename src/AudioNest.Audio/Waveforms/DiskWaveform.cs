@@ -41,6 +41,33 @@ internal sealed class DiskWaveform : IWaveform
         }
     }
 
+    internal static DiskWaveform Open(DiskPcm pcm, WaveformTiles tiles, long end) => new(pcm, tiles, end);
+
+    // The level layout is deterministic. Load only the resident overview.
+    private DiskWaveform(DiskPcm pcm, WaveformTiles tiles, long end)
+    {
+        _pcm = pcm;
+        _identity = new(this);
+        _tiles = tiles;
+        long width = Base;
+        var offset = pcm.DataEnd;
+        while (true)
+        {
+            var count = 1 + (pcm.FrameCount - 1) / width;
+            _levels.Add((offset, width));
+            offset = checked(offset + count * 16);
+            if (count <= 1024)
+            {
+                if (offset != end) throw new InvalidDataException("Invalid cached waveform length.");
+                _width = width;
+                _overview = new Peaks[count];
+                Read(_levels[^1].Offset, 0, _overview);
+                break;
+            }
+            width = checked(width * Fanout);
+        }
+    }
+
     public DiskWaveform(DiskPcm pcm, WaveformTiles tiles, CancellationToken token)
     {
         _pcm = pcm;

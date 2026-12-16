@@ -93,6 +93,8 @@ Other presentation entry points:
    `PreparationCost.cs` predicts which edits require worker-side scans or plugin bakes.
    `RenderPlan.cs` manages source reservations, rendering and state handoff.
 - **Media ownership:** `Media/StreamingDecoder.cs` feeds `AudioStorage.cs`.
+  `Media/AudioCache.cs` verifies, publishes and evicts reusable decoded media.
+  `AudioCacheWindow.axaml` manages its app-wide budget and manual cleanup.
   `DiskPcm.cs` performs exact positional I/O; `Transport/ReadAhead.cs` supplies
   resident pages to playback. `Waveforms/DiskWaveform.cs` handles asynchronous
   display queries. Dispose staged buffers and detached plans; publication

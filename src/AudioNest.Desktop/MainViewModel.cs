@@ -85,6 +85,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public PluginRegistry Plugins { get; }
     public EffectPackageLibrary Packages { get; }
     public AudioDeviceSettingsStore AudioDevices { get; }
+    internal AudioCache? Cache => _engine.Media.Storage.Cache;
     public event Action<PackageEffectEditorViewModel, PackageAction>? PackageActionRequested;
 
     public ObservableCollection<TrackHeaderViewModel> TrackHeaders { get; } = [];

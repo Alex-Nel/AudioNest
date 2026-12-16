@@ -357,7 +357,7 @@ paste reuses an asset only if its metadata and actual buffer still match.
 Library publication, clipboard, preparation jobs, plans, plugin caches and
 read-ahead fills hold explicit leases. Trimming or branching history releases
 unreachable variants. The last lease returns the PCM budget or closes the
-delete-on-close file. A callback needs only its managed graph and pinned window.
+backing handle. A callback needs only its managed graph and pinned window.
 
 `StreamingDecoder` reads sequential frames. Mismatched-rate conversion first
 spools native PCM because SoundFlow's linear interpolation uses the actual
@@ -371,7 +371,25 @@ measures partial columns on a worker and the UI polls a completion revision.
 Viewport, zoom and project changes discard pending work, retaining ready
 columns. Adjacent narrow columns share an 8,192-frame PCM window; the worker
 holds only a weak identity between requests.
-The cache is regenerated on Open and never saved in the project.
+
+`DesktopAudio` shares an `AudioCache` between the editor and drafts. The
+desktop uses XXH128 over the decoder recipe/version, extension, target PCM
+format and original file content. Project IDs, paths and timestamps alone
+cannot authorize reuse. Every hit verifies the original, the complete derived
+file checksum and the waveform layout on a worker. Only the peak overview
+stays in RAM. A miss decodes normally. The final disk spool can be published
+by atomic rename after validation and flush, without copying the PCM again.
+In-memory assets, native-rate intermediates and plugin bakes stay session-only.
+
+`Cache/Decoded` holds reusable `.anpcm` files and private `.part` stages.
+`Settings/audio-cache.limit` stores the byte budget independently of projects.
+The default is 8 GiB; zero disables retention. Cleanup removes abandoned stages,
+entries unused for 30 days and then the least recently used files until within
+budget. A short exclusive file lock serializes publication across processes.
+Clearing invalidates pending publications in the editor; open handles survive
+unlink until their final lease ends. Active and temporary working space is
+separate from retained bytes. Under disk pressure, storage can reclaim retained
+entries before retrying its space check. Projects always save original media.
 
 `ProjectSampleRate` performs pure clock conversion using Int128 rational arithmetic,
 rounding frame boundaries to the nearest target sample. Asset lengths come from

@@ -42,7 +42,8 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
     private AudioBuffer Decode(string path, PcmFormat format, CancellationToken token, IProgress<long>? progress)
     {
         if (backend is IAudioDecoderFactory factory)
-            return StreamingDecoder.Decode(factory, Storage, path, format, token, progress);
+            return Storage.Cache?.Decode(factory, Storage, path, format, token, progress)
+                ?? StreamingDecoder.Decode(factory, Storage, path, format, token, progress);
         // Compatibility for adapters that supply already materialized PCM.
         var decoded = backend.Decode(path, format, token);
         token.ThrowIfCancellationRequested();

@@ -23,8 +23,8 @@ First release: decode an asset once, to completion, before it is editable.
 Stream **playback and offline reads** from that result. This trades import time
 and local disk space for predictable seeking and bounded RAM. Show progress and
 allow cancellation. Do not require an initial release to support editing during
-decode, live recording monitoring, network streaming or persistent cross-session
-cache reuse.
+decode, live recording monitoring or network streaming. Desktop builds now
+reuse verified disk-backed PCM and waveform levels across sessions.
 
 Success means a long asset can be imported or recorded, edited, played from
 any position, processed, saved, reopened, and exported within supported format
@@ -126,8 +126,8 @@ intermediate, saved media and export can coexist. Disk-backed is not disk-free.
   short reads and ejected volumes. Bound concurrent jobs and open handles.
   Remove failed stages. Report the operation, path and recovery action.
   A damaged cache can be rebuilt from an unchanged original off-thread; never
-  silently swap in changed media. First version rebuilds on reopen. Add
-  content-hash reuse across sessions only if reopen benchmarks warrant it.
+  silently swap in changed media. See [architecture](ARCHITECTURE.md) for
+  the content-hash cache, eviction policy and active handle ownership.
 - Make ownership explicit: staged jobs, library variants, clipboard, prepared
   plans, plugin cache and independent exports retain the backing store while
   needed. Keep reachable undo/redo variants available, including prior rates.

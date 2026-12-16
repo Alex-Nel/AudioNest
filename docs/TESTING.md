@@ -33,6 +33,21 @@ listed at startup and check the tail. Restart again to check it is not relisted.
 `CodecTests` compares all five round trips with sequential disk ingestion.
 The native smoke compares asynchronous VST2/VST3 disk bakes with the RAM renderer.
 
+`AudioCacheTests` verifies cross-session reuse for relocated media, corruption
+recovery, same-size source edits, format changes, concurrent publication,
+cancellation, quota eviction, age expiry, disabled/unavailable storage, and
+clearing while an audio handle is live. The headless Edit-menu test exercises
+usage, validation, clearing and limit persistence without changing project history.
+For a manual check, reopen a saved long session, clear **Edit → Audio Cache…**
+during playback, then seek and export. Close and reopen to rebuild from originals.
+
+Windows x64 Release cache probe: a generated five-minute stereo PCM16 WAV
+at 48 kHz, SoundFlow warmed up, fresh library per load, same process and
+warm OS file cache. Three loads each measured a median 359 ms with retention
+disabled and 61 ms on verified hits. The initial cache fill took 826 ms.
+These are `DecodeAsync` times, excluding project I/O, UI and effect preparation;
+device speed, codec and cold filesystem reads can change the tradeoff.
+
 The scalability tests compare shuffled, overlapping disk clips against a
 scalar reference in project order, including silent gaps and backward seeks.
 Allocation checks use 2,048 out-of-order disk clips with track processing.
