@@ -9,9 +9,13 @@ public interface IAudioLibrary : IWaveformProvider, IDisposable
     AudioBuffer this[Guid assetId, PcmFormat format] { get; }
     Task<AudioBuffer> DecodeAsync(string path, PcmFormat format, CancellationToken cancellationToken = default,
         IProgress<long>? progress = null);
-    Task<IReadOnlyDictionary<Guid, AudioBuffer>> StageAsync(AudioProject project, int rate,
+
+    /// <summary>The caller owns the returned batch, including on publication failure.</summary>
+    Task<StagedMedia> StageAsync(AudioProject project, int rate,
         bool reuseVariants, CancellationToken cancellationToken = default, IProgress<double>? progress = null);
+
     void Add(Guid assetId, AudioBuffer buffer);
+
     /// <summary>Build a private index. The returned control-thread swap must not fail or perform I/O.</summary>
     IMediaPublication StagePublication(IReadOnlyDictionary<Guid, AudioBuffer> sources, bool replace);
     void Prune(IEnumerable<AudioProject> history);
@@ -26,16 +30,21 @@ public interface IMediaPublication : IDisposable
 /// <summary>Control-thread-owned cache. Prepare a render plan before entering the audio callback.</summary>
 public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = null) : IAudioLibrary
 {
-    public AudioStorage Storage { get; } = storage ?? new();
-    public int WaveformRevision => Storage.Tiles.Revision;
-    public void DiscardPendingColumns() => Storage.Tiles.DiscardPending();
     private IDisposable? _owners;
     private Dictionary<(Guid Id, PcmFormat Format), AudioBuffer> _buffers = [];
     private bool _disposed;
+
+    public AudioStorage Storage { get; } = storage ?? new();
+    public int WaveformRevision => Storage.Tiles.Revision;
+
+    public void DiscardPendingColumns() => Storage.Tiles.DiscardPending();
+
     public IWaveform GetWaveform(Guid assetId, PcmFormat format) => this[assetId, format].Waveform;
+
     /// <summary>Retrieve a previously decoded asset in the requested playback format.</summary>
     public AudioBuffer this[Guid assetId, PcmFormat format] => _buffers.TryGetValue((assetId, format), out var buffer)
         ? buffer : throw new InvalidOperationException("Audio asset has not been loaded.");
+
     /// <summary>Check whether the asset has already been decoded in this format.</summary>
     public bool TryGet(Guid assetId, PcmFormat format, out AudioBuffer? buffer) => _buffers.TryGetValue((assetId, format), out buffer);
 
@@ -44,6 +53,7 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
         if (backend is IAudioDecoderFactory factory)
             return Storage.Cache?.Decode(factory, Storage, path, format, token, progress)
                 ?? StreamingDecoder.Decode(factory, Storage, path, format, token, progress);
+
         // Compatibility for adapters that supply already materialized PCM.
         var decoded = backend.Decode(path, format, token);
         token.ThrowIfCancellationRequested();
@@ -61,30 +71,46 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
     }
 
     // Open must not reuse IDs from the old project. Rate conversion may reuse an existing variant.
-    public async Task<IReadOnlyDictionary<Guid, AudioBuffer>> StageAsync(AudioProject project, int rate,
+    public async Task<StagedMedia> StageAsync(AudioProject project, int rate,
         bool reuseVariants, CancellationToken cancellationToken = default, IProgress<double>? progress = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var staged = new Dictionary<Guid, AudioBuffer>();
-        var format = new PcmFormat(rate, 2);
+        cancellationToken.ThrowIfCancellationRequested();
+        var format = ProjectPcm.AtRate(rate);
+
+        IEnumerable<KeyValuePair<Guid, AudioBuffer>> Reusable()
+        {
+            if (!reuseVariants) yield break;
+
+            foreach (var asset in project.Assets)
+                if (_buffers.TryGetValue((asset.Id, format), out var cached)) yield return new(asset.Id, cached);
+        }
+
+        var staged = new StagedMedia(Reusable());
         try
         {
-            foreach (var asset in project.Assets)
+            for (var index = 0; index < project.Assets.Length; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var buffer = reuseVariants && TryGet(asset.Id, format, out var cached)
-                    ? cached! : await DecodeAsync(asset.Path, format, cancellationToken);
-                staged.Add(asset.Id, buffer);
+                var asset = project.Assets[index];
+                if (!staged.Buffers.TryGetValue(asset.Id, out var buffer))
+                {
+                    buffer = await DecodeAsync(asset.Path, format, cancellationToken);
+                    staged.AddDecoded(asset.Id, buffer);
+                }
+
                 if (rate == project.SampleRate && buffer.FrameCount != asset.FrameCount)
                     throw new InvalidDataException("Project media length has changed.");
-                progress?.Report((double)staged.Count / project.Assets.Length);
+
+                progress?.Report((index + 1d) / project.Assets.Length);
             }
+
             cancellationToken.ThrowIfCancellationRequested();
             return staged;
         }
         catch
         {
-            foreach (var buffer in staged.Values) buffer.Dispose();
+            staged.Dispose();
             throw;
         }
     }
@@ -102,8 +128,11 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
         : IMediaPublication
     {
         private IDisposable? _lease = AudioBuffer.Retain(next.Values);
+
         public void Commit()
         {
+            // A swap is single-use. A second commit must not drop the live lease.
+            if (_lease is null) return;
             var previous = library._owners;
             library._buffers = next;
             library._owners = _lease;
@@ -111,7 +140,11 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
             previous?.Dispose();
         }
 
-        public void Dispose() => _lease?.Dispose();
+        public void Dispose()
+        {
+            _lease?.Dispose();
+            _lease = null;
+        }
     }
 
     public IMediaPublication StagePublication(IReadOnlyDictionary<Guid, AudioBuffer> sources, bool replace)
@@ -128,7 +161,7 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
         var keep = new HashSet<(Guid, PcmFormat)>();
         foreach (var project in history)
         {
-            var format = new PcmFormat(project.SampleRate, 2);
+            var format = project.MixFormat();
             foreach (var asset in project.Assets) keep.Add((asset.Id, format));
         }
         var next = _buffers.Where(entry => keep.Contains(entry.Key)).ToDictionary();
@@ -144,6 +177,7 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
         _owners?.Dispose();
         _owners = null;
     }
+
     /// <summary>Register a prepared buffer under its asset ID and actual format.</summary>
     public void Add(Guid assetId, AudioBuffer buffer)
     {

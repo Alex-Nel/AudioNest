@@ -2,7 +2,7 @@
 
 For a shorter file-by-file entry route, see [CODE_GUIDE.md](CODE_GUIDE.md).
 Large coordinators use responsibility-named partial files while retaining one
-owner and the existing APIs/lifetimes. Domain records have individual source files;
+owner for each lifetime. Domain records have individual source files;
 render preparation and native codec/session wrappers are separated from their
 callback/device entry points.
 
@@ -21,6 +21,26 @@ Desktop (Avalonia + explicit DI composition root)
 engine references Avalonia, serialization, DI, or SoundFlow. Persistence and
 hardware adapters are replaceable through `IProjectStore` and `IAudioBackend`.
 
+### Ownership boundaries
+
+The eight production projects have an acyclic dependency graph. Keep the
+following decisions with their owners when extending the editor:
+
+| Decision | Owner | Boundary |
+|---|---|---|
+| Data locations | Desktop `ApplicationPaths` | Resolve once for the editor; drafts and recovery use the same layout. Only consumers create directories. |
+| Which edit wins | `ProjectAudioSession` | Capture a revision before loading or copying. Only a current result may publish. |
+| Which media stays alive | `AudioLibrary` and `StagedMedia` | A batch leases existing variants and owns new decodes. A published index retains its own buffers. |
+| Which graph to build | `PlanPreparation` | Resolve staged sources before library sources. Workers receive a pinned snapshot, never the live index. |
+| Which graph plays | `AudioTransport` | The installed plan is authoritative. A device callback may finish an older protected window. |
+| Which plugins to bake | `PluginRenderCache` | Fork immutable entries for each plan. `PluginBakeScheduler` serializes related jobs and enforces thread affinity. |
+| What the UI displays | `MainViewModel` and `TimelineIndex` | Track and clip IDs resolve into the latest immutable track array. Preserve surviving controls and focus. |
+
+`ApplicationPaths` derives `Settings`, `EffectPackages`, `Plugins` and `Cache`
+beside the media workspace, including when the workspace has a trailing separator.
+The default is `AudioNest` under local application data. Application data paths are
+independent of both portable project media paths and the executable location.
+
 ## Editor audio API
 
 `DesktopAudio` composes one `IAudioEngine` per editor, with a shared host-owned
@@ -28,6 +48,10 @@ backend. The engine owns transport, recording, media, waveform lookup, device
 selection, export and the active plan. `IPluginPlanBuilder` is implemented by
 `PluginRenderCache` and injected at composition; the engine has no native plugin
 dependency. Built-in-only sessions can construct `AudioEngine` directly.
+
+`ProjectPcm` defines the stereo float editing format at the project clock.
+Capture preferences, track layout and final device folding apply at different
+boundaries. Do not use any of those settings as the media-library key.
 
 Commands run on the control thread. `AudioEngineState` combines transport and
 recording snapshots with any plugin refresh failure that prevents playback.
@@ -62,6 +86,10 @@ Disposing the editor releases its capture and output before the host closes the 
   changes recheck cancellation and the session revision after each awaited
   stage. Undoing back to the same object cannot revive stale work.
   Open decodes fresh media even if asset IDs match the old project.
+  `ProjectAudioSession.Files.cs` distinguishes external imports, which require
+  an owned copy, from recorded takes. A failed external import releases its
+  private copy; a failed take import leaves the recording available. A save
+  marks only the snapshot actually written as clean.
   Recording finalization yields a take with its original path, track, start and
   format; importing it follows the same preparation path as other media.
 

@@ -9,15 +9,12 @@ public sealed partial class MainViewModel
 {
     /// <summary>Return a resized track height or the default timeline height.</summary>
     public double TrackHeight(Guid id) => _trackHeights.GetValueOrDefault(id, TimelineMetrics.TrackHeight);
+
     /// <summary>Sum the heights of all tracks preceding an index.</summary>
     public double TrackTop(int index) => Project.Tracks.Take(index).Sum(t => TrackHeight(t.Id));
 
     /// <summary>Find a track's current index, or -1 if it has been removed.</summary>
-    public int TrackIndex(Guid id)
-    {
-        for (var i = 0; i < Project.Tracks.Length; i++) if (Project.Tracks[i].Id == id) return i;
-        return -1;
-    }
+    public int TrackIndex(Guid id) => _timeline.Row(id);
 
     /// <summary>Map a vertical timeline coordinate to its track, accounting for resized rows.</summary>
     public int TrackIndexAt(double y)
@@ -58,7 +55,7 @@ public sealed partial class MainViewModel
 
         SelectedTrackId = track;
         SelectedClipId = clip;
-        if (clip is { } primary) SelectedTrackId = ProjectEdits.FindTrack(Project, primary).Id;
+        if (clip is { } primary) SelectedTrackId = _timeline.Parent(primary).Id;
         _trackFocused = clip is null && track is not null && focusTrack;
 
         Notify();
@@ -194,7 +191,7 @@ public sealed partial class MainViewModel
             _selected.Clear();
             _selected.UnionWith(inserted);
             SelectedClipId = inserted[0];
-            SelectedTrackId = ProjectEdits.FindTrack(Project, inserted[0]).Id;
+            SelectedTrackId = _timeline.Parent(inserted[0]).Id;
             _status = "Paste clips";
             Notify();
         });

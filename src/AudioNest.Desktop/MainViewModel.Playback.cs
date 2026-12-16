@@ -9,6 +9,7 @@ public sealed partial class MainViewModel
 {
     private int _waveformRevision;
     private Exception? _lastReadError;
+
     /// <summary>Poll transport and recording previews for lightweight UI updates and meter decay.</summary>
     public void Tick()
     {
@@ -18,12 +19,14 @@ public sealed partial class MainViewModel
             _waveformRevision = revision;
             TimelineChanged?.Invoke();
         }
+
         var transport = _engine.Transport.State;
         if (transport.ReadError != _lastReadError)
         {
             _lastReadError = transport.ReadError;
             if (_lastReadError is not null) ReportError(_lastReadError);
         }
+
         var waiting = transport.WaitingForAudio;
         if (waiting != _waitingForAudio || _progress is not null)
         {

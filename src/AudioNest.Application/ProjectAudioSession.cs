@@ -1,11 +1,10 @@
 using AudioNest.Audio;
 using AudioNest.Domain;
-using AudioNest.Hardware;
 
 namespace AudioNest.Application;
 
 /// <summary>Coordinates immutable project history and audio publication on the control thread.</summary>
-public sealed class ProjectAudioSession : IDisposable
+public sealed partial class ProjectAudioSession : IDisposable
 {
     private readonly ProjectSession _session;
     private readonly IAudioEngine _engine;
@@ -18,6 +17,7 @@ public sealed class ProjectAudioSession : IDisposable
         _session = session;
         _engine = engine;
         _clockRate = session.Project.SampleRate;
+
         if (session.BeforeChange is not null) throw new InvalidOperationException("Project already has an audio coordinator.");
         session.BeforeChange = PublishDirect;
         session.HistoryTrimmed += RetireMedia;
@@ -42,6 +42,7 @@ public sealed class ProjectAudioSession : IDisposable
 
     public async Task<IReadOnlyList<Guid>> PasteAsync(ProjectClipboard clipboard, int baseIndex, long frame, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         var edit = BuildPaste(clipboard, baseIndex, frame);
         if (NeedsWorker(edit.Next, edit.Added)) await EditAsync("Paste clips", edit.Next, false, token, edit.Added);
         else Edit("Paste clips", _ => edit.Next, addedMedia: edit.Added);
@@ -62,14 +63,17 @@ public sealed class ProjectAudioSession : IDisposable
     private void Publish(RenderPlan plan, bool live = false, IReadOnlyDictionary<Guid, AudioBuffer>? media = null,
         bool replace = false)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             using var swap = media is null ? null : _engine.Media.StagePublication(media, replace);
+
+            // Preserve wall time across clock changes; only Open resets the cursor.
             var rateChanged = _clockRate != plan.Format.SampleRate;
             long? cursor = replace ? 0 : rateChanged
                 ? ProjectSampleRate.Cursor(_engine.Transport.Position, _clockRate, plan.Format.SampleRate)
                 : null;
+
             _engine.Publish(plan, live && !cursor.HasValue, cursor);
             swap?.Commit();
         }
@@ -99,27 +103,37 @@ public sealed class ProjectAudioSession : IDisposable
     public bool NeedsWorker(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null) =>
         _engine.NeedsWorker(project, staged);
 
+    /// <summary>Publish a temporary mix only while its original edit is still current.</summary>
+    public async Task<bool> PreviewAsync(AudioProject preview, CancellationToken token)
+    {
+        var revision = _session.Revision;
+        using var change = await PrepareChangeAsync(preview, revision, token, live: true);
+        if (_disposed || token.IsCancellationRequested || revision != _session.Revision ||
+            _engine.State.Recording.Status != RecordingStatus.Idle) return false;
+
+        change.Publish(preview);
+        return true;
+    }
+
     public Task EditAsync(string label, AudioProject next, bool live, CancellationToken cancellationToken,
-        IReadOnlyDictionary<Guid, AudioBuffer>? staged = null) => PrepareAsync(cancellationToken, async token =>
+        IReadOnlyDictionary<Guid, AudioBuffer>? staged = null) => PrepareAsync(cancellationToken, async (revision, token) =>
     {
         if (next == _session.Project) return;
         if (!live) _engine.Transport.Pause();
-        var revision = _session.Revision;
-        var plan = await _engine.PrepareAsync(next, staged, token);
-        EnsureCurrent(revision, token, plan);
-        _session.Apply(label, next, _ => Publish(plan, live, staged));
+
+        using var change = await PrepareChangeAsync(next, revision, token, staged, live);
+        _session.Apply(label, next, change.Publish);
     });
 
     public Task RestoreHistoryAsync(bool redo, CancellationToken cancellationToken) =>
-        PrepareAsync(cancellationToken, async token =>
+        PrepareAsync(cancellationToken, async (revision, token) =>
         {
             if ((redo ? _session.RedoProject : _session.UndoProject) is not { } target) return;
             _engine.Transport.Pause();
-            var revision = _session.Revision;
-            var plan = await _engine.PrepareAsync(target, cancellationToken: token);
-            EnsureCurrent(revision, token, plan);
-            if (redo) _session.Redo(_ => Publish(plan));
-            else _session.Undo(_ => Publish(plan));
+
+            using var change = await PrepareChangeAsync(target, revision, token);
+            if (redo) _session.Redo(change.Publish);
+            else _session.Undo(change.Publish);
         });
 
     public void New()
@@ -131,80 +145,69 @@ public sealed class ProjectAudioSession : IDisposable
 
     // The newer file operation owns publication. Each operation disposes its own
     // linked token only after its decoder/worker has actually returned.
-    private async Task PrepareAsync(CancellationToken caller, Func<CancellationToken, Task> prepare)
+    private async Task PrepareAsync(CancellationToken caller, Func<long, CancellationToken, Task> prepare)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         caller.ThrowIfCancellationRequested();
         if (_engine.State.Recording.Status != RecordingStatus.Idle)
             throw new InvalidOperationException("Finish recording before replacing project media.");
+
         using var job = CancellationTokenSource.CreateLinkedTokenSource(caller);
         _preparation?.Cancel();
         _preparation = job;
-        try { await prepare(job.Token); }
+        try { await prepare(_session.Revision, job.Token); }
         finally { if (ReferenceEquals(_preparation, job)) _preparation = null; }
     }
 
     public Task ChangeSampleRateAsync(int rate, CancellationToken cancellationToken = default,
-        IProgress<double>? progress = null) => PrepareAsync(cancellationToken, async token =>
+        IProgress<double>? progress = null) => PrepareAsync(cancellationToken, async (revision, token) =>
     {
         ProjectSampleRate.Validate(rate);
-        var revision = _session.Revision;
         var project = _session.Project;
         if (project.SampleRate == rate) return;
         _engine.Transport.Pause();
-        using var batch = new StagedMedia(await _engine.Media.StageAsync(project, rate, true, token, progress));
+
+        using var batch = await _engine.Media.StageAsync(project, rate, true, token, progress);
         var staged = batch.Buffers;
         EnsureCurrent(revision, token);
+
         var next = ProjectSampleRate.Change(project, rate, staged.ToDictionary(p => p.Key, p => p.Value.FrameCount));
-        var plan = await _engine.PrepareAsync(next, staged, token);
-        EnsureCurrent(revision, token, plan);
-        _session.Apply("Change project sample rate", next, _ => Publish(plan, media: staged));
+        using var change = await PrepareChangeAsync(next, revision, token, staged);
+        _session.Apply("Change project sample rate", next, change.Publish);
     });
 
-    public Task OpenAsync(AudioProject project, Action onOpened, CancellationToken cancellationToken = default,
-        IProgress<double>? progress = null) => PrepareAsync(cancellationToken, async token =>
+    // Validate the revision on both sides of the worker boundary. The pending
+    // change owns the graph until ProjectSession invokes its publication hook.
+    private async Task<PreparedChange> PrepareChangeAsync(AudioProject project, long revision, CancellationToken token,
+        IReadOnlyDictionary<Guid, AudioBuffer>? media = null, bool live = false, bool replace = false)
     {
-        var revision = _session.Revision;
-        project.Validate();
-        using var batch = new StagedMedia(await _engine.Media.StageAsync(project, project.SampleRate, false, token, progress));
-        var staged = batch.Buffers;
         EnsureCurrent(revision, token);
-        var plan = await _engine.PrepareAsync(project, staged, token);
-        EnsureCurrent(revision, token, plan);
-        _session.Open(project, _ => Publish(plan, media: staged, replace: true));
-        onOpened();
-    });
+        var plan = await _engine.PrepareAsync(project, media, token);
+        return new PreparedChange(this, plan, revision, token, media, live, replace);
+    }
 
-    private sealed class StagedMedia(IReadOnlyDictionary<Guid, AudioBuffer> buffers) : IDisposable
+    private sealed class PreparedChange(ProjectAudioSession owner, RenderPlan plan, long revision,
+        CancellationToken token, IReadOnlyDictionary<Guid, AudioBuffer>? media, bool live, bool replace) : IDisposable
     {
-        public IReadOnlyDictionary<Guid, AudioBuffer> Buffers => buffers;
+        private bool _transferred;
+
+        public void Publish(AudioProject _)
+        {
+            owner.EnsureCurrent(revision, token);
+            // Publish consumes the plan even on hardware failure. A later
+            // Changed observer throwing must not dispose the installed graph.
+            _transferred = true;
+            owner.Publish(plan, live, media, replace);
+        }
+
         public void Dispose()
         {
-            foreach (var buffer in buffers.Values) buffer.Dispose();
+            if (!_transferred) plan.Dispose();
         }
     }
 
-    public Task ImportAsync(string path, Guid? track, long at, string name, CancellationToken cancellationToken = default,
-        IProgress<long>? progress = null)
-        => PrepareAsync(cancellationToken, async token =>
+    private void EnsureCurrent(long revision, CancellationToken cancellationToken)
     {
-        var revision = _session.Revision;
-        var project = _session.Project;
-        var format = new PcmFormat(project.SampleRate, 2);
-        using var buffer = await _engine.Media.DecodeAsync(path, format, token, progress);
-        EnsureCurrent(revision, token);
-        var asset = new AudioAsset(Guid.NewGuid(), path, buffer.FrameCount);
-        var target = track is null ? ProjectEdits.AddTrack(project) : project;
-        var next = ProjectEdits.Import(target, asset, name, track ?? target.Tracks[^1].Id, at);
-        var staged = new Dictionary<Guid, AudioBuffer> { [asset.Id] = buffer };
-        var plan = await _engine.PrepareAsync(next, staged, token);
-        EnsureCurrent(revision, token, plan);
-        _session.Apply("Import audio", next, _ => Publish(plan, media: staged));
-    });
-
-    private void EnsureCurrent(long revision, CancellationToken cancellationToken, RenderPlan? prepared = null)
-    {
-        if (_disposed || cancellationToken.IsCancellationRequested || _session.Revision != revision) prepared?.Dispose();
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         if (_session.Revision != revision)

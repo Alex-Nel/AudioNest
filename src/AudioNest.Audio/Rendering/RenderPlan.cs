@@ -15,6 +15,7 @@ public sealed class RenderPlan : IDisposable
     internal PageBinding Binding { get; } = new();
     private int _reserved;
     internal PlaybackIo[] PlaybackQueues { get; }
+
     // A fill pins the plan's single aggregate lease, not every asset again.
     internal MediaPin RetainMedia()
     {
@@ -37,6 +38,7 @@ public sealed class RenderPlan : IDisposable
     {
         if (Interlocked.Decrement(ref _mediaReferences) == 0) _lease.Dispose();
     }
+
     // Control-thread-only reuse snapshot. Lifetime follows this graph, including
     // abandoned preparations. No native instance or mutable DSP state is shared.
     internal IPluginPlanBuilder? PluginCache { get; set; }
@@ -53,16 +55,18 @@ public sealed class RenderPlan : IDisposable
     {
         cancellationToken.ThrowIfCancellationRequested();
         project.Validate();
-        Format = new(project.SampleRate, 2);
+        Format = project.MixFormat();
         Duration = project.Duration;
         _mixer = new AudioMixer(limitOutput, centerMonoOutput);
         var buffers = new HashSet<AudioBuffer>();
+
         AudioBuffer Resolve(Guid id)
         {
             var buffer = getBuffer(id);
             buffers.Add(buffer);
             return buffer;
         }
+
         _graph = RenderPlanBuilder.Build(project, Resolve, effects ?? BuiltInEffectFactory.Shared, _mixer,
             previous?.Format == Format ? previous._graph : null, preparedClips, cancellationToken);
         var disk = _graph.Tracks.SelectMany(t => t.Clips).Where(c => c.Realtime is PageReader).ToArray();

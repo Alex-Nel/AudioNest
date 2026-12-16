@@ -8,6 +8,9 @@ namespace AudioNest.Audio;
 public sealed class AudioStorage
 {
     private const int MiB = 1024 * 1024;
+    public static string DefaultRoot => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest");
+
     private readonly long _budget;
     private long _reserved;
     private readonly Lazy<string> _directory;
@@ -25,15 +28,14 @@ public sealed class AudioStorage
         AssetLimit = assetLimit;
         Cache = cache;
         _budget = memoryBudget;
-        _directory = new(() => Initialize(cacheDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest", "Cache")),
+        _directory = new(() => Initialize(cacheDirectory ?? Path.Combine(DefaultRoot, "Cache")),
             LazyThreadSafetyMode.PublicationOnly);
     }
 
     private static string Initialize(string path)
     {
         Directory.CreateDirectory(path);
-        Span<byte> magic = stackalloc byte[8];
+
         // Each file is its own ownership lock. Never recurse or touch user media.
         foreach (var file in Directory.EnumerateFiles(path, "an-*.pcm"))
         {
@@ -44,8 +46,7 @@ public sealed class AudioStorage
                 if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
                 using var abandoned = File.OpenHandle(file, FileMode.Open, FileAccess.Read,
                     FileShare.Delete);
-                if (RandomAccess.Read(abandoned, magic, 0) == magic.Length && magic.SequenceEqual("ANPCM001"u8))
-                    File.Delete(file);
+                if (DiskPcm.HasSignature(abandoned)) File.Delete(file);
             }
             catch (IOException) { } // Still in use by this or another editor.
             catch (UnauthorizedAccessException) { }
@@ -74,7 +75,7 @@ public sealed class AudioStorage
             FileAccess.ReadWrite, FileShare.None, FileOptions.DeleteOnClose | FileOptions.RandomAccess);
         try
         {
-            RandomAccess.Write(file, "ANPCM001"u8, 0);
+            RandomAccess.Write(file, DiskPcm.Signature, 0);
             return file;
         }
         catch { file.Dispose(); throw; }
@@ -105,6 +106,7 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
     private long _nextSpaceCheck = 8 * 1024 * 1024;
     private long _reserved;
     private bool _closed;
+
     public long FrameCount => _samples / _format.Channels;
 
     internal AudioSpool(AudioStorage storage, PcmFormat format, long expectedFrames, AudioCache.Candidate? candidate = null)
@@ -114,6 +116,7 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
         _storage = storage;
         _candidate = candidate;
         _format = format;
+
         var bytes = checked(expectedFrames * format.Channels * sizeof(float));
         if (bytes > storage.AssetLimit) _file = storage.CreateFile(EstimatedBytes(bytes), _candidate);
     }

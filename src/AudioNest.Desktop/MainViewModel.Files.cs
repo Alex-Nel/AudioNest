@@ -8,6 +8,7 @@ namespace AudioNest.Desktop;
 public sealed partial class MainViewModel
 {
     public void Undo() => RestoreHistory(false);
+
     public void Redo() => RestoreHistory(true);
 
     /// <summary>Prepare the target history snapshot before committing undo or redo.</summary>
@@ -48,25 +49,8 @@ public sealed partial class MainViewModel
         if (!CanEdit) return;
         await RunAsync(async token =>
         {
-            _engine.Transport.Pause();
-            Directory.CreateDirectory(_workspace);
-            var owned = Path.Combine(_workspace, $"{Guid.NewGuid():N}{Path.GetExtension(path)}");
-            try
-            {
-                await using (var input = File.OpenRead(path))
-                {
-                    AudioDiskSpace.Require(_workspace, input.Length, "imported media");
-                    await using var output = new FileStream(owned, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
-                    await input.CopyToAsync(output, token);
-                }
-                _progress = new("Importing");
-                await _audioSession.ImportAsync(owned, SelectedTrackId, Position, Path.GetFileNameWithoutExtension(path), token, _progress);
-            }
-            catch
-            {
-                if (!Project.Assets.Any(a => a.Path == owned)) File.Delete(owned);
-                throw;
-            }
+            _progress = new("Importing");
+            await _audioSession.ImportFileAsync(_workspace, path, SelectedTrackId, token, _progress);
             _status = "Audio imported. Your source file is unchanged.";
         });
     }
@@ -93,14 +77,10 @@ public sealed partial class MainViewModel
         if (!CanEdit) return;
         await RunAsync(async token =>
         {
-            _engine.Transport.Pause();
-            var project = await _store.LoadAsync(path, token);
             _progress = new("Loading media");
-            await _audioSession.OpenAsync(project, () =>
-            {
-                Inspector.Reset();
-                _projectPath = path;
-            }, token, _progress);
+            await _audioSession.OpenFileAsync(_store, path, token, _progress);
+            Inspector.Reset();
+            _projectPath = path;
             _status = "Project opened.";
         });
     }
@@ -113,18 +93,17 @@ public sealed partial class MainViewModel
         if (path is null) return;
         await RunAsync(async token =>
         {
-            await _store.SaveAsync(Project, path, token);
+            await _audioSession.SaveAsync(_store, path, token);
             _projectPath = path;
-            _session.MarkSaved();
             _status = "Project and media saved.";
         });
     }
 
     /// <summary>Render an independent offline graph so exporting does not change playback state.</summary>
-    public async Task ExportAsync(string path, AudioFileFormat fileFormat = AudioFileFormat.Wav)
-        => await ExportProjectAsync(Project, path, fileFormat);
+    public Task ExportAsync(string path, AudioFileFormat fileFormat = AudioFileFormat.Wav)
+        => ExportProjectAsync(Project, path, fileFormat);
 
-    public bool CanExportClip(Guid clipId) => CanEdit && Project.Tracks.Any(t => t.Clips.Any(c => c.Id == clipId));
+    public bool CanExportClip(Guid clipId) => CanEdit && _timeline.Clip(clipId) is not null;
 
     /// <summary>Request export options for the captured clip, not the current selection/group.</summary>
     public void RequestClipExport(Guid clipId)

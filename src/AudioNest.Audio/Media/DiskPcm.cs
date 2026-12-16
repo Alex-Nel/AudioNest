@@ -10,6 +10,7 @@ internal sealed class DiskPcm(SafeFileHandle file, PcmFormat format, long frames
 {
     internal PlaybackIo Io => io;
     internal const int HeaderBytes = 64;
+    internal static ReadOnlySpan<byte> Signature => "ANPCM001"u8;
     internal SafeFileHandle File => file;
     internal long DataEnd => checked(HeaderBytes + FrameCount * Format.Channels * sizeof(float));
     public PcmFormat Format => format;
@@ -18,11 +19,36 @@ internal sealed class DiskPcm(SafeFileHandle file, PcmFormat format, long frames
     public IOfflineAudioReader Offline => this;
     public void Close() => file.Dispose();
 
+    internal static bool HasSignature(SafeFileHandle handle)
+    {
+        Span<byte> magic = stackalloc byte[Signature.Length];
+        return RandomAccess.Read(handle, magic, 0) == magic.Length && magic.SequenceEqual(Signature);
+    }
+
+    // The header is shared by temporary and reusable PCM. Only the latter has
+    // a checksum after the waveform; the owning cache verifies that separately.
+    internal static DiskPcm Reopen(SafeFileHandle handle, PcmFormat format, PlaybackIo io, long end)
+    {
+        Span<byte> header = stackalloc byte[HeaderBytes];
+        ReadExactly(handle, 0, header);
+        var frames = BitConverter.ToInt64(header[16..]);
+        var disk = new DiskPcm(handle, format, frames, io);
+
+        if (!header.StartsWith(Signature) || frames <= 0 ||
+            BitConverter.ToInt32(header[8..]) != format.SampleRate ||
+            BitConverter.ToInt32(header[12..]) != format.Channels ||
+            BitConverter.ToInt64(header[24..]) != disk.DataEnd ||
+            BitConverter.ToInt64(header[32..]) != end || end < disk.DataEnd)
+            throw new InvalidDataException("Invalid cache layout.");
+
+        return disk;
+    }
+
     internal void Seal(long end)
     {
         Span<byte> header = stackalloc byte[HeaderBytes];
         header.Clear();
-        "ANPCM001"u8.CopyTo(header);
+        Signature.CopyTo(header);
         BitConverter.TryWriteBytes(header[8..], Format.SampleRate);
         BitConverter.TryWriteBytes(header[12..], Format.Channels);
         BitConverter.TryWriteBytes(header[16..], FrameCount);
@@ -30,6 +56,7 @@ internal sealed class DiskPcm(SafeFileHandle file, PcmFormat format, long frames
         BitConverter.TryWriteBytes(header[32..], end);
         Guid.NewGuid().TryWriteBytes(header[40..]);
         RandomAccess.Write(file, header, 0);
+
         Span<byte> check = stackalloc byte[HeaderBytes];
         ReadExactly(file, 0, check);
         if (!check.SequenceEqual(header) || RandomAccess.GetLength(file) != end)

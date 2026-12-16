@@ -14,10 +14,13 @@ namespace AudioNest.Plugins;
 public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegistry? registry = null) : IPluginPlanBuilder
 {
     private string? _availability;
-    private AudioStorage _storage = new();
+    private AudioStorage? _storage;
     private IDisposable? _lease;
-    private SemaphoreSlim _jobs = new(1);
+    private PluginBakeScheduler? _jobs;
+    private PluginBakeScheduler Jobs => LazyInitializer.EnsureInitialized(ref _jobs, static () => new());
+
     private sealed record Cached(object Description, int Rate, bool Mono, long Duration, AudioBuffer[] Sources, Guid Asset, AudioBuffer Buffer);
+
     // Indexes are immutable after publication. Each staged plan replaces its own
     // index, so an export or failed preparation cannot evict playback's bakes.
     private IReadOnlyDictionary<Guid, Cached> _cache = ImmutableDictionary<Guid, Cached>.Empty;
@@ -28,7 +31,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         _cache = _cache,
         _storage = storage,
         _lease = AudioBuffer.Retain(_cache.Values.Select(c => c.Buffer)),
-        _jobs = _jobs
+        _jobs = Jobs
     };
 
     /// <summary>Invalidate prepared audio when plugin availability or registry state changes.</summary>
@@ -44,7 +47,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
     private string? Availability() => registry is null ? null :
         $"{registry.Revision}:" + string.Join("|", registry.Entries.Select(e => $"{e.Key}:{e.Available}"));
 
-    public bool HasCurrentBakes => _jobs.CurrentCount != 0 && _cache.Count > 0 && _availability == Availability();
+    public bool HasCurrentBakes => Jobs.Idle && _cache.Count > 0 && _availability == Availability();
 
     // Clip placement and balance are applied after its bake. A track bake,
     // however, includes the timing, order and balance of all its inputs.
@@ -78,7 +81,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         {
             var input = track.Clips[i];
             var source = resolve(input.AssetId);
-            if (!input.Muted && HasPlugins(input.Effects))
+            if (!input.Muted && EffectPackages.HasPlugins(input.Effects))
             {
                 if (!_cache.TryGetValue(input.Id, out var baked) || !SameInput(baked.Description, input) ||
                     !ReferenceEquals(baked.Sources[0], source) || baked.Mono != entry.Mono) return false;
@@ -89,47 +92,25 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         return true;
     }
 
-    private static bool HasPlugins(ImmutableArray<EffectSpec> chain) =>
-        !chain.IsEmpty && EffectPackages.Active(chain).Any(e => e.Kind == EffectKind.Plugin);
-
-    // Keep the complete native instance lifetime on a single thread. On macOS
-    // retain main-thread hosting until vendor main-thread requirements are verified.
+    // A completed bake can still be obsolete if the catalog changed while queued.
     public async Task<RenderPlan> PrepareAsync(AudioProject project, Func<Guid, AudioBuffer> getBuffer,
         RenderPlan? previous, CancellationToken cancellationToken)
     {
         var revision = registry?.Revision;
-        await _jobs.WaitAsync(cancellationToken).ConfigureAwait(OperatingSystem.IsMacOS());
-        try
-        {
-            if (OperatingSystem.IsMacOS()) return PrepareCore(project, getBuffer, previous, cancellationToken);
-            var completion = new TaskCompletionSource<RenderPlan>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var thread = new Thread(() =>
-            {
-                try { completion.SetResult(PrepareCore(project, getBuffer, previous, cancellationToken)); }
-                catch (OperationCanceledException e) { completion.SetCanceled(e.CancellationToken); }
-                catch (Exception e) { completion.SetException(e); }
-            })
-            { IsBackground = true, Name = "AudioNest plugin bake" };
-            if (OperatingSystem.IsWindows()) thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            // Release the gate independently of the UI thread: it may be
-            // committing a short synchronous edit after cancelling a preview.
-            var plan = await completion.Task.ConfigureAwait(false);
-            if (revision == registry?.Revision && !cancellationToken.IsCancellationRequested) return plan;
-            plan.Dispose();
-            cancellationToken.ThrowIfCancellationRequested();
-            throw new InvalidOperationException("The plugin catalog changed during preparation. Please retry.");
-        }
-        finally { _jobs.Release(); }
+        var plan = await Jobs.RunAsync(() => PrepareCore(project, getBuffer, previous, cancellationToken), cancellationToken)
+            .ConfigureAwait(false);
+        if (revision == registry?.Revision && !cancellationToken.IsCancellationRequested) return plan;
+
+        plan.Dispose();
+        cancellationToken.ThrowIfCancellationRequested();
+        throw new InvalidOperationException("The plugin catalog changed during preparation. Please retry.");
     }
 
     /// <summary>Bake plugin chains into private media before building a playback graph.</summary>
     public RenderPlan Prepare(AudioProject project, Func<Guid, AudioBuffer> getBuffer, RenderPlan? previous = null,
         CancellationToken cancellationToken = default)
     {
-        _jobs.Wait(cancellationToken);
-        try { return PrepareCore(project, getBuffer, previous, cancellationToken); }
-        finally { _jobs.Release(); }
+        return Jobs.Run(() => PrepareCore(project, getBuffer, previous, cancellationToken), cancellationToken);
     }
 
     private RenderPlan PrepareCore(AudioProject project, Func<Guid, AudioBuffer> getBuffer, RenderPlan? previous,
@@ -153,7 +134,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         project.Validate();
         var projectDuration = project.Duration;
 
-        var format = new PcmFormat(project.SampleRate, 2);
+        var format = project.MixFormat();
         var assets = project.Assets.ToBuilder();
         var buffers = new Dictionary<Guid, AudioBuffer>();
         var staged = new Dictionary<Guid, Cached>();
@@ -170,7 +151,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                 cached.Rate != project.SampleRate || cached.Mono != mono || cached.Duration != duration ||
                 !cached.Sources.AsSpan().SequenceEqual(sources))
             {
-                using var spool = _storage.Create(format, duration);
+                using var spool = (_storage ??= new AudioStorage()).Create(format, duration);
                 render(spool);
                 var audio = spool.Complete(cancellationToken);
                 created.Add(audio);
@@ -191,7 +172,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
 
             foreach (var clip in track.Clips)
             {
-                if (!HasPlugins(clip.Effects) || clip.Muted)
+                if (!EffectPackages.HasPlugins(clip.Effects) || clip.Muted)
                 {
                     clips.Add(clip);
                     continue;
@@ -229,7 +210,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
             // Effects can be inserted on an empty track before any media exists.
             // Keep their descriptions in the domain, but no native/built-in chain
             // should be instantiated for a zero-duration prepared project.
-            var bakeTrack = HasPlugins(track.Effects);
+            var bakeTrack = EffectPackages.HasPlugins(track.Effects);
             if (bakeTrack && projectDuration == 0)
                 prepared = prepared with { Effects = [] };
 
