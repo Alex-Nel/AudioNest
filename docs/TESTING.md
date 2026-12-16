@@ -597,7 +597,7 @@ Use disposable test material first:
   material for acceptable control-thread preparation time and cached target edits.
 - Open v1/v2/v3/v4/v5 projects and verify unchanged sound, neutral defaults, preserved
   legacy gain/clipping, v8 saving, and parameter round trips.
-- Verify dark startup and checked Tools → Dark mode, then toggle to light and back
+- Verify dark startup and checked View → Dark mode, then toggle to light and back
   without dirtying the project. Check dark styling in owned dialogs as well.
 - Test Noise Reduction with quiet hiss/hum, voice/music over noise, asymmetric
   stereo, and low-level wanted details. Adjust noise floor/reduction/attack/release,

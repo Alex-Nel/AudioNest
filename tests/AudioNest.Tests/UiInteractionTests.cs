@@ -123,8 +123,8 @@ public sealed class UiInteractionTests
         var menu = window.FindControl<Menu>("EditorMenuBar")!;
         Assert.Equal(new[] { "File", "Edit", "View", "Effects", "Tools", "Help" },
             menu.Items.OfType<MenuItem>().Select(i => i.Header));
-        var tools = menu.Items.OfType<MenuItem>().Single(i => (string)i.Header! == "Tools");
-        var dark = tools.Items.OfType<MenuItem>().Single(i => (string)i.Header! == "Dark mode");
+        var view = menu.Items.OfType<MenuItem>().Single(i => (string)i.Header! == "View");
+        var dark = view.Items.OfType<MenuItem>().Single(i => (string)i.Header! == "Dark mode");
         Assert.True(dark.IsChecked);
         dark.Command!.Execute(null);
         Assert.False(vm.IsDarkMode);

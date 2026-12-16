@@ -106,7 +106,14 @@ public partial class MainWindow
         if (_vm.Cache is { } cache)
             AsyncItem(edit, "Audio Cache…", () => new AudioCacheWindow(cache).ShowDialog(this), Editable);
 
-        Item(Section("View"), "Audio Diagnostics…", ShowDiagnostics);
+        var view = Section("View");
+        Item(view, "Zoom in", () => ZoomAroundPlayhead(1.4));
+        Item(view, "Zoom out", () => ZoomAroundPlayhead(1 / 1.4));
+        Item(view, "Fit project", () => { _vm.FitProject(); TimelineScroll.Offset = default; });
+        Separate(view);
+        Item(view, "Dark mode", () => _vm.IsDarkMode = !_vm.IsDarkMode, check: () => _vm.IsDarkMode);
+        Separate(view);
+        Item(view, "Audio Diagnostics…", ShowDiagnostics);
 
         var effects = Section("Effects");
         _pluginMenu = new MenuItem { Header = "Plugins" };
@@ -131,12 +138,7 @@ public partial class MainWindow
         Item(tools, "Selection tool", () => _vm.SetTool(TimelineTool.Selection), Editable, "V", () => _vm.IsSelectionTool);
         Item(tools, "Razor tool", () => _vm.SetTool(TimelineTool.Razor), Editable, "C", () => _vm.IsRazorTool);
         Separate(tools);
-        Item(tools, "Zoom in", () => ZoomAroundPlayhead(1.4));
-        Item(tools, "Zoom out", () => ZoomAroundPlayhead(1 / 1.4));
-        Item(tools, "Fit project", () => { _vm.FitProject(); TimelineScroll.Offset = default; });
-        Separate(tools);
         Item(tools, "Snap clips", () => _vm.IsSnappingEnabled = !_vm.IsSnappingEnabled, check: () => _vm.IsSnappingEnabled);
-        Item(tools, "Dark mode", () => _vm.IsDarkMode = !_vm.IsDarkMode, check: () => _vm.IsDarkMode);
 
         var help = Section("Help");
         AsyncItem(help, "Keyboard shortcuts", () => new KeyboardShortcutsWindow().ShowDialog(this));
