@@ -18,6 +18,12 @@ plugins preserve playback's prepared audio. `CodecTests` compares
 sequential decoder frames with the RAM import path and checks file release.
 Run `Category=AudioAllocation` separately with `Allocation.runsettings`.
 
+`SessionOwnershipTests` exercises RAM and disk variants across library replacement,
+single-use media publication, delayed project loads and saves, rollback of failed
+imports, custom workspace propagation to drafts, and header/selection identity
+through reorder and undo. The delayed store deliberately completes after an edit;
+revision checks must work even if the store cannot cancel an in-flight read.
+
 ## Disk streaming
 
 `StreamingTests` forces spill with small byte budgets. It compares RAM and

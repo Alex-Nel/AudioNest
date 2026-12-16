@@ -14,11 +14,14 @@ public sealed class AudioCache
 {
     public const long DefaultLimit = 8L << 30;
     private const int DigestBytes = 16;
+    private const int RetentionDays = 30;
+
     private readonly object _gate = new();
     private readonly string _settings;
     private long _limit;
     private int _generation;
     private bool _initialized;
+
     public string DirectoryPath { get; }
     public long LimitBytes => Interlocked.Read(ref _limit);
 
@@ -86,7 +89,7 @@ public sealed class AudioCache
             throw new IOException("The decoded audio cache directory cannot be a link.");
         var files = new List<FileInfo>();
         long total = 0;
-        var expiry = DateTime.UtcNow.AddDays(-30);
+        var expiry = DateTime.UtcNow.AddDays(-RetentionDays);
         var expired = false;
         foreach (var file in new DirectoryInfo(DirectoryPath).EnumerateFiles("an-*"))
         {
@@ -98,7 +101,7 @@ public sealed class AudioCache
                 try
                 {
                     using (var handle = File.OpenHandle(file.FullName, FileMode.Open, FileAccess.Read, FileShare.None))
-                        if (!Owned(handle)) continue;
+                        if (!DiskPcm.HasSignature(handle)) continue;
                     Delete(file.FullName);
                 }
                 catch (Exception e) when (Unavailable(e)) { }
@@ -119,7 +122,7 @@ public sealed class AudioCache
                 try
                 {
                     using var handle = Open(file.FullName);
-                    if (!Owned(handle) || !Delete(file.FullName)) continue;
+                    if (!DiskPcm.HasSignature(handle) || !Delete(file.FullName)) continue;
                     total -= file.Length;
                     count--;
                 }
@@ -127,12 +130,6 @@ public sealed class AudioCache
             }
         }
         return new(total, count, LimitBytes);
-    }
-
-    private static bool Owned(SafeFileHandle handle)
-    {
-        Span<byte> magic = stackalloc byte[8];
-        return RandomAccess.Read(handle, magic, 0) == 8 && magic.SequenceEqual("ANPCM001"u8);
     }
 
     private static SafeFileHandle Open(string path) => File.OpenHandle(path, FileMode.Open, FileAccess.Read,
@@ -164,13 +161,16 @@ public sealed class AudioCache
         }
         catch (Exception e) when (Unavailable(e)) { return DecodeOriginal(); }
         if (LimitBytes == 0) return DecodeOriginal();
+
         using var source = File.OpenRead(path);
         var stamp = File.GetLastWriteTimeUtc(path);
         var length = source.Length;
+
         // Bump the recipe version when conversion, codec or waveform semantics change.
         var recipe = FormattableString.Invariant($"v2:{factory.GetType().FullName}:{Path.GetExtension(path).ToLowerInvariant()}:{format.SampleRate}:{format.Channels}");
         var key = Hash(source.SafeFileHandle, length, Encoding.UTF8.GetBytes(recipe), storage.Io, token);
         var destination = Path.Combine(DirectoryPath, $"an-{Convert.ToHexString(key)}.anpcm");
+
         using var candidate = new Candidate(this, destination, key, generation);
         var result = TryOpen(destination, key, format, storage, token)
             ?? StreamingDecoder.Decode(factory, storage, path, format, token, progress, candidate);
@@ -217,24 +217,22 @@ public sealed class AudioCache
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return null;
             file = Open(path);
-            if (!Owned(file)) return null;
-            Span<byte> header = stackalloc byte[DiskPcm.HeaderBytes];
-            DiskPcm.ReadExactly(file, 0, header);
-            var frames = BitConverter.ToInt64(header[16..]);
-            var end = BitConverter.ToInt64(header[32..]);
-            var disk = new DiskPcm(file, format, frames, storage.Io);
-            if (frames <= 0 || BitConverter.ToInt32(header[8..]) != format.SampleRate ||
-                BitConverter.ToInt32(header[12..]) != format.Channels || BitConverter.ToInt64(header[24..]) != disk.DataEnd ||
-                end < disk.DataEnd || RandomAccess.GetLength(file) != checked(end + DigestBytes))
-                throw new InvalidDataException("Invalid cache layout.");
+            if (!DiskPcm.HasSignature(file)) return null;
+
+            var end = RandomAccess.GetLength(file) - DigestBytes;
+            var disk = DiskPcm.Reopen(file, format, storage.Io, end);
             Span<byte> digest = stackalloc byte[DigestBytes];
             DiskPcm.ReadExactly(file, end, digest);
             if (!digest.SequenceEqual(Hash(file, end, key, storage.Io, token)))
                 throw new InvalidDataException("Invalid cache checksum.");
+
             var waveform = DiskWaveform.Open(disk, storage.Tiles, end);
             token.ThrowIfCancellationRequested();
+
             try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); }
             catch (Exception e) when (Unavailable(e)) { }
+
+            // Hand the verified handle to the buffer only after every fallible read.
             var buffer = new AudioBuffer(disk, waveform, disk.Close);
             file = null;
             return buffer;

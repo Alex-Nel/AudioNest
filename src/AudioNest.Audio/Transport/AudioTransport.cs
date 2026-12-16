@@ -51,9 +51,13 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
 
     internal Task ReaderCompletion { get; private set; } = Task.CompletedTask;
 
+    // The installed plan is the control thread's reuse snapshot. The callback
+    // may still be rendering an older, protected window during a live edit.
+    internal RenderPlan? CurrentPlan => Volatile.Read(ref _plan);
+
     private ReadAhead CreateReader()
     {
-        var reader = new ReadAhead(() => Volatile.Read(ref _plan), () => Position, ReaderCompletion);
+        var reader = new ReadAhead(() => CurrentPlan, () => Position, ReaderCompletion);
         ReaderCompletion = reader.Completion;
         return reader;
     }
@@ -250,34 +254,45 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
             return;
         }
 
-        var reader = plan.DiskVoices.Length == 0 ? null : Volatile.Read(ref _prefetch);
-        if (plan.DiskVoices.Length != 0 && reader is null) { output.Clear(); return; }
-        if (reader is not null)
+        if (plan.DiskVoices.Length == 0) RenderReady(plan, position, output);
+        else RenderWindow(plan, position, output);
+    }
+
+    // Enter/Exit protects the page arrays from worker reuse for the whole
+    // callback. Do not wait for a newer window or advance the clock on a miss.
+    private void RenderWindow(RenderPlan plan, long position, Span<float> output)
+    {
+        var reader = Volatile.Read(ref _prefetch);
+        if (reader is null)
         {
-            if (reader.Error is not null)
-            {
-                FinishPlayback();
-                Volatile.Write(ref _waitingForAudio, false);
-                output.Clear();
-                return;
-            }
-            var primed = reader.Enter(position, output.Length / OutputChannels);
-            if (primed is null)
-            {
-                Miss(output);
-                return;
-            }
-            try
-            {
-                // Never carry the old graph past a shortened edit boundary.
-                var limit = Math.Min(primed.Duration, plan.Duration) - position;
-                var samples = (int)Math.Min(output.Length / OutputChannels, limit) * OutputChannels;
-                RenderReady(primed, position, output[..samples]);
-                output[samples..].Clear();
-            }
-            finally { reader.Exit(); }
+            output.Clear();
+            return;
         }
-        else RenderReady(plan, position, output);
+
+        if (reader.Error is not null)
+        {
+            FinishPlayback();
+            Volatile.Write(ref _waitingForAudio, false);
+            output.Clear();
+            return;
+        }
+
+        var primed = reader.Enter(position, output.Length / OutputChannels);
+        if (primed is null)
+        {
+            Miss(output);
+            return;
+        }
+
+        try
+        {
+            // Never carry the old graph past a shortened edit boundary.
+            var limit = Math.Min(primed.Duration, plan.Duration) - position;
+            var samples = (int)Math.Min(output.Length / OutputChannels, limit) * OutputChannels;
+            RenderReady(primed, position, output[..samples]);
+            output[samples..].Clear();
+        }
+        finally { reader.Exit(); }
     }
 
     private void Miss(Span<float> output)

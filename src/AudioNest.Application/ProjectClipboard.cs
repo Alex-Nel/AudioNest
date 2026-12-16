@@ -1,6 +1,5 @@
 using AudioNest.Audio;
 using AudioNest.Domain;
-using AudioNest.Hardware;
 
 namespace AudioNest.Application;
 
@@ -17,7 +16,7 @@ public sealed class ProjectClipboard : IDisposable
     internal ProjectClipboard(AudioProject project, IReadOnlySet<Guid> selected, IAudioLibrary media)
     {
         _group = ClipClipboardGroup.Capture(project, selected);
-        var format = new PcmFormat(project.SampleRate, 2);
+        var format = project.MixFormat();
         _sources = _group.Clips.Select(c => c.Item.Asset.Id).Distinct().ToDictionary(id => id, id => media[id, format]);
         _lease = AudioBuffer.Retain(_sources.Values);
     }

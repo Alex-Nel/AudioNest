@@ -61,7 +61,7 @@ public sealed class AudioEngine : IAudioEngine
     private readonly AudioTransport _transport;
     private readonly RecordingService _recording;
     private readonly IPluginPlanBuilder? _plugins;
-    private RenderPlan? _current;
+    private readonly PlanPreparation _preparation;
     private readonly EngineLifetime _lifetime;
     private bool _disposed;
 
@@ -74,6 +74,7 @@ public sealed class AudioEngine : IAudioEngine
         _lifetime.EnsureOpen();
         _recording = new RecordingService(backend, _transport, _lifetime);
         Media = library ?? new AudioLibrary(backend);
+        _preparation = new PlanPreparation(Media, plugins);
         Devices = new AudioDeviceService(backend, _transport);
         Export = new AudioExportService(backend, (project, token) => PrepareAsync(project, cancellationToken: token));
     }
@@ -86,65 +87,26 @@ public sealed class AudioEngine : IAudioEngine
     public IAudioExportService Export { get; }
     public AudioEngineState State => new(Transport.State, Recording.State, _lifetime.PreparationError);
 
-    private IPluginPlanBuilder? PluginBuilder(AudioProject project)
-    {
-        if (_plugins is null) return null;
-        static bool HasPlugins(System.Collections.Immutable.ImmutableArray<EffectSpec> chain) =>
-            !chain.IsEmpty && EffectPackages.Active(chain).Any(effect => effect.Kind == EffectKind.Plugin);
-        if (!project.Tracks.Any(t => HasPlugins(t.Effects) || t.Clips.Any(c => HasPlugins(c.Effects)))) return null;
-        return (_current?.PluginCache ?? _plugins).Fork(Media.Storage);
-    }
-
-    private AudioBuffer Resolve(Guid id, PcmFormat format, IReadOnlyDictionary<Guid, AudioBuffer>? staged) =>
-        staged is not null && staged.TryGetValue(id, out var source) ? source : Media[id, format];
-
     public bool NeedsWorker(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null)
     {
-        var format = new PcmFormat(project.SampleRate, 2);
-        return PreparationCost.NeedsWorker(project, _current, Media.Storage.AssetLimit / 8,
-            id => Resolve(id, format, staged));
+        _lifetime.EnsureOpen();
+        return _preparation.NeedsWorker(project, _transport.CurrentPlan, staged);
     }
 
     // Interactive edits need immediate success/failure before the UI commits their metadata.
     public RenderPlan Prepare(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null)
     {
         _lifetime.EnsureIdle();
-        var format = new PcmFormat(project.SampleRate, 2);
-        AudioBuffer GetBuffer(Guid id) => Resolve(id, format, staged);
-        if (PluginBuilder(project) is not { } cache) return new RenderPlan(project, GetBuffer, previous: _current);
-        try
-        {
-            var plan = cache.Prepare(project, GetBuffer, _current);
-            plan.PluginCache = cache;
-            return plan;
-        }
-        catch { cache.Dispose(); throw; }
+        return _preparation.Build(project, _transport.CurrentPlan, staged);
     }
 
-    // File jobs can prepare built-in DSP and scan normalization on a worker. Resolve the
-    // library first; the worker only sees immutable media and the previous analysis keys.
+    /// <summary>Build a detached plan without changing playback or the library index.</summary>
     public async Task<RenderPlan> PrepareAsync(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         _lifetime.EnsureIdle();
-        var format = new PcmFormat(project.SampleRate, 2);
-        var sources = project.Assets.ToDictionary(a => a.Id, a => Resolve(a.Id, format, staged));
-        using var lease = AudioBuffer.Retain(sources.Values);
-        var previous = _current;
-        AudioBuffer GetBuffer(Guid id) => sources[id];
-        if (PluginBuilder(project) is { } cache)
-        {
-            try
-            {
-                var plan = await cache.PrepareAsync(project, GetBuffer, previous, cancellationToken);
-                plan.PluginCache = cache;
-                return plan;
-            }
-            catch { cache.Dispose(); throw; }
-        }
-        return await Task.Run(() => new RenderPlan(project, GetBuffer, previous: previous, cancellationToken: cancellationToken),
-            cancellationToken);
+        return await _preparation.BuildAsync(project, _transport.CurrentPlan, staged, cancellationToken);
     }
 
     public void Publish(RenderPlan plan, bool live, long? position = null)
@@ -153,7 +115,6 @@ public sealed class AudioEngine : IAudioEngine
         if (live && position.HasValue) throw new ArgumentException("Live updates cannot move the cursor.", nameof(position));
         if (live) _transport.UpdatePlan(plan);
         else _transport.SetPlan(plan, position);
-        _current = plan;
         _lifetime.PreparationError = null;
     }
 
@@ -179,21 +140,21 @@ public sealed class AudioEngine : IAudioEngine
     public async Task RefreshPluginsAsync(AudioProject project, CancellationToken cancellationToken)
     {
         _lifetime.EnsureIdle();
-        var original = _current;
+        var original = _transport.CurrentPlan;
         try
         {
             var plan = await PrepareAsync(project, cancellationToken: cancellationToken);
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (_current != original) { plan.Dispose(); return; }
+                if (_transport.CurrentPlan != original) { plan.Dispose(); return; }
                 Publish(plan, live: true);
             }
             catch { plan.Dispose(); throw; }
         }
         catch (Exception error)
         {
-            if (!_disposed && _current == original)
+            if (!_disposed && _transport.CurrentPlan == original)
             {
                 _lifetime.PreparationError = error;
                 _transport.Pause();
@@ -213,9 +174,8 @@ public sealed class AudioEngine : IAudioEngine
             try { _transport.Dispose(); }
             finally
             {
-                _current = null;
-                _plugins?.Dispose();
-                Media.Dispose();
+                try { _plugins?.Dispose(); }
+                finally { Media.Dispose(); }
             }
         }
     }

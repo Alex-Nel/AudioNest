@@ -12,7 +12,7 @@ internal static class RenderPlanBuilder
         CancellationToken cancellationToken)
     {
         var duration = project.Duration;
-        var format = new PcmFormat(project.SampleRate, 2);
+        var format = project.MixFormat();
         var analyzer = new NormalizationAnalyzer(mixer, duration, cancellationToken);
         var analyses = new Dictionary<(Guid, bool, int), NormalizationResult>();
         var scans = 0;

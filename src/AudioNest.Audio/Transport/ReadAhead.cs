@@ -62,6 +62,7 @@ internal sealed class ReadAhead : IDisposable
     private Window? _ready;
     private Window? _reading;
     private int _minimum = PageReader.Frames;
+
     private sealed class Request
     {
         public readonly TaskCompletionSource Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -94,6 +95,7 @@ internal sealed class ReadAhead : IDisposable
     }
 
     public void Miss() => Volatile.Write(ref _missed, 1);
+
     public void Finish() => _stopped = true;
 
     // Single callback consumer: publish a hazard pointer, then revalidate.
@@ -181,15 +183,17 @@ internal sealed class ReadAhead : IDisposable
         }
     }
 
-    private Window? Fill(RenderPlan plan, long start, int minimum, Window? current, Request request)
+    // Plan the window before doing I/O. A partially covered slice cannot be
+    // published: every active voice must be available for a callback to advance.
+    private long CollectPages(RenderPlan plan, long start, int minimum)
     {
-        using var media = plan.RetainMedia();
         var requested = _requested;
         var ordered = _ordered;
         requested.Clear();
         ordered.Clear();
         var end = start;
         var goal = start + Math.Min(plan.Duration - start, Math.Max(_target.Frames(plan.Format.SampleRate), minimum));
+
         // Breadth first: cover every voice for the nearest slice before extending.
         while (end < goal)
         {
@@ -221,15 +225,24 @@ internal sealed class ReadAhead : IDisposable
             end = next;
         }
 
+        return end;
+    }
+
+    private Window? Fill(RenderPlan plan, long start, int minimum, Window? current, Request request)
+    {
+        using var media = plan.RetainMedia();
+        var end = CollectPages(plan, start, minimum);
+
         // No reader can newly acquire an older window after the ready exchange.
         // The current window and the one already held are the only possible readers.
         var protectedPages = _protectedPages;
         protectedPages.Clear();
         if (current is not null) protectedPages.UnionWith(current.Pages.Values);
         if (Volatile.Read(ref _reading) is { } pinned) protectedPages.UnionWith(pinned.Pages.Values);
-        var pages = new Dictionary<PageKey, float[]>(ordered.Count);
+
+        var pages = new Dictionary<PageKey, float[]>(_ordered.Count);
         var index = 0;
-        foreach (var key in ordered)
+        foreach (var key in _ordered)
         {
             if (_stopped || _plan() != plan || request != Volatile.Read(ref _request)) return null;
             if (current is not null && current.Pages.TryGetValue(key, out var reused))

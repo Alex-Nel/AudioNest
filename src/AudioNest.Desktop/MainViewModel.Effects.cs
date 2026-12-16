@@ -41,12 +41,24 @@ public sealed partial class MainViewModel
     {
         AudioProject.ValidateEffects(effects, allowPackages: false);
         var session = new ProjectSession();
-        var draft = new MainViewModel(session, new DesktopAudio(_createDraft(), Plugins, _createDraft),
-            _store, _workspace, packages: Packages);
-        session.Open(new AudioProject { SampleRate = Project.SampleRate, Tracks = [new AudioTrack { Effects = EffectPackages.Copy(effects) }] });
-        draft.Select(draft.Project.Tracks[0].Id, null);
-        draft.Inspector.ShowProperties = false;
-        return draft;
+        var draft = new MainViewModel(session, _audio.Draft(), _store, _workspace, packages: Packages);
+        try
+        {
+            session.Open(new AudioProject
+            {
+                SampleRate = Project.SampleRate,
+                Tracks = [new AudioTrack { Effects = EffectPackages.Copy(effects) }]
+            });
+            draft.Select(draft.Project.Tracks[0].Id, null);
+            draft.Inspector.ShowProperties = false;
+            return draft;
+        }
+        catch
+        {
+            // A failed plugin bake must also unsubscribe the unpublished draft.
+            draft.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Refresh the playing graph after plugin registry changes, pausing on failure.</summary>

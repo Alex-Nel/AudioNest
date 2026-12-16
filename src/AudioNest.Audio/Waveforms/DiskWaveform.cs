@@ -8,12 +8,15 @@ internal sealed class DiskWaveform : IWaveform
 {
     private const int Base = 256;
     private const int Fanout = 16;
+    private const int OverviewBins = 1024;
+    private const int BytesPerBin = 4 * sizeof(float); // Stereo and folded mono min/max.
     private readonly DiskPcm _pcm;
     private readonly WeakReference<DiskWaveform> _identity;
     private readonly WaveformTiles _tiles;
     private readonly List<(long Offset, long Width)> _levels = [];
     private readonly Peaks[] _overview;
     private readonly long _width;
+    private readonly long _end;
 
     private readonly record struct Peaks(WavePeak Stereo, WavePeak Mono)
     {
@@ -41,45 +44,49 @@ internal sealed class DiskWaveform : IWaveform
         }
     }
 
-    internal static DiskWaveform Open(DiskPcm pcm, WaveformTiles tiles, long end) => new(pcm, tiles, end);
+    internal static DiskWaveform Open(DiskPcm pcm, WaveformTiles tiles, long end)
+    {
+        var waveform = new DiskWaveform(pcm, tiles);
+        if (waveform._end != end) throw new InvalidDataException("Invalid cached waveform length.");
 
-    // The level layout is deterministic. Load only the resident overview.
-    private DiskWaveform(DiskPcm pcm, WaveformTiles tiles, long end)
+        waveform.LoadOverview();
+        return waveform;
+    }
+
+    // Compute the same layout for creation and reopening. Never trust a cached
+    // offset or allocate the entire pyramid based on a file's reported length.
+    private DiskWaveform(DiskPcm pcm, WaveformTiles tiles)
     {
         _pcm = pcm;
         _identity = new(this);
         _tiles = tiles;
+
         long width = Base;
         var offset = pcm.DataEnd;
         while (true)
         {
             var count = 1 + (pcm.FrameCount - 1) / width;
             _levels.Add((offset, width));
-            offset = checked(offset + count * 16);
-            if (count <= 1024)
+            offset = checked(offset + count * BytesPerBin);
+            if (count <= OverviewBins)
             {
-                if (offset != end) throw new InvalidDataException("Invalid cached waveform length.");
+                _end = offset;
                 _width = width;
                 _overview = new Peaks[count];
-                Read(_levels[^1].Offset, 0, _overview);
                 break;
             }
             width = checked(width * Fanout);
         }
     }
 
-    public DiskWaveform(DiskPcm pcm, WaveformTiles tiles, CancellationToken token)
+    public DiskWaveform(DiskPcm pcm, WaveformTiles tiles, CancellationToken token) : this(pcm, tiles)
     {
-        _pcm = pcm;
-        _identity = new(this);
-        _tiles = tiles;
         var channels = pcm.Format.Channels;
         var samples = new float[8192 * channels];
-        var peaks = new Peaks[1024];
+        var peaks = new Peaks[OverviewBins];
         var end = pcm.DataEnd;
-        long width = Base;
-        long count = (pcm.FrameCount + Base - 1) / Base;
-        _levels.Add((end, width));
+
+        // Scan PCM once. All coarser levels reduce already-written bins.
         for (long at = 0; at < pcm.FrameCount;)
         {
             var frames = (int)Math.Min(8192, pcm.FrameCount - at);
@@ -89,11 +96,11 @@ internal sealed class DiskWaveform : IWaveform
             Append(peaks.AsSpan(0, (frames + Base - 1) / Base));
             at += frames;
         }
-        while (count > peaks.Length)
+
+        for (var level = 1; level < _levels.Count; level++)
         {
-            var offset = _levels[^1].Offset;
-            width = checked(width * Fanout);
-            _levels.Add((end, width));
+            var (offset, width) = _levels[level - 1];
+            var count = 1 + (pcm.FrameCount - 1) / width;
             for (long i = 0; i < count; i += peaks.Length)
             {
                 token.ThrowIfCancellationRequested();
@@ -107,13 +114,12 @@ internal sealed class DiskWaveform : IWaveform
                 }
                 Append(peaks.AsSpan(0, (n + Fanout - 1) / Fanout));
             }
-            count = (count + Fanout - 1) / Fanout;
         }
+
         token.ThrowIfCancellationRequested();
-        _width = width;
-        _overview = new Peaks[count];
-        Read(_levels[^1].Offset, 0, _overview);
-        pcm.Seal(end);
+        if (end != _end) throw new InvalidDataException("Incomplete waveform pyramid.");
+        LoadOverview();
+        pcm.Seal(_end);
 
         void Append(ReadOnlySpan<Peaks> values)
         {
@@ -123,10 +129,12 @@ internal sealed class DiskWaveform : IWaveform
         }
     }
 
+    private void LoadOverview() => Read(_levels[^1].Offset, 0, _overview);
+
     private void Read(long offset, long index, Span<Peaks> peaks)
     {
         _pcm.Io.Yield();
-        DiskPcm.ReadExactly(_pcm.File, checked(offset + index * 16), MemoryMarshal.AsBytes(peaks));
+        DiskPcm.ReadExactly(_pcm.File, checked(offset + index * BytesPerBin), MemoryMarshal.AsBytes(peaks));
     }
 
     public WavePeak Peak(long from, long to, bool mono = false)

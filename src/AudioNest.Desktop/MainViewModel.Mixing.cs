@@ -7,6 +7,8 @@ namespace AudioNest.Desktop;
 public sealed partial class MainViewModel
 {
     private AudioProject? _previewBase;
+    private const int PreviewDelayMs = 75;
+    private CancellationTokenSource? _preview;
     private Task _previewWork = Task.CompletedTask;
 
     internal Task CancelPreviewsAsync()
@@ -24,6 +26,9 @@ public sealed partial class MainViewModel
             _previewBase = ReferenceEquals(project, Project) ? null : Project;
             return;
         }
+
+        // Coalesce slider motion, but retain every retiring worker until the
+        // window can safely close its shared hardware backend.
         var work = PreviewAsync();
         _previewWork = _previewWork.IsCompleted ? work : Task.WhenAll(_previewWork, work);
 
@@ -34,16 +39,11 @@ public sealed partial class MainViewModel
             var original = Project;
             try
             {
-                await Task.Delay(75, job.Token);
-                var plan = await _engine.PrepareAsync(project, cancellationToken: job.Token);
-                if (job.IsCancellationRequested || !CanEdit || !ReferenceEquals(original, Project))
-                {
-                    plan.Dispose();
-                    return;
-                }
-                try { _engine.Publish(plan, true); }
-                catch { plan.Dispose(); throw; }
-                _previewBase = ReferenceEquals(original, project) ? null : original;
+                await Task.Delay(PreviewDelayMs, job.Token);
+                if (!CanEdit || !ReferenceEquals(original, Project)) return;
+
+                if (await _audioSession.PreviewAsync(project, job.Token))
+                    _previewBase = ReferenceEquals(original, project) ? null : original;
             }
             catch (OperationCanceledException) when (job.IsCancellationRequested) { }
             catch (Exception error) { if (!job.IsCancellationRequested) ReportError(error); }
@@ -65,6 +65,7 @@ public sealed partial class MainViewModel
 
     public void ChangeTrackGain(Guid id, float decibels) => Edit("Track gain",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Volume = Math.Clamp(t.Volume * MathF.Pow(10, decibels / 20), 0, 2) }), keepPlaying: true);
+
     public void SetTrackVolume(Guid id, float volume) => Edit("Track volume",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Volume = float.IsFinite(volume) ? Math.Clamp(volume, 0, 2) : 1 }), keepPlaying: true);
 
@@ -82,9 +83,12 @@ public sealed partial class MainViewModel
 
     public void SetClipName(Guid clip, string name) => Edit("Clip name",
         p => ProjectEdits.UpdateClip(p, clip, c => c with { Name = name }), keepPlaying: true);
+
     public void SetClipStart(Guid clip, long start) => Edit("Clip start", p => ProjectEdits.SetClipStart(p, clip, start));
+
     public void SetClipMuted(Guid clip, bool muted) => Edit("Clip mute",
         p => ProjectEdits.UpdateClip(p, clip, c => c with { Muted = muted }), keepPlaying: true);
+
     public void SetClipLocked(Guid clip, bool locked) => Edit("Clip lock",
         p => ProjectEdits.UpdateClip(p, clip, c => c with { Locked = locked }), keepPlaying: true);
 
@@ -108,15 +112,18 @@ public sealed partial class MainViewModel
 
     public void SetTrackName(Guid id, string name) => Edit("Track name",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Name = name }), keepPlaying: true);
+
     public void SetTrackMuted(Guid id, bool muted) => Edit("Track mute",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Muted = muted }), keepPlaying: true);
+
     public void SetTrackSolo(Guid id, bool solo) => Edit("Track solo",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Solo = solo }), keepPlaying: true);
 
     /// <summary>Switch mono/stereo rendering after cancelling outstanding mix adjustments.</summary>
     public void SetTrackLayout(Guid id, TrackChannelLayout layout)
     {
-        if (!CanEdit || !Enum.IsDefined(layout) || Project.Tracks.FirstOrDefault(t => t.Id == id) is not { } track || track.Layout == layout) return;
+        if (!CanEdit || !Enum.IsDefined(layout) || _timeline.Track(id) is not { } track || track.Layout == layout) return;
+
         // Layout is a rendering choice: preserve source media, effects and saved
         // pan values so returning to Stereo restores the original channel mix.
         Edit("Track channel layout", p =>
@@ -139,8 +146,10 @@ public sealed partial class MainViewModel
 
     public void SetTrackPan(Guid id, float pan) => Edit("Track stereo balance",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Pan = t.Layout == TrackChannelLayout.Mono ? 0 : Math.Clamp(pan, -1, 1) }), keepPlaying: true);
+
     public void ToggleTrackMute(Guid id) => Edit("Toggle track mute",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Muted = !t.Muted }), keepPlaying: true);
+
     public void ToggleTrackSolo(Guid id) => Edit("Toggle track solo",
         p => ProjectEdits.UpdateTrack(p, id, t => t with { Solo = !t.Solo }), keepPlaying: true);
 }
