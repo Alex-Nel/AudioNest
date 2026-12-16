@@ -8,6 +8,9 @@ format checks and Native AOT smoke/startup checks rather than relying on compila
 
 ## Engine boundaries
 
+See [Audio health](AUDIO_HEALTH.md) for diagnostics semantics, performance
+comparisons, resource checkpoints, accelerated stress and opt-in device testing.
+
 `AudioEngineTests` uses a generated source with independent real-time/offline
 readers to check 64-bit positions, balanced reservations, whole-callback silence
 and echo continuity across retry and live replacement. It checks device-release
@@ -303,7 +306,8 @@ The checks run in the functional suite on every platform and as a separate diagn
 step before each configuration's tests; a focused failure does not suppress those tests.
 Each configuration runs complementary `Category!=AudioAllocation` and
 `Category=AudioAllocation` partitions. All existing cases run, and either partition
-failing fails the job; no case is omitted or newly skipped. Only the allocation
+failing fails the job. The physical endurance case explicitly skips unless
+selected by `Test-AudioDevice.ps1`. Only the allocation
 partition uses `Allocation.runsettings` to disable concurrent/background GC in its
 testhost. Both partitions retain normal JIT/tiering settings. Reports are
 `tests.trx` (functional) and `allocation-tests.trx` (budgets).
@@ -660,4 +664,4 @@ Use disposable test material first:
 
 Local verification covers Windows x64 build, tests, native AOT compilation, and
 native startup/clean shutdown. Physical audio I/O, macOS/Linux execution, and
-long-duration/stress/performance acceptance remain manual work.
+real-time endurance acceptance still require the target machines.

@@ -36,6 +36,7 @@ internal sealed class EngineLifetime
 /// <summary>Session-scoped control surface. Implementations are independent of UI and project history.</summary>
 public interface IAudioEngine : IDisposable
 {
+    AudioDiagnostics Diagnostics { get; }
     IAudioTransport Transport { get; }
     IRecordingService Recording { get; }
     IAudioLibrary Media { get; }
@@ -76,9 +77,11 @@ public sealed class AudioEngine : IAudioEngine
         Media = library ?? new AudioLibrary(backend);
         _preparation = new PlanPreparation(Media, plugins);
         Devices = new AudioDeviceService(backend, _transport);
-        Export = new AudioExportService(backend, (project, token) => PrepareAsync(project, cancellationToken: token));
+        Diagnostics = new(_transport, _recording, Media.Storage);
+        Export = new AudioExportService(backend, (project, token) => PrepareAsync(project, cancellationToken: token), Diagnostics);
     }
 
+    public AudioDiagnostics Diagnostics { get; }
     public IAudioTransport Transport => _transport;
     public IRecordingService Recording => _recording;
     public IAudioLibrary Media { get; }
@@ -97,7 +100,10 @@ public sealed class AudioEngine : IAudioEngine
     public RenderPlan Prepare(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null)
     {
         _lifetime.EnsureIdle();
-        return _preparation.Build(project, _transport.CurrentPlan, staged);
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var plan = _preparation.Build(project, _transport.CurrentPlan, staged);
+        Diagnostics.PlanBuilt(start);
+        return plan;
     }
 
     /// <summary>Build a detached plan without changing playback or the library index.</summary>
@@ -106,7 +112,10 @@ public sealed class AudioEngine : IAudioEngine
     {
         cancellationToken.ThrowIfCancellationRequested();
         _lifetime.EnsureIdle();
-        return await _preparation.BuildAsync(project, _transport.CurrentPlan, staged, cancellationToken);
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var plan = await _preparation.BuildAsync(project, _transport.CurrentPlan, staged, cancellationToken);
+        Diagnostics.PlanBuilt(start);
+        return plan;
     }
 
     public void Publish(RenderPlan plan, bool live, long? position = null)

@@ -33,9 +33,13 @@ public interface IAudioOutput : IDisposable
     void Stop();
 }
 
+/// <summary>Current writer queue and frames rejected after overflow or I/O failure.</summary>
+public readonly record struct WriterMetrics(long PendingFrames, long DroppedFrames, bool Failed);
+
 /// <summary>Live input capture with a meter and coarse waveform preview.</summary>
 public interface IAudioRecording : IDisposable
 {
+    WriterMetrics Writer => default;
     AudioPeakMeter InputMeter { get; }
     RecordingPreview Preview { get; }
     bool ShouldStop => false;

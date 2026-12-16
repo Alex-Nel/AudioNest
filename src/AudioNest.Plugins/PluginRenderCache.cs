@@ -151,12 +151,25 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                 cached.Rate != project.SampleRate || cached.Mono != mono || cached.Duration != duration ||
                 !cached.Sources.AsSpan().SequenceEqual(sources))
             {
-                using var spool = (_storage ??= new AudioStorage()).Create(format, duration);
-                render(spool);
-                var audio = spool.Complete(cancellationToken);
-                created.Add(audio);
-                cached = new(description, project.SampleRate, mono, duration, sources, Guid.NewGuid(), audio);
+                var storage = _storage ??= new AudioStorage();
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                try
+                {
+                    using var spool = storage.Create(format, duration);
+                    render(spool);
+                    var audio = spool.Complete(cancellationToken);
+                    created.Add(audio);
+                    cached = new(description, project.SampleRate, mono, duration, sources, Guid.NewGuid(), audio);
+                    storage.RecordBake(start, true);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch
+                {
+                    storage.RecordBake(start, false);
+                    throw;
+                }
             }
+            else _storage?.RecordBakeReuse();
 
             staged.Add(id, cached);
             assets.Add(new AudioAsset(cached.Asset, "prepared-plugin-audio", cached.Buffer.FrameCount));

@@ -168,6 +168,11 @@ clip's name; whole-project export remains available from File → Export….
   exact frame count, up to 68,719,476,735 frames (about 398 hours at 48 kHz).
   For longer mixes choose WAV. MP3 and AAC can include encoder delay and
   padding, so their decoded length may differ slightly from the timeline.
+- **View → Audio Diagnostics…** shows playback load, read-ahead, memory,
+  cache, recording and processing statistics while you work. Reset counters
+  before reproducing a problem, then copy the report. It omits device IDs,
+  project names and paths. See [Audio health](docs/AUDIO_HEALTH.md) for
+  measurement details and repeatable benchmarks.
 - **Edit → Audio Cache…** shows disk usage, clears cached audio and sets the
   maximum retained size (8 GiB by default; enter 0 to disable). AudioNest
   reuses decoded disk-backed audio and waveforms across projects under

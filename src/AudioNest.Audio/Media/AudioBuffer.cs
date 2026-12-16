@@ -36,11 +36,19 @@ public interface IOfflineAudioReader
 public sealed class AudioBuffer : IDisposable
 {
     private readonly Action? _release;
+    private readonly AudioStorage? _storage;
     private int _references = 1;
     private int _released;
 
     internal AudioBuffer(IAudioSource source, IWaveform waveform, Action release) : this(source, waveform) =>
         _release = release;
+
+    internal AudioBuffer(IAudioSource source, IWaveform waveform, Action release, AudioStorage storage)
+        : this(source, waveform, release)
+    {
+        _storage = storage;
+        Interlocked.Increment(ref storage.LiveBuffers);
+    }
 
     public bool IsDiskBacked => Source is DiskPcm;
 
@@ -76,21 +84,29 @@ public sealed class AudioBuffer : IDisposable
         while (count != 0)
         {
             var previous = Interlocked.CompareExchange(ref _references, count + 1, count);
-            if (previous == count) return true;
+            if (previous == count)
+            {
+                if (_storage is not null) Interlocked.Increment(ref _storage.Leases);
+                return true;
+            }
             count = previous;
         }
         return false;
     }
 
-    private void Release()
+    private void Release(bool lease = true)
     {
-        if (Interlocked.Decrement(ref _references) == 0) _release?.Invoke();
+        if (lease && _storage is not null) Interlocked.Decrement(ref _storage.Leases);
+        if (Interlocked.Decrement(ref _references) != 0) return;
+
+        _release?.Invoke();
+        if (_storage is not null) Interlocked.Decrement(ref _storage.LiveBuffers);
     }
 
     /// <summary>Release the initial builder ownership. Other leases are independent.</summary>
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _released, 1) == 0) Release();
+        if (Interlocked.Exchange(ref _released, 1) == 0) Release(lease: false);
     }
 
     public AudioBuffer(DecodedAudio audio, CancellationToken cancellationToken = default)

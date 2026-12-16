@@ -49,6 +49,7 @@ public sealed partial class SoundFlowBackend
         public AudioPeakMeter InputMeter => meter;
         public RecordingPreview Preview => preview;
         public bool ShouldStop => writer.ShouldStop;
+        public WriterMetrics Writer => writer.Metrics;
         public long FrameLimit => writer.FrameLimit;
 
         /// <summary>Stop input callbacks, finalize the recording, and release native resources once.</summary>

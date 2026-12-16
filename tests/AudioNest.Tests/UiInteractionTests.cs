@@ -121,7 +121,7 @@ public sealed class UiInteractionTests
         Assert.True(vm.IsDarkMode);
         Assert.Equal(ThemeVariant.Dark, Avalonia.Application.Current!.RequestedThemeVariant);
         var menu = window.FindControl<Menu>("EditorMenuBar")!;
-        Assert.Equal(new[] { "File", "Edit", "Effects", "Tools", "Help" },
+        Assert.Equal(new[] { "File", "Edit", "View", "Effects", "Tools", "Help" },
             menu.Items.OfType<MenuItem>().Select(i => i.Header));
         var tools = menu.Items.OfType<MenuItem>().Single(i => (string)i.Header! == "Tools");
         var dark = tools.Items.OfType<MenuItem>().Single(i => (string)i.Header! == "Dark mode");

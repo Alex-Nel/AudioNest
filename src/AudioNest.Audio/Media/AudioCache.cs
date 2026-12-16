@@ -21,6 +21,15 @@ public sealed class AudioCache
     private long _limit;
     private int _generation;
     private bool _initialized;
+    private long _hits, _misses, _evictions;
+
+    public long Hits => Interlocked.Read(ref _hits);
+    public long Misses => Interlocked.Read(ref _misses);
+    public long Evictions => Interlocked.Read(ref _evictions);
+
+    // Diagnostics must never prune or acquire the publication gate. The scan
+    // runs on a worker and may race file removal, so usage is approximate.
+    public AudioCacheUsage Inspect() => Trim(long.MaxValue, inspectOnly: true);
 
     public string DirectoryPath { get; }
     public long LimitBytes => Interlocked.Read(ref _limit);
@@ -82,7 +91,7 @@ public sealed class AudioCache
 
     // An open reader shares deletion. Removing the directory entry prevents
     // future hits; active plans and clipboard leases keep their own handles.
-    private AudioCacheUsage Trim(long target)
+    private AudioCacheUsage Trim(long target, bool inspectOnly = false)
     {
         if (!Directory.Exists(DirectoryPath)) return new(0, 0, LimitBytes);
         if ((File.GetAttributes(DirectoryPath) & FileAttributes.ReparsePoint) != 0)
@@ -98,6 +107,7 @@ public sealed class AudioCache
             if (file.Extension == ".part" && name.Length == 35 && Guid.TryParseExact(name.AsSpan(3), "N", out _))
             {
                 // Only abandoned staging files can be opened exclusively.
+                if (inspectOnly) continue;
                 try
                 {
                     using (var handle = File.OpenHandle(file.FullName, FileMode.Open, FileAccess.Read, FileShare.None))
@@ -114,7 +124,7 @@ public sealed class AudioCache
             expired |= file.LastWriteTimeUtc < expiry;
         }
         var count = files.Count;
-        if (total > target || expired)
+        if (!inspectOnly && (total > target || expired))
         {
             foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc))
             {
@@ -124,6 +134,7 @@ public sealed class AudioCache
                     using var handle = Open(file.FullName);
                     if (!DiskPcm.HasSignature(handle) || !Delete(file.FullName)) continue;
                     total -= file.Length;
+                    Interlocked.Increment(ref _evictions);
                     count--;
                 }
                 catch (Exception e) when (Unavailable(e)) { }
@@ -172,8 +183,13 @@ public sealed class AudioCache
         var destination = Path.Combine(DirectoryPath, $"an-{Convert.ToHexString(key)}.anpcm");
 
         using var candidate = new Candidate(this, destination, key, generation);
-        var result = TryOpen(destination, key, format, storage, token)
-            ?? StreamingDecoder.Decode(factory, storage, path, format, token, progress, candidate);
+        var result = TryOpen(destination, key, format, storage, token);
+        if (result is null)
+        {
+            Interlocked.Increment(ref _misses);
+            result = StreamingDecoder.Decode(factory, storage, path, format, token, progress, candidate);
+        }
+        else Interlocked.Increment(ref _hits);
         try
         {
             var info = new FileInfo(path);
@@ -233,7 +249,7 @@ public sealed class AudioCache
             catch (Exception e) when (Unavailable(e)) { }
 
             // Hand the verified handle to the buffer only after every fallible read.
-            var buffer = new AudioBuffer(disk, waveform, disk.Close);
+            var buffer = new AudioBuffer(disk, waveform, disk.Close, storage);
             file = null;
             return buffer;
         }
