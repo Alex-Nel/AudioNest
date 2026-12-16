@@ -25,6 +25,11 @@ disk through playback and offline DSP, exercises delayed/failing page reads
 and superseded seeks, and checks leases, cancellation, history, editor state,
 and recording limits. Desktop imports cover 599/600/601 seconds. A generated
 601-second WAV exercises desktop import, undo/redo, save, reopen and tail export.
+Tests also block a read across Stop and disposal, replay after automatic worker
+retirement, inject a low-space error during capture, and recover a partial
+stereo frame while another take is still open. For manual recovery testing,
+terminate the desktop during a disposable recording, restart, import the WAV
+listed at startup and check the tail. Restart again to check it is not relisted.
 `CodecTests` compares all five round trips with sequential disk ingestion.
 The native smoke compares asynchronous VST2/VST3 disk bakes with the RAM renderer.
 

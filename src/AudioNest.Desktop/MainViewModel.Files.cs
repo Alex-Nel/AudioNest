@@ -54,8 +54,11 @@ public sealed partial class MainViewModel
             try
             {
                 await using (var input = File.OpenRead(path))
-                await using (var output = new FileStream(owned, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+                {
+                    AudioDiskSpace.Require(_workspace, input.Length, "imported media");
+                    await using var output = new FileStream(owned, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
                     await input.CopyToAsync(output, token);
+                }
                 _progress = new("Importing");
                 await _audioSession.ImportAsync(owned, SelectedTrackId, Position, Path.GetFileNameWithoutExtension(path), token, _progress);
             }

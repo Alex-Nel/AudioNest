@@ -40,6 +40,7 @@ public sealed class JsonProjectStore : IProjectStore
 
             if (!File.Exists(destination))
             {
+                Hardware.AudioDiskSpace.Require(mediaDirectory, source.Length, "project media");
                 // Copy to a unique temporary path so cancelled/failed writes cannot
                 // leave a partially written file under its content-addressed name.
                 var copying = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";

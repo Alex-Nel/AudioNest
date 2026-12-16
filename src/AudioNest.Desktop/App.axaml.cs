@@ -31,7 +31,18 @@ public partial class App : Avalonia.Application
                 p.GetRequiredService<ProjectSession>(), p.GetRequiredService<DesktopAudio>(),
                 p.GetRequiredService<IProjectStore>(), audioDevices: p.GetRequiredService<AudioDeviceSettingsStore>()));
             _services = services.BuildServiceProvider();
-            desktop.MainWindow = new MainWindow(_services.GetRequiredService<MainViewModel>());
+            var vm = _services.GetRequiredService<MainViewModel>();
+            var window = new MainWindow(vm);
+            desktop.MainWindow = window;
+            window.Opened += async (_, _) =>
+            {
+                try
+                {
+                    var takes = await Task.Run(() => TakeRecovery.Recover(DesktopAudio.DefaultWorkspace));
+                    if (window.IsVisible && takes.Count > 0) await window.ShowRecoveredTakesAsync(takes);
+                }
+                catch (Exception error) { if (window.IsVisible) vm.ReportError(error); }
+            };
             // Dispose session/transport/backend services only after the desktop lifetime ends.
             desktop.Exit += (_, _) => _services.Dispose();
         }

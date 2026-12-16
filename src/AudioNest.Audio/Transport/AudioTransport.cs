@@ -49,7 +49,20 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
     public TransportState State => new(Position, _plan?.Duration ?? 0, _plan?.Format.SampleRate ?? 0, IsPlaying,
         Volatile.Read(ref _waitingForAudio), Volatile.Read(ref _startError) ?? _prefetch?.Error, Interlocked.Read(ref _underruns));
 
-    private ReadAhead CreateReader() => new(() => Volatile.Read(ref _plan), () => Position);
+    internal Task ReaderCompletion { get; private set; } = Task.CompletedTask;
+
+    private ReadAhead CreateReader()
+    {
+        var reader = new ReadAhead(() => Volatile.Read(ref _plan), () => Position, ReaderCompletion);
+        ReaderCompletion = reader.Completion;
+        return reader;
+    }
+
+    private void FinishPlayback()
+    {
+        Volatile.Read(ref _prefetch)?.Finish();
+        Volatile.Write(ref _playing, 0);
+    }
 
     private void Replace(RenderPlan plan)
     {
@@ -82,6 +95,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
 
         if (IsPlaying && plan.DiskVoices.Length != 0) _prefetch ??= CreateReader();
         Replace(plan);
+        if (!IsPlaying) _prefetch?.Finish();
     }
 
     /// <summary>Start playback, rewinding only when the cursor is already at the end.</summary>
@@ -131,7 +145,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
                 try { _output!.Start(); return; }
                 catch (Exception error) { Volatile.Write(ref _startError, error); }
             }
-            Volatile.Write(ref _playing, 0);
+            FinishPlayback();
         }
     }
 
@@ -194,7 +208,8 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
             plan.Reset();
             Interlocked.Exchange(ref _position, frame);
             Volatile.Write(ref _waitingForAudio, true);
-            reader.Reprime();
+            if (reader.Stopped) _prefetch = reader = CreateReader();
+            else reader.Reprime();
             Volatile.Write(ref _playing, 1);
             _ = StartPrimed(reader);
             return;
@@ -231,7 +246,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
         {
             output.Clear();
             Volatile.Write(ref _waitingForAudio, false);
-            if (ReferenceEquals(plan, Volatile.Read(ref _plan))) Volatile.Write(ref _playing, 0);
+            if (ReferenceEquals(plan, Volatile.Read(ref _plan))) FinishPlayback();
             return;
         }
 
@@ -241,7 +256,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
         {
             if (reader.Error is not null)
             {
-                Volatile.Write(ref _playing, 0);
+                FinishPlayback();
                 Volatile.Write(ref _waitingForAudio, false);
                 output.Clear();
                 return;
@@ -267,6 +282,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
 
     private void Miss(Span<float> output)
     {
+        Volatile.Read(ref _prefetch)?.Miss();
         Interlocked.Increment(ref _underruns);
         Volatile.Write(ref _waitingForAudio, true);
         output.Clear();
@@ -308,7 +324,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
         Interlocked.Exchange(ref _position, next);
         // The worker may still be priming a longer live replacement while
         // we finish the last protected block of the old graph.
-        if (next >= (Volatile.Read(ref _plan)?.Duration ?? plan.Duration)) Volatile.Write(ref _playing, 0);
+        if (next >= (Volatile.Read(ref _plan)?.Duration ?? plan.Duration)) FinishPlayback();
     }
 
     // Fold only the finished mix. Track layout, pan, plugins and effects always run in the project graph.

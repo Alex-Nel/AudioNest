@@ -6,8 +6,9 @@ namespace AudioNest.Audio;
 
 // One private, delete-on-close file. PCM comes first, followed by waveform levels.
 // All positional I/O is on preparation/reader workers, never the device callback.
-internal sealed class DiskPcm(SafeFileHandle file, PcmFormat format, long frames) : IAudioSource, IOfflineAudioReader
+internal sealed class DiskPcm(SafeFileHandle file, PcmFormat format, long frames, PlaybackIo io) : IAudioSource, IOfflineAudioReader
 {
+    internal PlaybackIo Io => io;
     internal const int HeaderBytes = 64;
     internal SafeFileHandle File => file;
     internal long DataEnd => checked(HeaderBytes + FrameCount * Format.Channels * sizeof(float));
@@ -49,6 +50,12 @@ internal sealed class DiskPcm(SafeFileHandle file, PcmFormat format, long frames
     public void Read(long startFrame, Span<float> destination, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        io.Yield(cancellationToken);
+        ReadPage(startFrame, destination);
+    }
+
+    internal void ReadPage(long startFrame, Span<float> destination)
+    {
         if (startFrame < 0 || destination.Length % Format.Channels != 0 ||
             startFrame > FrameCount - destination.Length / Format.Channels)
             throw new ArgumentOutOfRangeException(nameof(startFrame));
