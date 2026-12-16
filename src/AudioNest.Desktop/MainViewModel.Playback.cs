@@ -42,7 +42,7 @@ public sealed partial class MainViewModel
                 var remaining = (_engine.Recording.FrameLimit - capture.Frames) / capture.SampleRate;
                 if (remaining <= 60 || capture.PreviewGap)
                 {
-                    _status = remaining <= 60 ? $"WAV size limit: recording will stop in {remaining} s."
+                    _status = remaining <= 60 ? $"Recording will stop in {remaining} s."
                         : "Recording continues. Preview fell behind; the waveform will be rebuilt on stop.";
                     PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBarText)));
                 }
@@ -138,7 +138,7 @@ public sealed partial class MainViewModel
                     token, _progress);
             }
             catch (Exception error) { throw new IOException($"{error.Message} Original take: {take.Path}", error); }
-            _status = automatic ? "WAV size limit reached. Recording finalized and added."
+            _status = automatic ? "Recording stopped automatically. Take finalized and added."
                 : "Recording added. The original take is preserved.";
         });
     }

@@ -168,7 +168,7 @@ public sealed class AudioCache
         var stamp = File.GetLastWriteTimeUtc(path);
         var length = source.Length;
         // Bump the recipe version when conversion, codec or waveform semantics change.
-        var recipe = FormattableString.Invariant($"v1:{factory.GetType().FullName}:{Path.GetExtension(path).ToLowerInvariant()}:{format.SampleRate}:{format.Channels}");
+        var recipe = FormattableString.Invariant($"v2:{factory.GetType().FullName}:{Path.GetExtension(path).ToLowerInvariant()}:{format.SampleRate}:{format.Channels}");
         var key = Hash(source.SafeFileHandle, length, Encoding.UTF8.GetBytes(recipe), storage.Io, token);
         var destination = Path.Combine(DirectoryPath, $"an-{Convert.ToHexString(key)}.anpcm");
         using var candidate = new Candidate(this, destination, key, generation);

@@ -5,17 +5,20 @@ namespace AudioNest.Audio;
 /// <summary>Offline block rendering with atomic destination replacement after encoder finalization.</summary>
 public static class AudioExporter
 {
+    internal const int BlockFrames = 4096;
     /// <summary>Render a mixdown to a temporary file and publish it only after encoding succeeds.</summary>
     public static void Export(RenderPlan plan, string path, AudioFileFormat format, IAudioEncoderFactory backend,
         CancellationToken cancellationToken = default, IProgress<double>? progress = null)
     {
-        // The WAV writer owns its RIFF header and PCM16 conversion; other formats use the backend.
+        // The WAV writer owns container selection and PCM16 conversion.
         if (format == AudioFileFormat.Wav)
         {
             WaveExporter.Export(plan, path, cancellationToken, progress);
             return;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+        if (format == AudioFileFormat.Flac) FlacLimits.RequireFrameCount(plan.Duration);
         WriteAtomically(path, cancellationToken, temp =>
         {
             using var encoder = backend.OpenEncoder(temp, plan.Format, format);
@@ -26,13 +29,12 @@ public static class AudioExporter
     internal static void RenderBlocks(RenderPlan plan, CancellationToken cancellationToken, Action<Span<float>> write,
         IProgress<double>? progress)
     {
-        const int blockFrames = 4096;
         var channels = plan.Format.Channels;
-        var buffer = new float[blockFrames * channels];
+        var buffer = new float[BlockFrames * channels];
         for (long frame = 0; frame < plan.Duration;)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var frames = (int)Math.Min(blockFrames, plan.Duration - frame);
+            var frames = (int)Math.Min(BlockFrames, plan.Duration - frame);
             var block = buffer.AsSpan(0, frames * channels);
             plan.Render(frame, block, cancellationToken);
             write(block);

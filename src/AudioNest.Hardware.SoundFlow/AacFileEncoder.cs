@@ -12,6 +12,7 @@ namespace AudioNest.Hardware.SoundFlow;
 internal sealed partial class AacFileEncoder : IAudioFileEncoder
 {
     private readonly FileStream _stream;
+    private readonly CodecFile _io;
     private readonly int _channels;
     private readonly WriteCallback _writer;
     private nint _encoder;
@@ -34,19 +35,20 @@ internal sealed partial class AacFileEncoder : IAudioFileEncoder
     }
 
     /// <summary>Initialize a native AAC encoder with ADTS framing and a managed file callback.</summary>
-    public AacFileEncoder(FileStream stream, PcmFormat format)
+    public AacFileEncoder(FileStream stream, CodecFile io, PcmFormat format)
     {
         _stream = stream;
+        _io = io;
         _channels = format.Channels;
 
         // Keep the delegate alive for the entire native encoder lifetime.
         _writer = WriteBytes;
         _encoder = Create();
-        
+
         if (_encoder == 0) throw new IOException("Unable to create AAC encoder.");
-        
+
         var result = Initialize(_encoder, "adts", _writer, 0, SampleFormat.F32, (uint)format.Channels, (uint)format.SampleRate);
-        
+
         if (result != 0)
         {
             // Initialization failure must not leave a half-created native handle behind.
@@ -77,7 +79,7 @@ internal sealed partial class AacFileEncoder : IAudioFileEncoder
     {
         try
         {
-            _stream.Write(new ReadOnlySpan<byte>((void*)data, checked((int)count)));
+            _io.Write(new ReadOnlySpan<byte>((void*)data, checked((int)count)));
             return count;
         }
         catch (Exception ex)
@@ -123,7 +125,7 @@ internal sealed partial class AacFileEncoder : IAudioFileEncoder
 
     [LibraryImport("soundflow-ffmpeg", EntryPoint = "sf_encoder_write_pcm_frames")]
     private static partial int Encode(nint encoder, nint data, long frames, out long written);
-    
+
     [LibraryImport("soundflow-ffmpeg", EntryPoint = "sf_encoder_free")]
     private static partial void Free(nint encoder);
 }

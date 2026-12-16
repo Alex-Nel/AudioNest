@@ -556,14 +556,22 @@ playback layout. It runs without monitoring and imports the finished take at the
 cursor on the selected track. Its true length comes from decoding the finalized
 file. Original captures remain available in the working-media folder on import
 failure. `TakeWriter` accepts complete float frames in a preallocated two-second
-ring. A writer thread drains to IEEE float WAV. Stop joins it and patches the
-RIFF and fact sizes. Queue overflow and write failure stop acceptance and report
-an error; the UI warns before the RIFF limit and finalizes at that boundary.
+ring. A writer thread drains to IEEE float WAV. Stop joins it and finalizes
+the header. Queue overflow and write failure stop acceptance and report an error.
 The writer flushes roughly once per second and checks for four seconds of
 headroom above the 32 MiB disk reserve. A `.pending` sidecar identifies an
 unfinished take. Startup recovery requires exclusive access and verifies the
 writer's float WAV layout before trimming partial frames and repairing sizes.
 Recovered paths are shown for manual import; no project metadata is inferred.
+
+`WaveHeader` selects classic RIFF or RF64 from the exact byte count, including
+header overhead. PCM16 export uses a 44- or 80-byte header. Float capture
+reserves a 36-byte `JUNK` chunk that can become `ds64` without moving samples.
+Recovery recognizes both the original 56-byte and current 92-byte take layouts
+by marker version. `ExtendedWaveDecoder` reads mono/stereo RF64 and BW64
+PCM or IEEE float in bounded blocks with 64-bit chunk and frame counts.
+Classic WAV still uses SoundFlow. Both paths share the `.wav` picker entry,
+project media handling, resampling and cache.
 
 `RecordingPreview` publishes roughly 40 bins/second into a separate bounded queue
 with an atomic frame count. The UI maintains a structurally shared overview,
@@ -575,11 +583,24 @@ only importing the finalized WAV adds an undoable project clip.
 WAV/MP3/FLAC imports retain MiniAudio decoding. AAC/M4A/OGG use the bundled
 `SoundFlow.Codecs.FFMpeg` 1.4.2 decoder with explicit rate/channel normalization.
 `AudioExporter` streams the shared renderer into `IAudioFileEncoder` for MP3,
-AAC/ADTS, OGG/Vorbis, and FLAC; WAV keeps the managed PCM16 writer. Temporary files
+AAC/ADTS, OGG, and FLAC; WAV keeps the managed PCM16 writer. Temporary files
 are renamed only after successful finalization. `AacFileEncoder` uses source-generated
 native interop for the bundled wrapper's ADTS muxer: its stock factory incorrectly
 passes the codec name `aac` as a container. No external ffmpeg executable is needed.
 Native codec packaging and LGPL obligations are described in `DEPENDENCIES.md`.
+
+SoundFlow 1.4.2 exposes 32-bit sample `Length` and `Seek`. Import counts actual
+complete frames in 64 bits through EOF and performs later random reads on the
+PCM store. `CodecFile` keeps byte offsets in 64 bits, remembers callback I/O
+errors even if native code treats them as EOF, and checks disk headroom every
+8 MiB of compressed output. Finalization checks for delayed write failures.
+The bundled Windows Ogg muxer currently writes FLAC packets; Ogg is a container.
+
+Native `.flac` export preflights the 36-bit STREAMINFO frame count before
+rendering. After FFmpeg drains, the seekable output is patched with the actual
+per-channel count without altering sample rate, channels or bit depth. On input
+a zero count means unknown. Check a declared count at the native rate only:
+MiniAudio may have already resampled the output to the project clock.
 
 `AudioPeakMeter` transfers only peak amplitudes with atomic compare/exchange and
 read/reset operations; it performs no UI calls, allocation, locks, or sample

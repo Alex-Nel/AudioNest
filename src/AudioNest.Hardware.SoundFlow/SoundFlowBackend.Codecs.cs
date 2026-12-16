@@ -15,17 +15,20 @@ public sealed partial class SoundFlowBackend
         var stream = File.OpenRead(path);
         try
         {
+            if (extension == "wav" && ExtendedWaveDecoder.TryOpen(stream) is { } wave) return wave;
+            var expected = extension == "flac" ? FlacStreamInfo.ExpectedFrames(stream, preferredFormat.SampleRate) : 0;
+            var io = new CodecFile(stream);
             var ffmpeg = extension is "aac" or "ogg" or "m4a" or "oga";
             var decoder = ffmpeg
-                ? new FFmpegCodecFactory().CreateDecoder(stream, extension == "oga" ? "ogg" : extension, Convert(preferredFormat))
+                ? new FFmpegCodecFactory().CreateDecoder(io, extension == "oga" ? "ogg" : extension, Convert(preferredFormat))
                     ?? throw new NotSupportedException("Unsupported audio format.")
-                : Engine.CreateDecoder(stream, out _, Convert(preferredFormat));
+                : Engine.CreateDecoder(io, out _, Convert(preferredFormat));
             if (decoder.Channels is < 1 or > 2 || decoder.SampleRate <= 0)
             {
                 decoder.Dispose();
                 throw new NotSupportedException("Only mono and stereo sources are currently supported.");
             }
-            return new FileDecoder(stream, decoder);
+            return new FileDecoder(stream, io, decoder, expected);
         }
         catch
         {
@@ -34,10 +37,11 @@ public sealed partial class SoundFlowBackend
         }
     }
 
-    private sealed class FileDecoder(FileStream stream, ISoundDecoder decoder) : IAudioFileDecoder
+    private sealed class FileDecoder(FileStream stream, CodecFile io, ISoundDecoder decoder, long expected) : IAudioFileDecoder
     {
         public PcmFormat Format { get; } = new(decoder.SampleRate, decoder.Channels);
         private float? _carry;
+        private long _frames;
 
         public int Read(Span<float> destination, CancellationToken cancellationToken = default)
         {
@@ -45,6 +49,7 @@ public sealed partial class SoundFlowBackend
             if (destination.IsEmpty || destination.Length % Format.Channels != 0)
                 throw new ArgumentException("Provide a nonempty buffer of complete frames.", nameof(destination));
             var count = decoder.Decode(destination);
+            io.Check();
             if (count < 0 || count > destination.Length)
                 throw new InvalidDataException("Decoder returned an invalid sample count.");
             if (_carry is { } first)
@@ -61,7 +66,13 @@ public sealed partial class SoundFlowBackend
                 _carry = destination[--count];
                 if (count == 0) return Read(destination, cancellationToken);
             }
-            return count / Format.Channels;
+            // SoundFlow Length and Seek use 32-bit sample positions. Count actual
+            // native frames instead; random access is provided by the PCM spool.
+            var frames = count / Format.Channels;
+            _frames = checked(_frames + frames);
+            if (expected != 0 && (_frames > expected || (frames == 0 && _frames != expected)))
+                throw new InvalidDataException($"Incomplete or inconsistent FLAC: expected {expected} frames, decoded {_frames}.");
+            return frames;
         }
 
         public void Dispose()
@@ -120,13 +131,15 @@ public sealed partial class SoundFlowBackend
     /// <summary>Create a streaming file encoder, using the ADTS adapter for AAC.</summary>
     public IAudioFileEncoder OpenEncoder(string path, PcmFormat format, AudioFileFormat fileFormat)
     {
-        var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        var flac = fileFormat == AudioFileFormat.Flac;
+        var stream = new FileStream(path, FileMode.CreateNew, flac ? FileAccess.ReadWrite : FileAccess.Write);
         try
         {
-            if (fileFormat == AudioFileFormat.Aac) return new AacFileEncoder(stream, format);
-            var encoder = new FFmpegCodecFactory().CreateEncoder(stream, AudioFileType.For(fileFormat).Extension, Convert(format))
+            var io = new CodecFile(stream, Path.GetDirectoryName(stream.Name));
+            if (fileFormat == AudioFileFormat.Aac) return new AacFileEncoder(stream, io, format);
+            var encoder = new FFmpegCodecFactory().CreateEncoder(io, AudioFileType.For(fileFormat).Extension, Convert(format))
                 ?? throw new NotSupportedException("Encoder is not available.");
-            return new FileEncoder(stream, encoder);
+            return new FileEncoder(stream, io, encoder, format.Channels, flac);
         }
 
         // The file stream must be closed if encoder construction does not succeed.
@@ -138,20 +151,31 @@ public sealed partial class SoundFlowBackend
     }
 
     // Encoding must be finalized before flushing the file: compressed codecs buffer trailing frames.
-    private sealed class FileEncoder(FileStream stream, ISoundEncoder encoder) : IAudioFileEncoder
+    private sealed class FileEncoder(FileStream stream, CodecFile io, ISoundEncoder encoder, int channels, bool flac) : IAudioFileEncoder
     {
+        private long _frames;
+        private bool _closed;
         /// <summary>Require the codec to consume every interleaved sample in a block.</summary>
         public void Write(Span<float> samples)
         {
-            if (encoder.Encode(samples) != samples.Length) throw new IOException("Encoder did not consume the entire audio block.");
+            var next = checked(_frames + samples.Length / channels);
+            if (flac) FlacLimits.RequireFrameCount(next);
+            var consumed = encoder.Encode(samples);
+            io.Check();
+            if (consumed != samples.Length) throw new IOException("Encoder did not consume the entire audio block.");
+            _frames = next;
         }
 
         /// <summary>Finalize buffered codec frames before flushing and closing the file.</summary>
         public void Dispose()
         {
+            if (_closed) return;
+            _closed = true;
             try
             {
                 encoder.Dispose();
+                io.Check();
+                if (flac && _frames > 0) FlacStreamInfo.Complete(stream, _frames);
                 stream.Flush(true);
             }
             finally { stream.Dispose(); }

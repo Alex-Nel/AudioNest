@@ -99,6 +99,13 @@ Other presentation entry points:
   resident pages to playback. `Waveforms/DiskWaveform.cs` handles asynchronous
   display queries. Dispose staged buffers and detached plans; publication
   transfers a plan to the transport. `TakeWriter.cs` drains capture separately.
+- **WAV:** `Hardware/WaveHeader.cs` selects RIFF or RF64 for `WaveExporter`
+  and `TakeWriter`. `ExtendedWaveDecoder.cs` reads RF64 and BW64 through
+  the usual sequential decoder interface. `TakeRecovery.cs` repairs marked takes.
+- **Compressed audio:** `SoundFlowBackend.Codecs.cs` counts complete frames;
+  `CodecFile.cs` preserves callback I/O failures. `FlacStreamInfo.cs` reads
+  and finalizes native FLAC metadata. `FlacLimits.cs` shares the export limit
+  between the mixdown preflight and the streaming encoder.
 - **Identity versus value:** unchanged effect record references enable editor
   reuse and DSP envelope/delay transfer. Equivalent-looking new records are not
   automatically the same live instance.
