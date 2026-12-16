@@ -52,8 +52,24 @@ public sealed partial class MainViewModel
     /// <summary>Refresh the playing graph after plugin registry changes, pausing on failure.</summary>
     private void OnPluginsChanged()
     {
+        _preview?.Cancel();
+        if (IsBusy || IsRecording)
+        {
+            _refreshPending = true;
+            return;
+        }
         try
         {
+            _refreshPending = false;
+            if (_audioSession.NeedsWorker(Project))
+            {
+                _ = RunAsync(async token =>
+                {
+                    await _engine.RefreshPluginsAsync(Project, token);
+                    _status = "Plugins refreshed.";
+                });
+                return;
+            }
             _engine.RefreshPlugins(Project);
             Notify();
         }
@@ -137,7 +153,7 @@ public sealed partial class MainViewModel
         if (!HasEffectTarget || FocusedTarget != target) return;
         var preview = UpdateEffects(Project, target, chain =>
             index < 0 || index >= chain.Length || !ReferenceEquals(chain[index], expected) ? chain : chain.SetItem(index, replacement), packageId);
-        _engine.Preview(preview);
+        Preview(preview);
     }
 
     /// <summary>Cancel pending slider edits before moving an effect inside its chain.</summary>

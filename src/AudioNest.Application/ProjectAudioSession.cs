@@ -20,15 +20,33 @@ public sealed class ProjectAudioSession : IDisposable
         _clockRate = session.Project.SampleRate;
         if (session.BeforeChange is not null) throw new InvalidOperationException("Project already has an audio coordinator.");
         session.BeforeChange = PublishDirect;
+        session.HistoryTrimmed += RetireMedia;
         session.Changed += Notify;
     }
 
     public event Action<bool>? Changed;
 
+    private void RetireMedia() => _engine.Media.Prune(_session.History);
+
     public ProjectClipboard Copy(IReadOnlySet<Guid> selected) => new(_session.Project, selected, _engine.Media);
 
-    public IReadOnlyList<Guid> Paste(ProjectClipboard clipboard, int baseIndex, long frame) =>
-        clipboard.Paste(this, _session.Project, _engine.Media, Math.Clamp(baseIndex, 0, _session.Project.Tracks.Length), frame);
+    private ProjectClipboard.MetadataEdit BuildPaste(ProjectClipboard clipboard, int baseIndex, long frame) =>
+        clipboard.Build(_session.Project, _engine.Media, Math.Clamp(baseIndex, 0, _session.Project.Tracks.Length), frame);
+
+    public IReadOnlyList<Guid> Paste(ProjectClipboard clipboard, int baseIndex, long frame)
+    {
+        var edit = BuildPaste(clipboard, baseIndex, frame);
+        Edit("Paste clips", _ => edit.Next, addedMedia: edit.Added);
+        return edit.Inserted;
+    }
+
+    public async Task<IReadOnlyList<Guid>> PasteAsync(ProjectClipboard clipboard, int baseIndex, long frame, CancellationToken token)
+    {
+        var edit = BuildPaste(clipboard, baseIndex, frame);
+        if (NeedsWorker(edit.Next, edit.Added)) await EditAsync("Paste clips", edit.Next, false, token, edit.Added);
+        else Edit("Paste clips", _ => edit.Next, addedMedia: edit.Added);
+        return edit.Inserted;
+    }
 
     private void Notify()
     {
@@ -45,13 +63,17 @@ public sealed class ProjectAudioSession : IDisposable
         bool replace = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var swap = media is null ? null : _engine.Media.StagePublication(media, replace);
-        var rateChanged = _clockRate != plan.Format.SampleRate;
-        long? cursor = replace ? 0 : rateChanged
-            ? ProjectSampleRate.Cursor(_engine.Transport.Position, _clockRate, plan.Format.SampleRate)
-            : null;
-        _engine.Publish(plan, live && !cursor.HasValue, cursor);
-        swap?.Invoke();
+        try
+        {
+            using var swap = media is null ? null : _engine.Media.StagePublication(media, replace);
+            var rateChanged = _clockRate != plan.Format.SampleRate;
+            long? cursor = replace ? 0 : rateChanged
+                ? ProjectSampleRate.Cursor(_engine.Transport.Position, _clockRate, plan.Format.SampleRate)
+                : null;
+            _engine.Publish(plan, live && !cursor.HasValue, cursor);
+            swap?.Commit();
+        }
+        catch { plan.Dispose(); throw; }
     }
 
     public void Edit(string name, Func<AudioProject, AudioProject> edit, bool keepPlaying = false,
@@ -71,6 +93,53 @@ public sealed class ProjectAudioSession : IDisposable
         if (redo) _session.Redo();
         else _session.Undo();
     }
+
+    // Short edits stay synchronous. Disk scans and long native bakes use the
+    // same revision-checked worker path as import, including undo and redo.
+    public bool NeedsWorker(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null)
+    {
+        static bool Scans(IEnumerable<EffectSpec> chain) =>
+            EffectPackages.Active(chain).Any(e => e.Kind is EffectKind.Normalizer or EffectKind.Plugin);
+        var format = new PcmFormat(project.SampleRate, 2);
+        var limit = _engine.Media.Storage.AssetLimit / 8;
+        foreach (var track in project.Tracks)
+        {
+            var scanTrack = Scans(track.Effects);
+            if (scanTrack && project.Duration > limit) return true;
+            foreach (var clip in track.Clips)
+            {
+                if (!scanTrack && !Scans(clip.Effects)) continue;
+                if (clip.Length > limit) return true;
+                var buffer = staged is not null && staged.TryGetValue(clip.AssetId, out var added)
+                    ? added : _engine.Media[clip.AssetId, format];
+                if (buffer.IsDiskBacked) return true;
+            }
+        }
+        return false;
+    }
+
+    public Task EditAsync(string label, AudioProject next, bool live, CancellationToken cancellationToken,
+        IReadOnlyDictionary<Guid, AudioBuffer>? staged = null) => PrepareAsync(cancellationToken, async token =>
+    {
+        if (next == _session.Project) return;
+        if (!live) _engine.Transport.Pause();
+        var revision = _session.Revision;
+        var plan = await _engine.PrepareAsync(next, staged, token);
+        EnsureCurrent(revision, token, plan);
+        _session.Apply(label, next, _ => Publish(plan, live, staged));
+    });
+
+    public Task RestoreHistoryAsync(bool redo, CancellationToken cancellationToken) =>
+        PrepareAsync(cancellationToken, async token =>
+        {
+            if ((redo ? _session.RedoProject : _session.UndoProject) is not { } target) return;
+            _engine.Transport.Pause();
+            var revision = _session.Revision;
+            var plan = await _engine.PrepareAsync(target, cancellationToken: token);
+            EnsureCurrent(revision, token, plan);
+            if (redo) _session.Redo(_ => Publish(plan));
+            else _session.Undo(_ => Publish(plan));
+        });
 
     public void New()
     {
@@ -102,11 +171,12 @@ public sealed class ProjectAudioSession : IDisposable
         var project = _session.Project;
         if (project.SampleRate == rate) return;
         _engine.Transport.Pause();
-        var staged = await _engine.Media.StageAsync(project, rate, true, token, progress);
+        using var batch = new StagedMedia(await _engine.Media.StageAsync(project, rate, true, token, progress));
+        var staged = batch.Buffers;
         EnsureCurrent(revision, token);
         var next = ProjectSampleRate.Change(project, rate, staged.ToDictionary(p => p.Key, p => p.Value.FrameCount));
         var plan = await _engine.PrepareAsync(next, staged, token);
-        EnsureCurrent(revision, token);
+        EnsureCurrent(revision, token, plan);
         _session.Apply("Change project sample rate", next, _ => Publish(plan, media: staged));
     });
 
@@ -114,33 +184,46 @@ public sealed class ProjectAudioSession : IDisposable
         IProgress<double>? progress = null) => PrepareAsync(cancellationToken, async token =>
     {
         var revision = _session.Revision;
-        var staged = await _engine.Media.StageAsync(project, project.SampleRate, false, token, progress);
+        project.Validate();
+        using var batch = new StagedMedia(await _engine.Media.StageAsync(project, project.SampleRate, false, token, progress));
+        var staged = batch.Buffers;
         EnsureCurrent(revision, token);
         var plan = await _engine.PrepareAsync(project, staged, token);
-        EnsureCurrent(revision, token);
+        EnsureCurrent(revision, token, plan);
         _session.Open(project, _ => Publish(plan, media: staged, replace: true));
         onOpened();
     });
 
-    public Task ImportAsync(string path, Guid? track, long at, string name, CancellationToken cancellationToken = default)
+    private sealed class StagedMedia(IReadOnlyDictionary<Guid, AudioBuffer> buffers) : IDisposable
+    {
+        public IReadOnlyDictionary<Guid, AudioBuffer> Buffers => buffers;
+        public void Dispose()
+        {
+            foreach (var buffer in buffers.Values) buffer.Dispose();
+        }
+    }
+
+    public Task ImportAsync(string path, Guid? track, long at, string name, CancellationToken cancellationToken = default,
+        IProgress<long>? progress = null)
         => PrepareAsync(cancellationToken, async token =>
     {
         var revision = _session.Revision;
         var project = _session.Project;
         var format = new PcmFormat(project.SampleRate, 2);
-        var buffer = await _engine.Media.DecodeAsync(path, format, token);
+        using var buffer = await _engine.Media.DecodeAsync(path, format, token, progress);
         EnsureCurrent(revision, token);
         var asset = new AudioAsset(Guid.NewGuid(), path, buffer.FrameCount);
         var target = track is null ? ProjectEdits.AddTrack(project) : project;
         var next = ProjectEdits.Import(target, asset, name, track ?? target.Tracks[^1].Id, at);
         var staged = new Dictionary<Guid, AudioBuffer> { [asset.Id] = buffer };
         var plan = await _engine.PrepareAsync(next, staged, token);
-        EnsureCurrent(revision, token);
+        EnsureCurrent(revision, token, plan);
         _session.Apply("Import audio", next, _ => Publish(plan, media: staged));
     });
 
-    private void EnsureCurrent(long revision, CancellationToken cancellationToken)
+    private void EnsureCurrent(long revision, CancellationToken cancellationToken, RenderPlan? prepared = null)
     {
+        if (_disposed || cancellationToken.IsCancellationRequested || _session.Revision != revision) prepared?.Dispose();
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
         if (_session.Revision != revision)
@@ -152,6 +235,7 @@ public sealed class ProjectAudioSession : IDisposable
         if (_disposed) return;
         _disposed = true;
         _session.BeforeChange = null;
+        _session.HistoryTrimmed -= RetireMedia;
         _session.Changed -= Notify;
         _preparation?.Cancel();
     }

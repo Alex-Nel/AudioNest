@@ -51,6 +51,7 @@ public interface IAudioEngine : IDisposable
     void Publish(RenderPlan plan, bool live, long? position = null);
     void Preview(AudioProject project);
     void RefreshPlugins(AudioProject project);
+    Task RefreshPluginsAsync(AudioProject project, CancellationToken cancellationToken);
 }
 
 /// <summary>Owns one playback graph and capture session. The host owns the shared hardware backend.</summary>
@@ -84,16 +85,13 @@ public sealed class AudioEngine : IAudioEngine
     public IAudioExportService Export { get; }
     public AudioEngineState State => new(Transport.State, Recording.State, _lifetime.PreparationError);
 
-    private RenderPlan? PreparePlugins(AudioProject project, Func<Guid, AudioBuffer> getBuffer, CancellationToken token)
+    private IPluginPlanBuilder? PluginBuilder(AudioProject project)
     {
         if (_plugins is null) return null;
         static bool HasPlugins(IEnumerable<EffectSpec> chain) =>
             EffectPackages.Active(chain).Any(effect => effect.Kind == EffectKind.Plugin);
         if (!project.Tracks.Any(t => HasPlugins(t.Effects) || t.Clips.Any(c => HasPlugins(c.Effects)))) return null;
-        var cache = (_current?.PluginCache ?? _plugins).Fork();
-        var plan = cache.Prepare(project, getBuffer, _current, token);
-        plan.PluginCache = cache;
-        return plan;
+        return (_current?.PluginCache ?? _plugins).Fork(Media.Storage);
     }
 
     private AudioBuffer Resolve(Guid id, PcmFormat format, IReadOnlyDictionary<Guid, AudioBuffer>? staged) =>
@@ -105,23 +103,39 @@ public sealed class AudioEngine : IAudioEngine
         _lifetime.EnsureIdle();
         var format = new PcmFormat(project.SampleRate, 2);
         AudioBuffer GetBuffer(Guid id) => Resolve(id, format, staged);
-        return PreparePlugins(project, GetBuffer, default)
-            ?? new RenderPlan(project, GetBuffer, previous: _current);
+        if (PluginBuilder(project) is not { } cache) return new RenderPlan(project, GetBuffer, previous: _current);
+        try
+        {
+            var plan = cache.Prepare(project, GetBuffer, _current);
+            plan.PluginCache = cache;
+            return plan;
+        }
+        catch { cache.Dispose(); throw; }
     }
 
     // File jobs can prepare built-in DSP and scan normalization on a worker. Resolve the
     // library first; the worker only sees immutable media and the previous analysis keys.
-    public Task<RenderPlan> PrepareAsync(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null,
+    public async Task<RenderPlan> PrepareAsync(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         _lifetime.EnsureIdle();
         var format = new PcmFormat(project.SampleRate, 2);
         var sources = project.Assets.ToDictionary(a => a.Id, a => Resolve(a.Id, format, staged));
+        using var lease = AudioBuffer.Retain(sources.Values);
         var previous = _current;
         AudioBuffer GetBuffer(Guid id) => sources[id];
-        if (PreparePlugins(project, GetBuffer, cancellationToken) is { } native) return Task.FromResult(native);
-        return Task.Run(() => new RenderPlan(project, GetBuffer, previous: previous, cancellationToken: cancellationToken),
+        if (PluginBuilder(project) is { } cache)
+        {
+            try
+            {
+                var plan = await cache.PrepareAsync(project, GetBuffer, previous, cancellationToken);
+                plan.PluginCache = cache;
+                return plan;
+            }
+            catch { cache.Dispose(); throw; }
+        }
+        return await Task.Run(() => new RenderPlan(project, GetBuffer, previous: previous, cancellationToken: cancellationToken),
             cancellationToken);
     }
 
@@ -135,7 +149,12 @@ public sealed class AudioEngine : IAudioEngine
         _lifetime.PreparationError = null;
     }
 
-    public void Preview(AudioProject project) => Publish(Prepare(project), live: true);
+    public void Preview(AudioProject project)
+    {
+        var plan = Prepare(project);
+        try { Publish(plan, live: true); }
+        catch { plan.Dispose(); throw; }
+    }
 
     public void RefreshPlugins(AudioProject project)
     {
@@ -145,6 +164,32 @@ public sealed class AudioEngine : IAudioEngine
         {
             _lifetime.PreparationError = error;
             _transport.Pause();
+            throw;
+        }
+    }
+
+    public async Task RefreshPluginsAsync(AudioProject project, CancellationToken cancellationToken)
+    {
+        _lifetime.EnsureIdle();
+        var original = _current;
+        try
+        {
+            var plan = await PrepareAsync(project, cancellationToken: cancellationToken);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_current != original) { plan.Dispose(); return; }
+                Publish(plan, live: true);
+            }
+            catch { plan.Dispose(); throw; }
+        }
+        catch (Exception error)
+        {
+            if (!_disposed && _current == original)
+            {
+                _lifetime.PreparationError = error;
+                _transport.Pause();
+            }
             throw;
         }
     }
@@ -161,6 +206,7 @@ public sealed class AudioEngine : IAudioEngine
             finally
             {
                 _current = null;
+                _plugins?.Dispose();
                 Media.Dispose();
             }
         }

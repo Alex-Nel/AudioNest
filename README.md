@@ -6,6 +6,8 @@ A digital audio workstation with non-destructive multitrack editing.
 
 - **Non-destructive multitrack editing:** waveforms, split/trim/move, grouped
   selection, cut/copy/paste, snapping, and undo/redo without rewriting source audio.
+- **Disk-backed playback:** small clips use memory; larger sources and prepared
+  plugin audio stream from a temporary local cache. Press Esc to cancel a file job.
 - **Clip and track mixing:** mono/stereo tracks, mute/solo, independent volume and
   stereo balance, live mix controls, and input/output peak meters.
 - **Built-in effects:** gain, compressor, limiter, peak normalizer, multiband noise
@@ -154,12 +156,16 @@ clip's name; whole-project export remains available from File → Export….
 - New projects default to 48 kHz stereo; the project rate is editable from 8–192 kHz.
   Imported rates/channels are normalized by
   the hardware adapter. Export uses default codec settings (no bitrate/quality UI).
-  Individual decoded assets are limited to
-  **10 minutes** and kept in RAM; this is not a large-session streaming engine.
+  Imports have no fixed duration limit. Files decode before editing. Allow about
+  22 MiB per minute at 48 kHz stereo for each disk-backed source, rate variant
+  or plugin bake, in addition to the original media and any temporary conversion.
+  The `AudioNest/Cache` folder under local application data is disposable; project
+  saves use the original media. Classic WAV exports must fit the RIFF size limit.
 - The final mix is still safety-clamped, not loudness-normalized. Unchanged dynamics retain envelopes across live mix edits.
 - Newly edited/bypassed effects and seeks restart their envelopes without pre-roll or parameter crossfades.
 - Monitoring, overdub playback, and recording-time effects are unavailable.
-  The envelope retains at most ten minutes; longer takes still exceed the import cap.
+  Recording stops at the classic WAV size limit. If importing a take fails,
+  its original WAV remains in the working-media folder.
 - Pitch/tempo/speed processing, learned-profile/AI denoising, convolution reverb,
   and oversampled distortion are **not implemented**. Extension contracts are not claims of those capabilities.
 - Undo/redo retains 200 metadata edits and is not persisted across sessions.

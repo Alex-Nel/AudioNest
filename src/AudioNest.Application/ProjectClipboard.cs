@@ -6,8 +6,9 @@ namespace AudioNest.Application;
 
 /// <summary>A clipboard owns its source references independently of library replacement.
 /// Replacing the clipboard releases the previous references; paste aliases never copy PCM.</summary>
-public sealed class ProjectClipboard
+public sealed class ProjectClipboard : IDisposable
 {
+    private readonly IDisposable _lease;
     private readonly ClipClipboardGroup _group;
     private readonly Dictionary<Guid, AudioBuffer> _sources;
     public int Count => _group.Clips.Length;
@@ -18,9 +19,12 @@ public sealed class ProjectClipboard
         _group = ClipClipboardGroup.Capture(project, selected);
         var format = new PcmFormat(project.SampleRate, 2);
         _sources = _group.Clips.Select(c => c.Item.Asset.Id).Distinct().ToDictionary(id => id, id => media[id, format]);
+        _lease = AudioBuffer.Retain(_sources.Values);
     }
 
-    internal IReadOnlyList<Guid> Paste(ProjectAudioSession session, AudioProject project, IAudioLibrary media,
+    public void Dispose() => _lease.Dispose();
+
+    internal MetadataEdit Build(AudioProject project, IAudioLibrary media,
         int baseIndex, long frame)
     {
         if (SampleRate != project.SampleRate) throw new InvalidOperationException("Clipboard sample rate differs from the project.");
@@ -39,24 +43,23 @@ public sealed class ProjectClipboard
             if (!reuse) additions.Add(asset.Id, buffer);
         }
 
-        session.Edit("Paste clips", p =>
+        var p = project;
+        while (p.Tracks.Length < baseIndex + _group.Layouts.Length)
+            p = ProjectEdits.AddTrack(p, _group.Layouts[p.Tracks.Length - baseIndex]);
+        foreach (var item in _group.Clips)
         {
-            while (p.Tracks.Length < baseIndex + _group.Layouts.Length)
-                p = ProjectEdits.AddTrack(p, _group.Layouts[p.Tracks.Length - baseIndex]);
-            foreach (var item in _group.Clips)
+            var asset = assets[item.Item.Asset.Id];
+            var clip = item.Item.Clip with
             {
-                var asset = assets[item.Item.Asset.Id];
-                var clip = item.Item.Clip with
-                {
-                    Id = Guid.NewGuid(),
-                    AssetId = asset.Id,
-                    Start = checked(Math.Max(0, frame) + (item.Item.Clip.Start - _group.Origin))
-                };
-                inserted.Add(clip.Id);
-                p = ProjectEdits.InsertClip(p, asset, clip, p.Tracks[baseIndex + item.TrackOffset].Id);
-            }
-            return p;
-        }, addedMedia: additions.Count == 0 ? null : additions);
-        return inserted;
+                Id = Guid.NewGuid(),
+                AssetId = asset.Id,
+                Start = checked(Math.Max(0, frame) + (item.Item.Clip.Start - _group.Origin))
+            };
+            inserted.Add(clip.Id);
+            p = ProjectEdits.InsertClip(p, asset, clip, p.Tracks[baseIndex + item.TrackOffset].Id);
+        }
+        return new(p, additions.Count == 0 ? null : additions, inserted);
     }
+
+    internal sealed record MetadataEdit(AudioProject Next, IReadOnlyDictionary<Guid, AudioBuffer>? Added, IReadOnlyList<Guid> Inserted);
 }

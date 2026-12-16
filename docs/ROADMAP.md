@@ -17,6 +17,7 @@
 | Effects automatically applied while recording | Not implemented; raw capture preserved |
 | Save/open projects | Versioned JSON and portable sibling media folder |
 | Multiple formats/rates | WAV/MP3/FLAC through MiniAudio; AAC/M4A/OGG through FFmpeg; normalized to project rate |
+| Disk-backed media | Hybrid RAM/disk PCM without a fixed import duration limit, playback read-ahead, viewport waveform refinement, bounded plugin bakes and capture writer |
 | Editable project sample rate | Edit-menu typed/preset 8–192 kHz conversion from original media; time-preserving, undoable |
 | Multiple output codecs | Project mixdown and right-click individual clip export with clip/track processing; WAV PCM16, MP3, AAC/ADTS, OGG/Vorbis, FLAC |
 | Avalonia / C# / four layers | Implemented |
@@ -27,9 +28,9 @@
 
 1. **Recording reliability and larger projects**
    - [Disk-backed audio streaming implementation plan](DISK_STREAMING_PLAN.md)
-   - Bounded capture queue/background encoder, buffer/latency settings, dropout reporting.
-   - Peak-cache persistence, disk-backed source streaming, visible-range timeline
-     rendering, cancellation/progress, and session CPU/memory budgets.
+   - Sustained capture/playback and cross-platform validation, device latency
+     settings and dropout recovery.
+   - Peak-cache persistence, I/O prioritization and session CPU/memory diagnostics.
    - Autosave/recovery, relinking, media cache management, project rename UI.
 2. **Editing ergonomics**
    - Range selections, fades/crossfades, ripple options, duplicate, accessibility,
@@ -43,7 +44,7 @@
    - Dry/wet recording policy, effects monitoring, overdub transport, latency calibration.
 5. **Plugins and formats**
     - Live native processing with bounded retirement/reset, automation, and crash
-      recovery/isolation; asynchronous disk-backed plugin preparation and progress.
+       recovery/isolation; finer-grained plugin progress and macOS worker validation.
     - Wider plugin/editor/platform acceptance, sidechains, MIDI/instruments, and
       optional architecture bridges.
    - Codec quality/bitrate controls and per-platform codec acceptance; complete

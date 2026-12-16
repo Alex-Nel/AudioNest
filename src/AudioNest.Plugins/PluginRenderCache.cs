@@ -9,28 +9,88 @@ namespace AudioNest.Plugins;
 /// <summary>
 /// Bakes only chains containing plugins, preserving source media/domain records.
 /// Latency is removed per plugin before mixing. Native lifetimes end here.
-/// Playback, seek, live graph replacement, and export use ordinary managed buffers.
+/// Playback, seek, live graph replacement and export use immutable RAM or disk sources.
 /// </summary>
 public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegistry? registry = null) : IPluginPlanBuilder
 {
     private string? _availability;
+    private AudioStorage _storage = new();
+    private IDisposable? _lease;
+    private SemaphoreSlim _jobs = new(1);
     private sealed record Cached(object Description, int Rate, bool Mono, long Duration, AudioBuffer[] Sources, Guid Asset, AudioBuffer Buffer);
     // Indexes are immutable after publication. Each staged plan replaces its own
     // index, so an export or failed preparation cannot evict playback's bakes.
     private IReadOnlyDictionary<Guid, Cached> _cache = ImmutableDictionary<Guid, Cached>.Empty;
 
-    public IPluginPlanBuilder Fork() => new PluginRenderCache(renderer, registry)
+    public IPluginPlanBuilder Fork(AudioStorage storage) => new PluginRenderCache(renderer, registry)
     {
         _availability = _availability,
-        _cache = _cache
+        _cache = _cache,
+        _storage = storage,
+        _lease = AudioBuffer.Retain(_cache.Values.Select(c => c.Buffer)),
+        _jobs = _jobs
     };
 
     /// <summary>Invalidate prepared audio when plugin availability or registry state changes.</summary>
-    public void Clear() => _cache = ImmutableDictionary<Guid, Cached>.Empty;
+    public void Clear()
+    {
+        _cache = ImmutableDictionary<Guid, Cached>.Empty;
+        _lease?.Dispose();
+        _lease = null;
+    }
 
-    /// <summary>Bake plugin-containing chains into managed buffers before building a playback graph.</summary>
+    public void Dispose() => Clear();
+
+    // Keep the complete native instance lifetime on a single thread. On macOS
+    // retain main-thread hosting until vendor main-thread requirements are verified.
+    public async Task<RenderPlan> PrepareAsync(AudioProject project, Func<Guid, AudioBuffer> getBuffer,
+        RenderPlan? previous, CancellationToken cancellationToken)
+    {
+        var revision = registry?.Revision;
+        await _jobs.WaitAsync(cancellationToken).ConfigureAwait(OperatingSystem.IsMacOS());
+        try
+        {
+            if (OperatingSystem.IsMacOS()) return PrepareCore(project, getBuffer, previous, cancellationToken);
+            var completion = new TaskCompletionSource<RenderPlan>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thread = new Thread(() =>
+            {
+                try { completion.SetResult(PrepareCore(project, getBuffer, previous, cancellationToken)); }
+                catch (OperationCanceledException e) { completion.SetCanceled(e.CancellationToken); }
+                catch (Exception e) { completion.SetException(e); }
+            })
+            { IsBackground = true, Name = "AudioNest plugin bake" };
+            if (OperatingSystem.IsWindows()) thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            // Release the gate independently of the UI thread: it may be
+            // committing a short synchronous edit after cancelling a preview.
+            var plan = await completion.Task.ConfigureAwait(false);
+            if (revision == registry?.Revision && !cancellationToken.IsCancellationRequested) return plan;
+            plan.Dispose();
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("The plugin catalog changed during preparation. Please retry.");
+        }
+        finally { _jobs.Release(); }
+    }
+
+    /// <summary>Bake plugin chains into private media before building a playback graph.</summary>
     public RenderPlan Prepare(AudioProject project, Func<Guid, AudioBuffer> getBuffer, RenderPlan? previous = null,
         CancellationToken cancellationToken = default)
+    {
+        _jobs.Wait(cancellationToken);
+        try { return PrepareCore(project, getBuffer, previous, cancellationToken); }
+        finally { _jobs.Release(); }
+    }
+
+    private RenderPlan PrepareCore(AudioProject project, Func<Guid, AudioBuffer> getBuffer, RenderPlan? previous,
+        CancellationToken cancellationToken)
+    {
+        var created = new List<AudioBuffer>();
+        try { return Build(project, getBuffer, previous, cancellationToken, created); }
+        finally { foreach (var buffer in created) buffer.Dispose(); }
+    }
+
+    private RenderPlan Build(AudioProject project, Func<Guid, AudioBuffer> getBuffer, RenderPlan? previous,
+        CancellationToken cancellationToken, List<AudioBuffer> created)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (registry is not null)
@@ -52,14 +112,17 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         static bool HasPlugins(ImmutableArray<EffectSpec> chain) => EffectPackages.Active(chain).Any(e => e.Kind == EffectKind.Plugin);
 
         // Reuse unchanged audio or stage a replacement without changing the working cache yet.
-        Cached PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Func<float[]> render)
+        Cached PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Action<AudioSpool> render)
         {
             // Layout/rate/source identity all affect audio, even when effect settings are unchanged.
             if (!_cache.TryGetValue(id, out var cached) || !Equals(cached.Description, description) ||
                 cached.Rate != project.SampleRate || cached.Mono != mono || cached.Duration != duration ||
                 !cached.Sources.AsSpan().SequenceEqual(sources))
             {
-                var audio = new AudioBuffer(new DecodedAudio(format, render()), cancellationToken);
+                using var spool = _storage.Create(format, duration);
+                render(spool);
+                var audio = spool.Complete(cancellationToken);
+                created.Add(audio);
                 cached = new(description, project.SampleRate, mono, duration, sources, Guid.NewGuid(), audio);
             }
 
@@ -86,19 +149,20 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                 var source = getBuffer(clip.AssetId);
                 if (source.Format != format) throw new InvalidDataException("Plugin source format differs from project.");
 
-                var cached = PrepareBuffer(clip.Id, clip, mono, clip.Length, [source], () =>
+                var cached = PrepareBuffer(clip.Id, clip, mono, clip.Length, [source], spool =>
                 {
                     // Clip gain and mono folding precede its effect chain; pan stays in the live mixer.
-                    var samples = Allocate(clip.Length);
+                    var samples = new float[AudioBlock.Frames * 2];
                     var reader = source.Source.Offline;
                     for (long at = 0; at < clip.Length; at += AudioBlock.Frames)
                     {
-                        var block = samples.AsSpan((int)at * 2, (int)Math.Min(AudioBlock.Frames, clip.Length - at) * 2);
+                        var block = samples.AsSpan(0, (int)Math.Min(AudioBlock.Frames, clip.Length - at) * 2);
                         reader.Read(clip.SourceOffset + at, block, cancellationToken);
                         AudioBlock.ApplyClipInput(block, mono, clip.Volume);
+                        spool.Append(block);
                     }
 
-                    return Process(samples, clip.Effects, format, cancellationToken);
+                    Process(spool, clip.Effects, format, cancellationToken);
                 });
 
                 // The baked source already includes clip effects and gain, so remove
@@ -119,7 +183,8 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
 
             if (HasPlugins(track.Effects) && project.Duration > 0)
             {
-                var cached = PrepareBuffer(track.Id, track, mono, project.Duration, prepared.Clips.Select(c => Resolve(c.AssetId)).ToArray(), () =>
+                var duration = project.Duration;
+                var cached = PrepareBuffer(track.Id, track, mono, duration, prepared.Clips.Select(c => Resolve(c.AssetId)).ToArray(), spool =>
                 {
                     // Raw track mix: final output ceiling belongs after all track processing.
                     var sourceProject = project with
@@ -128,12 +193,16 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                         Tracks = [prepared with { Muted = false, Solo = false, Pan = 0, Effects = [] }]
                     };
 
-                    var sourcePlan = new RenderPlan(sourceProject, Resolve, limitOutput: false, preparedClips: preparedClips,
+                    using var sourcePlan = new RenderPlan(sourceProject, Resolve, limitOutput: false, preparedClips: preparedClips,
                         centerMonoOutput: false, cancellationToken: cancellationToken);
-                    var samples = Allocate(project.Duration);
-                    sourcePlan.Render(0, samples, cancellationToken);
-
-                    return Process(samples, track.Effects, format, cancellationToken);
+                    var scratch = new float[AudioBlock.Frames * 2];
+                    for (long at = 0; at < duration; at += AudioBlock.Frames)
+                    {
+                        var block = scratch.AsSpan(0, (int)Math.Min(AudioBlock.Frames, duration - at) * 2);
+                        sourcePlan.Render(at, block, cancellationToken);
+                        spool.Append(block);
+                    }
+                    Process(spool, track.Effects, format, cancellationToken);
                 });
 
                 // Replace the baked track mix with one synthetic full-duration clip.
@@ -154,16 +223,23 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
 
         // Publish the cache only after the entire graph succeeds; failed native
         // preparation must not retain partial buffers or evict the working ones.
-        cancellationToken.ThrowIfCancellationRequested();
-        _cache = staged;
-        return plan;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var next = AudioBuffer.Retain(buffers.Values);
+            _lease?.Dispose();
+            _lease = next;
+            _cache = staged;
+            return plan;
+        }
+        catch { plan.Dispose(); throw; }
     }
 
     /// <summary>Process active built-in and native effects in their original serial order.</summary>
-    private float[] Process(float[] samples, ImmutableArray<EffectSpec> chain, PcmFormat format, CancellationToken cancellationToken)
+    private void Process(AudioSpool spool, ImmutableArray<EffectSpec> chain, PcmFormat format, CancellationToken cancellationToken)
     {
         // Preserve serial order across built-in/native boundaries, including normalizer input scans.
-        var audio = new PluginAudioStream(samples, format.SampleRate, cancellationToken);
+        var audio = new SpoolAudioStream(spool, format.SampleRate, cancellationToken);
         foreach (var spec in EffectPackages.Active(chain))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -178,10 +254,10 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
             var effect = BuiltInEffectFactory.Shared.Create(spec, format);
             if (effect is IPeakNormalizer normalizer)
             {
-                // This array contains the actual output of every preceding effect,
+                // The working store contains the actual output of every preceding effect,
                 // including plugins, so normalization measures the correct input.
                 double peak = 0;
-                audio.Transform(block => peak = AudioBlock.Peak(block, peak));
+                audio.Scan(block => peak = AudioBlock.Peak(block, peak));
                 normalizer.SetInputPeak(peak);
             }
 
@@ -192,14 +268,5 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                     if (!float.IsFinite(sample)) throw new InvalidDataException("Effect chain produced non-finite audio.");
             });
         }
-
-        return samples;
-    }
-
-    /// <summary>Allocate stereo preparation storage only when its sample count fits a managed array.</summary>
-    private static float[] Allocate(long frames)
-    {
-        if (frames > Array.MaxLength / 2) throw new InvalidDataException("This plugin chain is too long to prepare in memory.");
-        return new float[checked((int)frames * 2)];
     }
 }

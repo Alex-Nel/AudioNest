@@ -18,6 +18,32 @@ plugins preserve playback's prepared audio. `CodecTests` compares
 sequential decoder frames with the RAM import path and checks file release.
 Run `Category=AudioAllocation` separately with `Allocation.runsettings`.
 
+## Disk streaming
+
+`StreamingTests` forces spill with small byte budgets. It compares RAM and
+disk through playback and offline DSP, exercises delayed/failing page reads
+and superseded seeks, and checks leases, cancellation, history, editor state,
+and recording limits. Desktop imports cover 599/600/601 seconds. A generated
+601-second WAV exercises desktop import, undo/redo, save, reopen and tail export.
+`CodecTests` compares all five round trips with sequential disk ingestion.
+The native smoke compares asynchronous VST2/VST3 disk bakes with the RAM renderer.
+
+Windows x64 development probe (i7-8700, Samsung 870 QVO SATA SSD): generated
+48 kHz float stereo, eight offset voices sharing a source, 30 seeks, then
+1,200 paced 256-frame fake-device callbacks per duration. Managed data is
+live heap after collection; build time includes PCM and peaks, not decoding.
+
+| Source | Cache bytes | Build | Managed | Working set | Seek p95 | Callback p99 |
+|---|---:|---:|---:|---:|---:|---:|
+| 10 min | 232,319,616 | 0.44 s | 5.32 MiB | 39.6 MiB | 16.1 ms | 0.066 ms |
+| 1 hour | 1,393,919,904 | 2.25 s | 5.32 MiB | 43.1 MiB | 16.7 ms | 0.064 ms |
+| 4 hours | 5,575,679,376 | 79.41 s | 5.39 MiB | 45.4 MiB | 17.8 ms | 0.124 ms |
+
+No misses were observed in these short runs. They predate the seek-worker
+reuse optimization. Repeat on physical devices for 30 minutes under export
+load, then run multi-hour playback, sustained capture, disk-full recovery,
+and the remaining [platform matrix](DISK_STREAMING_PLAN.md#verification-and-acceptance).
+
 ## Track channel layout
 
 `TrackLayoutTests` checks pointer/keyboard selection, exclusive checked state,
@@ -546,8 +572,8 @@ Use disposable test material first:
   meter decay, clipping-range peaks, stopping, and restarting.
 - Deny microphone permission or unplug an input device and check error handling.
   Capture-device disconnect/dropout recovery is not yet implemented.
-- Keep takes below ten minutes (the import cap). If a longer recording fails
-  import, its original WAV remains in the local working-media directory.
+- Record past ten minutes, stop, and verify that the entire take imports as one
+  undoable clip. If import fails, verify the WAV remains in the working-media directory.
 - Save, move both project and `.media` folder, remove the original import source,
   reopen, and export. Verify Save As does not alter the old project.
 - Close a clean project; close a dirty one and test both discard and keep editing.

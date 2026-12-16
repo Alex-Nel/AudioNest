@@ -53,6 +53,7 @@ public sealed class JsonProjectStore : IProjectStore
                         target.Flush(true);
                     }
 
+                    cancellationToken.ThrowIfCancellationRequested();
                     File.Move(copying, destination, false);
                 }
                 finally { if (File.Exists(copying)) File.Delete(copying); }
@@ -78,6 +79,7 @@ public sealed class JsonProjectStore : IProjectStore
                 stream.Flush(true);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temp, path, true);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

@@ -102,6 +102,8 @@ public partial class MainWindow
                 if (_vm.IsRecording) await _vm.StopAsync();
                 if (await ConfirmDiscardAsync())
                 {
+                    await _vm.CancelPreviewsAsync();
+                    if (_vm.IsBusy || _vm.IsRecording) return;
                     _allowClose = true;
                     Close();
                 }

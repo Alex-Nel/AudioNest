@@ -123,7 +123,7 @@ public sealed partial class TimelineControl : Control
                     var waveform = WaveformBounds(rect);
 
                     // Waveforms use cached source extrema, not the post-effect output.
-                    var firstPixel = Math.Max(0, (int)(visible.Left - rect.X));
+                    var firstPixel = Math.Max(0, Math.Floor(visible.Left - rect.X));
                     var lastPixel = Math.Min(rect.Width, visible.Right - rect.X);
                     using (context.PushClip(waveform))
                     {
@@ -216,7 +216,7 @@ public sealed partial class TimelineControl : Control
 
             using (context.PushClip(waveform))
             {
-                for (var pixel = Math.Max(0, (int)(visible.Left - rect.Left)); pixel < Math.Min(rect.Width, visible.Right - rect.Left); pixel += 2)
+                for (var pixel = Math.Max(0, Math.Floor(visible.Left - rect.Left)); pixel < Math.Min(rect.Width, visible.Right - rect.Left); pixel += 2)
                 {
                     var from = (int)(pixel / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak);
                     var to = (int)((pixel + 2) / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak) + 1;

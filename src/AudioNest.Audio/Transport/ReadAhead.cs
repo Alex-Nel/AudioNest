@@ -1,0 +1,213 @@
+namespace AudioNest.Audio;
+
+internal readonly record struct PageKey(IAudioSource Source, long Number);
+
+// A reader belongs to one compiled voice. The callback binds all voices to
+// one protected snapshot before reserving any source range.
+internal sealed class PageReader(IAudioSource source) : IRealtimeAudioReader
+{
+    internal const int Frames = 8192;
+    internal Dictionary<PageKey, float[]>? Pages { get; set; }
+
+    public bool TryReserve(long startFrame, int frames)
+    {
+        if (Pages is not { } pages) return false;
+        var last = (startFrame + frames - 1) / Frames;
+        for (var page = startFrame / Frames; page <= last; page++)
+            if (!pages.ContainsKey(new(source, page))) return false;
+        return true;
+    }
+
+    public void Release(long startFrame, int frames) { } // Protected until the entire callback returns.
+
+    public bool TryRead(long startFrame, Span<float> destination)
+    {
+        if (Pages is not { } pages) return false;
+        while (!destination.IsEmpty)
+        {
+            if (!pages.TryGetValue(new(source, startFrame / Frames), out var page)) return false;
+            var offset = (int)(startFrame % Frames) * 2;
+            var count = Math.Min(destination.Length, page.Length - offset);
+            page.AsSpan(offset, count).CopyTo(destination);
+            startFrame += count / 2;
+            destination = destination[count..];
+        }
+        return true;
+    }
+}
+
+/// <summary>One producer per playing transport. Up to three 32 MiB windows:
+/// building, published and in-flight. Unchanged pages are shared across windows.</summary>
+internal sealed class ReadAhead : IDisposable
+{
+    private const int MaxPages = 512;
+    private sealed record Window(RenderPlan Plan, long Start, long End, Dictionary<PageKey, float[]> Pages);
+    private readonly Func<RenderPlan?> _plan;
+    private readonly Func<long> _position;
+    private readonly ManualResetEventSlim _stop = new();
+    private readonly Thread _worker;
+    private readonly List<float[]> _pool = [];
+    private Window? _ready;
+    private Window? _reading;
+    private int _minimum = PageReader.Frames;
+    private sealed class Request
+    {
+        public readonly TaskCompletionSource Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public volatile Exception? Error;
+    }
+
+    private Request _request = new();
+    public Exception? Error => Volatile.Read(ref _request).Error;
+    public Task Primed => Volatile.Read(ref _request).Ready.Task;
+
+    // Device stopped, new position already installed. The one producer can
+    // finish a pending OS read without making the UI wait for it on every seek.
+    public void Reprime() => Interlocked.Exchange(ref _request, new()).Ready.TrySetResult();
+
+    public ReadAhead(Func<RenderPlan?> plan, Func<long> position)
+    {
+        _plan = plan;
+        _position = position;
+        _worker = new Thread(Run) { IsBackground = true, Name = "AudioNest read-ahead" };
+        _worker.Start();
+    }
+
+    // Single callback consumer: publish a hazard pointer, then revalidate.
+    // Never retry in the callback. A concurrent publication can defer one block.
+    public RenderPlan? Enter(long position, int frames)
+    {
+        if (frames > Volatile.Read(ref _minimum)) Volatile.Write(ref _minimum, frames);
+        var window = Volatile.Read(ref _ready);
+        if (window is null) return null;
+        Interlocked.Exchange(ref _reading, window);
+        if (!ReferenceEquals(window, Volatile.Read(ref _ready)) ||
+            position < window.Start || position >= window.End ||
+            window.End - position < Math.Min(frames, window.Plan.Duration - position))
+        {
+            Exit();
+            return null;
+        }
+        foreach (var voice in window.Plan.DiskVoices) ((PageReader)voice.Realtime).Pages = window.Pages;
+        return window.Plan;
+    }
+
+    public void Exit()
+    {
+        if (_reading is { } window)
+            foreach (var voice in window.Plan.DiskVoices) ((PageReader)voice.Realtime).Pages = null;
+        Volatile.Write(ref _reading, null);
+    }
+
+    private void Run()
+    {
+        while (!_stop.IsSet)
+        {
+            var request = Volatile.Read(ref _request);
+            if (request.Error is not null) { _stop.Wait(8); continue; }
+            var plan = _plan();
+            if (plan is null || plan.DiskVoices.Length == 0 || _position() >= plan.Duration)
+            {
+                if (_ready is not null) Interlocked.Exchange(ref _ready, null);
+                request.Ready.TrySetResult();
+                _stop.Wait(8);
+                continue;
+            }
+            try
+            {
+                var start = _position();
+                var current = _ready;
+                var minimum = Volatile.Read(ref _minimum);
+                if (current?.Plan == plan && start >= current.Start &&
+                    (current.End == plan.Duration || current.End - start >= Math.Max(minimum, (current.End - current.Start) / 2)))
+                {
+                    request.Ready.TrySetResult();
+                    _stop.Wait(3);
+                    continue;
+                }
+                var next = Fill(plan, start, minimum, current, request);
+                if (next is not null && plan == _plan() && request == Volatile.Read(ref _request))
+                {
+                    Interlocked.Exchange(ref _ready, next);
+                    request.Ready.TrySetResult();
+                }
+            }
+            catch (Exception error)
+            {
+                if (plan != _plan() || _stop.IsSet) continue;
+                request.Error = error;
+                request.Ready.TrySetResult();
+            }
+        }
+    }
+
+    private Window? Fill(RenderPlan plan, long start, int minimum, Window? current, Request request)
+    {
+        using var media = plan.RetainMedia();
+        var requested = new HashSet<PageKey>();
+        var ordered = new List<PageKey>();
+        var end = start;
+        var goal = start + Math.Min(plan.Duration - start, Math.Max(plan.Format.SampleRate, minimum));
+        // Breadth first: cover every voice for the nearest slice before extending.
+        while (end < goal)
+        {
+            var next = end + Math.Min(goal - end, end == start ? minimum : PageReader.Frames);
+            var previous = ordered.Count;
+            foreach (var voice in plan.DiskVoices)
+            {
+                var clip = voice.Clip;
+                var from = Math.Max(end, clip.Start);
+                var to = Math.Min(next, clip.End);
+                if (to <= from) continue;
+                var source = voice.Source;
+                var last = (clip.SourceOffset + (to - clip.Start) - 1) / PageReader.Frames;
+                for (var p = (clip.SourceOffset + (from - clip.Start)) / PageReader.Frames; p <= last; p++)
+                {
+                    var key = new PageKey(source, p);
+                    if (requested.Add(key)) ordered.Add(key);
+                    if (ordered.Count > MaxPages) break;
+                }
+                if (ordered.Count > MaxPages) break;
+            }
+            if (ordered.Count > MaxPages)
+            {
+                if (previous == 0) throw new InvalidOperationException("Too many simultaneous disk sources. Mute or mix down tracks.");
+                ordered.RemoveRange(previous, ordered.Count - previous);
+                break;
+            }
+            end = next;
+        }
+
+        // No reader can newly acquire an older window after the ready exchange.
+        // The current window and the one already held are the only possible readers.
+        var protectedPages = new HashSet<float[]>();
+        if (current is not null) protectedPages.UnionWith(current.Pages.Values);
+        if (Volatile.Read(ref _reading) is { } pinned) protectedPages.UnionWith(pinned.Pages.Values);
+        var pages = new Dictionary<PageKey, float[]>(ordered.Count);
+        var index = 0;
+        foreach (var key in ordered)
+        {
+            if (_stop.IsSet || _plan() != plan || request != Volatile.Read(ref _request)) return null;
+            if (current is not null && current.Pages.TryGetValue(key, out var reused))
+            {
+                pages.Add(key, reused);
+                continue;
+            }
+            while (index < _pool.Count && protectedPages.Contains(_pool[index])) index++;
+            if (index == _pool.Count) _pool.Add(new float[PageReader.Frames * 2]);
+            var buffer = _pool[index++];
+            var frame = key.Number * PageReader.Frames;
+            var frames = (int)Math.Min(PageReader.Frames, key.Source.FrameCount - frame);
+            key.Source.Offline.Read(frame, buffer.AsSpan(0, frames * 2));
+            pages.Add(key, buffer);
+        }
+        return new(plan, start, end, pages);
+    }
+
+    public void Dispose()
+    {
+        _stop.Set();
+        _request.Ready.TrySetResult();
+        _worker.Join();
+        _stop.Dispose();
+    }
+}

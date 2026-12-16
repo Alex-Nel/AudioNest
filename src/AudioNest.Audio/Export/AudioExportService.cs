@@ -17,7 +17,7 @@ internal sealed class AudioExportService(IAudioEncoderFactory encoders, Func<Aud
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Resolve shared media on the control thread, then render an independent graph on a worker.
-        var plan = await prepare(project, cancellationToken);
+        using var plan = await prepare(project, cancellationToken);
         await Task.Run(() => AudioExporter.Export(plan, path, format, encoders, cancellationToken, progress), cancellationToken);
     }
 }

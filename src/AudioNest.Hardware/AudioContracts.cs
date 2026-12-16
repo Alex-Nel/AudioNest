@@ -38,6 +38,8 @@ public interface IAudioRecording : IDisposable
 {
     AudioPeakMeter InputMeter { get; }
     RecordingPreview Preview { get; }
+    bool ShouldStop => false;
+    long FrameLimit => long.MaxValue;
     // Finalizes the output file and releases the input device.
     /// <summary>Finish recording and close its media file.</summary>
     void Stop();

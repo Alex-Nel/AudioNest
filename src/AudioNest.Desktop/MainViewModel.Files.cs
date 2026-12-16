@@ -14,7 +14,18 @@ public sealed partial class MainViewModel
     private void RestoreHistory(bool redo)
     {
         if (!CanEdit) return;
-        try { _audioSession.RestoreHistory(redo); }
+        try
+        {
+            _preview?.Cancel();
+            var target = redo ? _session.RedoProject : _session.UndoProject;
+            if (target is not null && _audioSession.NeedsWorker(target))
+                _ = RunAsync(async token =>
+                {
+                    await _audioSession.RestoreHistoryAsync(redo, token);
+                    _status = redo ? "Redo" : "Undo";
+                });
+            else _audioSession.RestoreHistory(redo);
+        }
         catch (Exception ex) { ReportError(ex); }
     }
 
@@ -22,11 +33,11 @@ public sealed partial class MainViewModel
     public async Task ChangeSampleRateAsync(int rate)
     {
         if (!CanEdit || rate == Project.SampleRate) return;
-        await RunAsync(async () =>
+        await RunAsync(async token =>
         {
             _outputPeak = 0;
             _progress = new("Converting media");
-            await _audioSession.ChangeSampleRateAsync(rate, progress: _progress);
+            await _audioSession.ChangeSampleRateAsync(rate, token, _progress);
             _status = $"Project sample rate changed to {rate:N0} Hz. Playback is paused.";
         });
     }
@@ -35,13 +46,24 @@ public sealed partial class MainViewModel
     public async Task ImportAsync(string path)
     {
         if (!CanEdit) return;
-        await RunAsync(async () =>
+        await RunAsync(async token =>
         {
             _engine.Transport.Pause();
             Directory.CreateDirectory(_workspace);
             var owned = Path.Combine(_workspace, $"{Guid.NewGuid():N}{Path.GetExtension(path)}");
-            await Task.Run(() => File.Copy(path, owned));
-            await _audioSession.ImportAsync(owned, SelectedTrackId, Position, Path.GetFileNameWithoutExtension(path));
+            try
+            {
+                await using (var input = File.OpenRead(path))
+                await using (var output = new FileStream(owned, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+                    await input.CopyToAsync(output, token);
+                _progress = new("Importing");
+                await _audioSession.ImportAsync(owned, SelectedTrackId, Position, Path.GetFileNameWithoutExtension(path), token, _progress);
+            }
+            catch
+            {
+                if (!Project.Assets.Any(a => a.Path == owned)) File.Delete(owned);
+                throw;
+            }
             _status = "Audio imported. Your source file is unchanged.";
         });
     }
@@ -52,6 +74,7 @@ public sealed partial class MainViewModel
         if (!CanEdit) return;
         try
         {
+            _preview?.Cancel();
             _audioSession.New();
             Inspector.Reset();
             _projectPath = null;
@@ -65,16 +88,16 @@ public sealed partial class MainViewModel
     public async Task OpenAsync(string path)
     {
         if (!CanEdit) return;
-        await RunAsync(async () =>
+        await RunAsync(async token =>
         {
             _engine.Transport.Pause();
-            var project = await _store.LoadAsync(path);
+            var project = await _store.LoadAsync(path, token);
             _progress = new("Loading media");
             await _audioSession.OpenAsync(project, () =>
             {
                 Inspector.Reset();
                 _projectPath = path;
-            }, progress: _progress);
+            }, token, _progress);
             _status = "Project opened.";
         });
     }
@@ -85,9 +108,9 @@ public sealed partial class MainViewModel
         if (!CanEdit) return;
         path ??= _projectPath;
         if (path is null) return;
-        await RunAsync(async () =>
+        await RunAsync(async token =>
         {
-            await _store.SaveAsync(Project, path);
+            await _store.SaveAsync(Project, path, token);
             _projectPath = path;
             _session.MarkSaved();
             _status = "Project and media saved.";
@@ -116,10 +139,10 @@ public sealed partial class MainViewModel
     private async Task ExportProjectAsync(AudioProject project, string path, AudioFileFormat fileFormat)
     {
         if (!CanEdit) return;
-        await RunAsync(async () =>
+        await RunAsync(async token =>
         {
             _progress = new("Exporting");
-            await _engine.Export.ExportAsync(project, path, fileFormat, progress: _progress);
+            await _engine.Export.ExportAsync(project, path, fileFormat, token, _progress);
             _status = $"{AudioFileType.For(fileFormat).Name} exported.";
         });
     }

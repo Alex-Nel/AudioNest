@@ -1,15 +1,30 @@
 using System.ComponentModel;
 using AudioNest.Audio;
+using AudioNest.Domain;
 
 namespace AudioNest.Desktop;
 
 // UI polling observes transport time; only the audio callback advances playback.
 public sealed partial class MainViewModel
 {
+    private int _waveformRevision;
+    private Exception? _lastReadError;
     /// <summary>Poll transport and recording previews for lightweight UI updates and meter decay.</summary>
     public void Tick()
     {
-        var waiting = _engine.Transport.State.WaitingForAudio;
+        var revision = _engine.Waveforms.WaveformRevision;
+        if (_waveformRevision != revision)
+        {
+            _waveformRevision = revision;
+            TimelineChanged?.Invoke();
+        }
+        var transport = _engine.Transport.State;
+        if (transport.ReadError != _lastReadError)
+        {
+            _lastReadError = transport.ReadError;
+            if (_lastReadError is not null) ReportError(_lastReadError);
+        }
+        var waiting = transport.WaitingForAudio;
         if (waiting != _waitingForAudio || _progress is not null)
         {
             _waitingForAudio = waiting;
@@ -21,6 +36,17 @@ public sealed partial class MainViewModel
         if (IsRecording)
         {
             LiveRecording = _engine.Recording.Snapshot();
+            if (!IsBusy && _engine.Recording.ShouldStop) _ = StopAsync();
+            else if (!IsBusy && LiveRecording is { } capture)
+            {
+                var remaining = (_engine.Recording.FrameLimit - capture.Frames) / capture.SampleRate;
+                if (remaining <= 60 || capture.PreviewGap)
+                {
+                    _status = remaining <= 60 ? $"WAV size limit: recording will stop in {remaining} s."
+                        : "Recording continues. Preview fell behind; the waveform will be rebuilt on stop.";
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBarText)));
+                }
+            }
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TimelineWidth)));
             TimelineChanged?.Invoke();
         }
@@ -93,17 +119,27 @@ public sealed partial class MainViewModel
             return;
         }
 
-        await RunAsync(async () =>
+        await RunAsync(async token =>
         {
+            var path = _engine.Recording.State.Take?.Path;
+            var automatic = _engine.Recording.ShouldStop;
             RecordingTake take;
             try { take = await _engine.Recording.StopAsync(); }
+            catch (Exception error) { throw new IOException($"{error.Message} Check the take at {path}", error); }
             finally
             {
                 _inputPeak = 0;
                 LiveRecording = null;
             }
-            await _audioSession.ImportAsync(take.Path, take.TrackId, take.Start, Path.GetFileNameWithoutExtension(take.Path));
-            _status = "Recording added. The original take is preserved.";
+            _progress = new("Importing take");
+            try
+            {
+                await _audioSession.ImportAsync(take.Path, take.TrackId, take.Start, Path.GetFileNameWithoutExtension(take.Path),
+                    token, _progress);
+            }
+            catch (Exception error) { throw new IOException($"{error.Message} Original take: {take.Path}", error); }
+            _status = automatic ? "WAV size limit reached. Recording finalized and added."
+                : "Recording added. The original take is preserved.";
         });
     }
 
@@ -113,11 +149,12 @@ public sealed partial class MainViewModel
         if (!CanEdit) return;
         try
         {
+            _preview?.Cancel();
             _outputPeak = _inputPeak = 0;
-            if (SelectedTrackId is null) AddTrack();
+            if (SelectedTrackId is null) { AddTrack(TrackChannelLayout.Stereo, Record); return; }
             var devices = AudioDevices.Current;
             var format = Format with { Channels = devices.MonoInput ? 1 : 2 };
-            _engine.Recording.Start(_workspace, SelectedTrackId!.Value, format, devices.Input?.Id);
+            _engine.Recording.Start(_workspace, SelectedTrackId.Value, format, devices.Input?.Id);
             LiveRecording = _engine.Recording.Snapshot();
             _status = "Recording microphone. Press Stop to finish. Live monitoring is off.";
             Notify();

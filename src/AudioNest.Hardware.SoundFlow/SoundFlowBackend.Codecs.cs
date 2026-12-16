@@ -37,6 +37,7 @@ public sealed partial class SoundFlowBackend
     private sealed class FileDecoder(FileStream stream, ISoundDecoder decoder) : IAudioFileDecoder
     {
         public PcmFormat Format { get; } = new(decoder.SampleRate, decoder.Channels);
+        private float? _carry;
 
         public int Read(Span<float> destination, CancellationToken cancellationToken = default)
         {
@@ -44,8 +45,22 @@ public sealed partial class SoundFlowBackend
             if (destination.IsEmpty || destination.Length % Format.Channels != 0)
                 throw new ArgumentException("Provide a nonempty buffer of complete frames.", nameof(destination));
             var count = decoder.Decode(destination);
-            if (count < 0 || count > destination.Length || count % Format.Channels != 0)
+            if (count < 0 || count > destination.Length)
                 throw new InvalidDataException("Decoder returned an invalid sample count.");
+            if (_carry is { } first)
+            {
+                // Keep native requests frame-aligned even after an odd short read.
+                if (count == 0) throw new InvalidDataException("Incomplete decoded stereo frame.");
+                _carry = count == destination.Length ? destination[--count] : null;
+                destination[..count].CopyTo(destination[1..]);
+                destination[0] = first;
+                count++;
+            }
+            if (count % Format.Channels != 0)
+            {
+                _carry = destination[--count];
+                if (count == 0) return Read(destination, cancellationToken);
+            }
             return count / Format.Channels;
         }
 
@@ -63,17 +78,20 @@ public sealed partial class SoundFlowBackend
         using var decoder = OpenDecoder(path, targetFormat);
         var source = decoder.Format;
 
-        // RAM decoding is deliberately bounded; cancellation is checked between decoder blocks.
+        // Bound each array in this convenience API, including the resampled
+        // intermediate before channel conversion. Streaming imports use OpenDecoder.
+        const int maxSamples = (1 << 30) / sizeof(float);
         var samples = new List<float>();
         var block = new float[8192 * source.Channels];
-        var limit = checked(source.SampleRate * source.Channels * MaximumAssetSeconds);
+        var maxTargetFrames = maxSamples / Math.Max(source.Channels, targetFormat.Channels);
 
         while (true)
         {
             var count = decoder.Read(block, cancellationToken) * source.Channels;
             if (count == 0) break;
-            if (samples.Count > limit - count)
-                throw new NotSupportedException("The MVP supports up to 10 minutes per imported audio file.");
+            var frames = (samples.Count + count) / source.Channels;
+            if (samples.Count > maxSamples - count || (long)frames * targetFormat.SampleRate / source.SampleRate > maxTargetFrames)
+                throw new NotSupportedException("Decoded audio exceeds the 1 GiB array budget. Use the sequential decoder.");
 
             samples.AddRange(block.AsSpan(0, count));
         }
