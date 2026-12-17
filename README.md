@@ -153,6 +153,11 @@ overlaps/earlier clips cannot influence dynamics or normalization. Effect tails
 stop at the clip's end. The usual export dialog defaults to MP3 and suggests the
 clip's name; whole-project export remains available from File → Export….
 
+**Loop** beside Snap (**Tools → Loop**) is on by default.
+Playback stops at the last clip and **Space** restarts from the beginning.
+Turn it off to keep playing through silence and pause or resume beyond the
+last clip. This does not extend the project or exported audio.
+
 You can pause playback with **Space** or use **Stop** during a save or export.
 The job continues independently; **Esc** cancels the job. Choose a separate
 export filename: AudioNest protects project audio, including sources retained

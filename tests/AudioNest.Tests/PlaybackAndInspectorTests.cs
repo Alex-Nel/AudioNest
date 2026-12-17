@@ -318,6 +318,47 @@ public sealed class PlaybackAndInspectorTests
     }
 
     [AvaloniaFact]
+    public async Task LoopToolbarAndToolsControlPlaybackWithoutEditingTheProject()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var vm = Create(backend, directory);
+        await vm.ImportAsync(TestProjects.WriteWave(directory.Path));
+        var project = vm.Project;
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal };
+        window.Show(); Layout();
+        var toggle = window.FindControl<Avalonia.Controls.Primitives.ToggleButton>("LoopButton")!;
+        var tools = window.FindControl<Menu>("EditorMenuBar")!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Tools"));
+        var item = tools.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Loop"));
+        Assert.True(toggle.IsChecked);
+        Assert.True(item.IsChecked);
+        vm.Play();
+        backend.Output!.Pull(32);
+        Assert.Equal(project.Duration, vm.Position);
+        Assert.False(vm.CanPause);
+        vm.Play();
+        Assert.Equal(0, vm.Position);
+        Click(window, toggle);
+        Assert.False(item.IsChecked);
+        backend.Output.Pull(32);
+        Assert.Equal(32, vm.Position);
+        vm.Pause();
+        vm.Play();
+        Assert.All(backend.Output.Pull(16), sample => Assert.Equal(0, sample));
+        Assert.Equal(48, vm.Position);
+        vm.Seek(96000);
+        backend.Output.Pull(16);
+        Assert.Equal(96016, vm.Position);
+        item.Command!.Execute(null);
+        Layout();
+        Assert.True(toggle.IsChecked);
+        backend.Output.Pull(16);
+        Assert.False(vm.CanPause);
+        Assert.Same(project, vm.Project);
+        Close(window, vm);
+    }
+
+    [AvaloniaFact]
     public async Task SpaceDownAndUpOnlyControlTransportWhenButtonsHaveFocus()
     {
         using var directory = new TempDirectory();

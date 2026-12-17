@@ -47,6 +47,9 @@
           </ToggleButton>
           <ToggleButton x:Name="SnapButton" Classes="editorControl toolbarText" Margin="10,2,4,2" Content="Snap" IsChecked="{Binding IsSnappingEnabled}"
                         ToolTip.Tip="Snap moving/resized clip edges across tracks · left Shift inverts · Alt bypasses" />
+          <ToggleButton x:Name="LoopButton" Classes="editorControl toolbarText" Content="Loop"
+                        IsChecked="{Binding StopAtProjectEnd}" a:AutomationProperties.Name="Loop"
+                        ToolTip.Tip="Loop: Stop at the last clip. Press Space to restart from the beginning. Turn off to keep playing through silence." />
           <Button x:Name="ZoomOutButton" Classes="editorControl" Margin="10,2,4,2" Click="ZoomOutClick" ToolTip.Tip="Zoom out around playhead" a:AutomationProperties.Name="Zoom out">
             <PathIcon Data="{StaticResource IconZoomOut}" />
           </Button>
