@@ -12,7 +12,7 @@ public abstract class SingleParameterEffectEditorViewModel : ClipEffectEditorVie
     protected abstract double Step { get; }
     protected virtual bool UsesDecibels => false;
     public double EditValue => UsesDecibels ? 20 * Math.Log10(Value) : Value;
-    public double EditMinimum => UsesDecibels ? 20 * Math.Log10(Minimum) : Minimum;
+    public virtual double EditMinimum => UsesDecibels ? 20 * Math.Log10(Minimum) : Minimum;
     public double EditMaximum => UsesDecibels ? 20 * Math.Log10(Maximum) : Maximum;
     public object EditRevision => Description;
 

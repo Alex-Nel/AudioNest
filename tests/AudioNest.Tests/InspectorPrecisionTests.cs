@@ -78,6 +78,47 @@ public sealed class InspectorPrecisionTests
     }
 
     [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GainSliderUsesDecibelsWithSeparateSilenceAndDoubleClickUnity(bool track)
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var vm = Create(backend, directory);
+        await Setup(vm, directory, track);
+        vm.AddEffect(EffectKind.Gain);
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal };
+        window.Show(); Layout();
+        var slider = window.GetVisualDescendants().OfType<EffectParameterSlider>().Single();
+        var gain = Assert.IsType<GainEffectEditorViewModel>(slider.DataContext);
+        Assert.Equal(0, slider.Value);
+        Assert.Contains(0d, slider.Ticks!);
+        slider.Value = slider.Minimum;
+        Assert.Equal(0, vm.FocusedEffects.Single().Value);
+        Assert.Equal("−∞ dB", gain.ValueText);
+        slider.Value = -60;
+        Assert.Equal(0.001f, vm.FocusedEffects.Single().Value);
+        slider.Value = slider.Maximum;
+        Assert.Equal(16, vm.FocusedEffects.Single().Value);
+        slider.Value = -6.04;
+        Assert.Equal(Math.Pow(10, -6d / 20), vm.FocusedEffects.Single().Value, 6);
+        Layout();
+        var thumb = slider.GetVisualDescendants().OfType<Thumb>().Single();
+        var point = thumb.TranslatePoint(new Rect(thumb.Bounds.Size).Center, window)!.Value;
+        for (var i = 0; i < 2; i++)
+        {
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            Layout();
+        }
+        Assert.Equal(1, vm.FocusedEffects.Single().Value);
+        Assert.Equal(0, slider.Value);
+        vm.Undo();
+        Assert.Equal(-6, gain.EditValue, 4);
+        Close(vm, window);
+    }
+
+    [AvaloniaTheory]
     [InlineData("")]
     [InlineData("-")]
     [InlineData("NaN")]
@@ -128,7 +169,7 @@ public sealed class InspectorPrecisionTests
             window.KeyTextInput(text);
             Assert.Same(before, vm.Project);
             window.FindControl<GridSplitter>("InspectorSplitter")!.Focus(); Layout();
-            Assert.Equal(1.234, ((GainEffectEditorViewModel)field.DataContext!).Value, 3);
+            Assert.Equal(1.234, ((GainEffectEditorViewModel)field.DataContext!).EditValue, 3);
             vm.Undo(); Assert.Same(before, vm.Project);
             Close(vm, window);
         }
@@ -176,12 +217,12 @@ public sealed class InspectorPrecisionTests
         window.FindControl<GridSplitter>("InspectorSplitter")!.Focus(); Layout();
         Assert.Same(before, vm.Project);
         field.Focus(); Layout(); field.Text = "1.234"; Enter(window);
-        Assert.Equal("1.234×", field.Text);
+        Assert.Equal("+1.234 dB", field.Text);
         var point = field.TranslatePoint(new Point(field.Bounds.Width / 2, field.Bounds.Height / 2), window)!.Value;
         window.MouseDown(point, MouseButton.Left); window.MouseUp(point, MouseButton.Left); Layout();
         window.KeyTextInput("2.345"); Enter(window);
-        Assert.Equal(2.345, gain.Value, 3);
-        Assert.Equal("2.345×", field.Text);
+        Assert.Equal(2.345, gain.EditValue, 3);
+        Assert.Equal("+2.345 dB", field.Text);
         Close(vm, window);
     }
 
@@ -189,7 +230,7 @@ public sealed class InspectorPrecisionTests
     [InlineData("dBFS")]
     [InlineData("percent")]
     [InlineData("ratio")]
-    [InlineData("amplitude")]
+    [InlineData("dB")]
     public async Task ExactEntryUsesDisplayedUnitsAndRejectsNonFiniteAndOutOfRangeValues(string unit)
     {
         using var directory = new TempDirectory();
@@ -218,7 +259,7 @@ public sealed class InspectorPrecisionTests
         parameter.SetExactValue(number);
         var spec = vm.FocusedEffects.Single();
         var actual = unit switch { "percent" => spec.Mix, "ratio" => spec.Ratio, _ => spec.Value };
-        Assert.Equal(unit switch { "dBFS" => Math.Pow(10, number / 20), "percent" => number / 100, _ => number }, actual, 5);
+        Assert.Equal(unit switch { "dBFS" or "dB" => Math.Pow(10, number / 20), "percent" => number / 100, _ => number }, actual, 5);
         vm.Undo(); Assert.Same(before, vm.Project);
     }
 
@@ -337,7 +378,7 @@ public sealed class InspectorPrecisionTests
         else
         {
             Assert.Equal(16, ((GainEffectEditorViewModel)field.DataContext!).Value);
-            Assert.Equal("16.00×", field.Text);
+            Assert.Equal("+24.0824 dB", field.Text);
             vm.Undo(); Assert.Same(before, vm.Project);
         }
         Close(vm, window);
