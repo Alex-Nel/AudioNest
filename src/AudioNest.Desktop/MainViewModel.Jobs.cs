@@ -5,18 +5,21 @@ namespace AudioNest.Desktop;
 public sealed partial class MainViewModel
 {
     private CancellationTokenSource? _job;
+    private bool _allowPlaybackStop;
     private JobProgress? _progress;
     private bool _refreshPending;
 
     public void CancelOperation() => _job?.Cancel();
 
-    private async Task RunAsync(Func<CancellationToken, Task> action)
+    // Only jobs independent of the live cursor may leave Pause and Stop available.
+    private async Task RunAsync(Func<CancellationToken, Task> action, bool allowPlaybackStop = false)
     {
         if (_disposed || IsBusy) return;
 
         _preview?.Cancel();
         using var job = new CancellationTokenSource();
         _job = job;
+        _allowPlaybackStop = allowPlaybackStop;
         _status = "Working… (Esc to cancel)";
         try
         {
@@ -28,6 +31,7 @@ public sealed partial class MainViewModel
         finally
         {
             _job = null;
+            _allowPlaybackStop = false;
             _progress = null;
 
             // Closing a window cancels the job but may precede its continuation.

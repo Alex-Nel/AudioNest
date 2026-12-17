@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using AudioNest.Audio.Effects;
 using AudioNest.Domain;
 using AudioNest.Hardware;
@@ -46,6 +47,8 @@ public sealed class RenderPlan : IDisposable
     private long? _nextFrame;
     public PcmFormat Format { get; }
     public long Duration { get; }
+    // Share the immutable descriptions so direct offline exports can protect their inputs.
+    internal ImmutableArray<AudioAsset> Assets { get; }
     public int NormalizationAnalysisCount => _graph.NormalizationAnalysisCount;
     internal IReadOnlyDictionary<(Guid Id, bool Track, int Slot), NormalizationResult> Analyses => _graph.Analyses;
 
@@ -56,6 +59,7 @@ public sealed class RenderPlan : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         project.Validate();
         Format = project.MixFormat();
+        Assets = project.Assets;
         Duration = project.Duration;
         _mixer = new AudioMixer(limitOutput, centerMonoOutput);
         var buffers = new HashSet<AudioBuffer>();

@@ -12,7 +12,7 @@ public static class WaveExporter
     {
         var header = WaveHeader.Pcm16(plan.Format, plan.Duration);
 
-        AudioExporter.WriteAtomically(path, cancellationToken, temp =>
+        AudioExporter.WriteAtomically(plan, path, cancellationToken, temp =>
         {
             AudioDiskSpace.Require(Path.GetDirectoryName(Path.GetFullPath(temp))!, header.FileBytes, "WAV export");
             using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write);

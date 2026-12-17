@@ -153,6 +153,16 @@ overlaps/earlier clips cannot influence dynamics or normalization. Effect tails
 stop at the clip's end. The usual export dialog defaults to MP3 and suggests the
 clip's name; whole-project export remains available from File → Export….
 
+You can pause playback with **Space** or use **Stop** during a save or export.
+The job continues independently; **Esc** cancels the job. Choose a separate
+export filename: AudioNest protects project audio, including sources retained
+by undo/redo and the clipboard.
+
+Keep the `.audionest` file and its sibling `.media` folder together. AudioNest
+checks the SHA-256 filenames of portable originals on open and save. If a copy
+is damaged and the original session still has its intact source, save again
+from that session to repair the copy. Otherwise restore the file from backup.
+
 - New projects default to 48 kHz stereo; the project rate is editable from 8–192 kHz.
   Imported rates/channels are normalized by
   the hardware adapter. Export uses default codec settings (no bitrate/quality UI).

@@ -53,6 +53,37 @@ public sealed class SessionOwnershipTests
     }
 
     [Fact]
+    public async Task SaveAllowsPauseAndStopWithoutUnlockingEditsOrCancellingSave()
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        var audio = DesktopAudio.Create(backend, Path.Combine(temp.Path, "Media"));
+        var store = new DelayedStore();
+        using var editor = new MainViewModel(new ProjectSession(), audio, store);
+        await editor.ImportAsync(TestProjects.WriteWave(temp.Path));
+        var project = editor.Project;
+        editor.StartPlayback();
+        backend.Output!.Pull(3);
+        var saving = editor.SaveAsync(Path.Combine(temp.Path, "mix.audionest"));
+        Assert.True(editor.IsBusy);
+        Assert.True(editor.CanPause);
+        editor.Pause();
+        Assert.Equal(3, editor.Position);
+        Assert.False(backend.Output.Started);
+        Assert.False(editor.CanPlay);
+        Assert.True(editor.CanStop);
+        await editor.StopAsync();
+        Assert.Equal(0, editor.Position);
+        editor.AddTrack();
+        Assert.Same(project, editor.Project);
+        Assert.False(saving.IsCompleted);
+        store.Saved.SetResult();
+        await saving;
+        Assert.False(editor.IsDirty);
+        Assert.True(editor.CanPlay);
+    }
+
+    [Fact]
     public async Task LateProjectLoadCannotReplaceNewerHistoryEvenAfterUndo()
     {
         using var backend = new FakeBackend();

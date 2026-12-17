@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AudioNest.Application;
@@ -15,7 +14,12 @@ namespace AudioNest.Persistence;
 public sealed class JsonProjectStore : IProjectStore
 {
     /// <summary>Copy referenced media into a portable sibling directory, then publish project JSON.</summary>
-    public async Task SaveAsync(AudioProject project, string path, CancellationToken cancellationToken = default)
+    public Task SaveAsync(AudioProject project, string path, CancellationToken cancellationToken = default) =>
+        Task.Run(() => SaveCoreAsync(project, path, cancellationToken), cancellationToken);
+
+    // Directory checks, hashing cached files and durable flushes can all run
+    // synchronously. Keep the entire transaction off the editor thread.
+    private static async Task SaveCoreAsync(AudioProject project, string path, CancellationToken cancellationToken)
     {
         project.Validate();
 
@@ -27,38 +31,13 @@ public sealed class JsonProjectStore : IProjectStore
         Directory.CreateDirectory(mediaDirectory);
 
         var assets = ImmutableArray.CreateBuilder<AudioAsset>();
+        var media = new ProjectMediaVerifier(cancellationToken);
 
         // Content hashes let split clips and repeated saves reuse media without rewriting originals.
         foreach (var asset in project.Assets)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await using var source = File.OpenRead(asset.Path);
-
-            var hash = Convert.ToHexString(await SHA256.HashDataAsync(source, cancellationToken)).ToLowerInvariant();
-            var extension = Path.GetExtension(asset.Path).ToLowerInvariant();
-            var destination = Path.Combine(mediaDirectory, hash + extension);
-
-            if (!File.Exists(destination))
-            {
-                Hardware.AudioDiskSpace.Require(mediaDirectory, source.Length, "project media");
-                // Copy to a unique temporary path so cancelled/failed writes cannot
-                // leave a partially written file under its content-addressed name.
-                var copying = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    source.Position = 0;
-                    await using (var target = new FileStream(copying, FileMode.CreateNew, FileAccess.Write))
-                    {
-                        await source.CopyToAsync(target, cancellationToken);
-                        await target.FlushAsync(cancellationToken);
-                        target.Flush(true);
-                    }
-
-                    cancellationToken.ThrowIfCancellationRequested();
-                    File.Move(copying, destination, false);
-                }
-                finally { if (File.Exists(copying)) File.Delete(copying); }
-            }
+            var destination = await media.EnsureCopyAsync(asset.Path, mediaDirectory);
 
             // Store portable relative paths; the in-memory project retains its original paths.
             assets.Add(asset with { Path = Path.GetRelativePath(directory, destination).Replace('\\', '/') });
@@ -87,7 +66,10 @@ public sealed class JsonProjectStore : IProjectStore
     }
 
     /// <summary>Read and validate a project, migrating metadata and resolving safe media paths.</summary>
-    public async Task<AudioProject> LoadAsync(string path, CancellationToken cancellationToken = default)
+    public Task<AudioProject> LoadAsync(string path, CancellationToken cancellationToken = default) =>
+        Task.Run(() => LoadCoreAsync(path, cancellationToken), cancellationToken);
+
+    private static async Task<AudioProject> LoadCoreAsync(string path, CancellationToken cancellationToken)
     {
         path = Path.GetFullPath(path);
         await using var stream = File.OpenRead(path);
@@ -105,10 +87,12 @@ public sealed class JsonProjectStore : IProjectStore
 
         var directory = Path.GetDirectoryName(path)!;
         var assets = ImmutableArray.CreateBuilder<AudioAsset>();
+        var media = new ProjectMediaVerifier(cancellationToken);
 
         // Resolve only paths within this project's directory; JSON must not redirect arbitrary I/O.
         foreach (var asset in project.Assets)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (Path.IsPathRooted(asset.Path))
                 throw new InvalidDataException("Project media paths must be relative.");
 
@@ -121,6 +105,7 @@ public sealed class JsonProjectStore : IProjectStore
             if (!File.Exists(resolved))
                 throw new FileNotFoundException($"Missing project audio: {asset.Path}", resolved);
 
+            await media.VerifyAsync(resolved);
             assets.Add(asset with { Path = resolved });
         }
 

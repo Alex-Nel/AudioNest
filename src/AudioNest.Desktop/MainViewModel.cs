@@ -122,8 +122,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool CanEdit => !_disposed && !IsBusy && !IsRecording;
     public bool CanUndo => CanEdit && _session.CanUndo;
     public bool CanRedo => CanEdit && _session.CanRedo;
-    public bool CanPlay => !IsBusy && _engine.State.CanPlay;
-    public bool CanPause => CanEdit && _engine.Transport.IsPlaying;
+    public bool CanPlay => CanEdit && _engine.State.CanPlay;
+    public bool CanPause => CanStop && !IsRecording && _engine.Transport.IsPlaying;
+    public bool CanStop => !_disposed && (!IsBusy || (_allowPlaybackStop && !IsRecording));
     public bool HasSelectedClip => CanEdit && SelectedClip is not null;
     public bool HasSelectedTrack => CanEdit && SelectedTrack is not null && FocusedTarget is not null;
 
@@ -272,7 +273,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
                 {
                     await _audioSession.EditAsync(name, next, keepPlaying, token);
                     _status = name;
-                });
+                }, allowPlaybackStop: keepPlaying);
                 if (ReferenceEquals(Project, next)) afterCommit?.Invoke();
                 else if (_previewBase is not null) RestoreMixPreview();
             }

@@ -665,8 +665,17 @@ Optional JSON constructor parameters explicitly default missing clip/track volum
 unity (source-generated init-only assignment would otherwise use zero).
 The original file is unchanged until Save. The version bump prevents older readers
 from ignoring plugin identities and opaque saved state.
-Save copies
-SHA-256-addressed media first and replaces a temporary metadata file last. Export
+Save copies SHA-256-addressed media first and replaces a temporary metadata file
+last. `ProjectMediaVerifier` verifies content-addressed originals on open and
+before reuse, sharing digests only within a single load or save. A damaged copy
+is replaced atomically from an intact source after checking the bytes streamed
+to the temporary file. Legacy relative filenames remain readable without a digest.
+
+`ProjectAudioSession.CheckExportAsync` snapshots project, history and clipboard
+paths for worker-side alias checks. The dialog checks before prompting for
+replacement, and the editor checks again at export. Direct offline renderers
+also guard the plan's inputs. Save, export and live graph preparation permit
+Pause and Stop independently of the job's cancellation token. Export
 uses the same temporary-file publication pattern and rechecks cancellation
 after encoder finalization, immediately before replacement. These protect the old file on
 ordinary operation failure; they are not a database, cross-volume transaction,

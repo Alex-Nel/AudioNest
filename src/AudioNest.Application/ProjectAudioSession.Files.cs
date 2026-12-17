@@ -8,6 +8,29 @@ namespace AudioNest.Application;
 // edits. A slow load or copy must never publish over a newer project.
 public sealed partial class ProjectAudioSession
 {
+    /// <summary>A clip export sees only one asset, but must protect the entire editing session.</summary>
+    public async Task CheckExportAsync(string path, ProjectClipboard? clipboard, CancellationToken token = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        token.ThrowIfCancellationRequested();
+        path = Path.GetFullPath(path);
+
+        // Capture immutable metadata before leaving the control thread. History
+        // frequently shares one asset array across hundreds of mix edits.
+        var snapshots = _session.History.Select(p => p.Assets).Distinct().ToArray();
+        var copied = clipboard?.SourcePaths ?? [];
+        var revision = _session.Revision;
+        await Task.Run(() =>
+        {
+            var paths = snapshots.SelectMany(assets => assets).Select(asset => asset.Path).Concat(copied);
+            // A save creates portable copies without redirecting the live
+            // asset paths. Protect those files too, including through links.
+            ExportDestination.Check(path, paths, token, static file => PortableMedia.ExpectedHash(file) is not null);
+        }, token);
+
+        EnsureCurrent(revision, token);
+    }
+
     public Task OpenFileAsync(IProjectStore store, string path, CancellationToken cancellationToken = default,
         IProgress<double>? progress = null) => PrepareAsync(cancellationToken, async (revision, token) =>
     {

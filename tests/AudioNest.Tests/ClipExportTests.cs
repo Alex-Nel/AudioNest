@@ -63,6 +63,85 @@ public sealed class ClipExportTests
     private static short Pcm(float sample) => (short)Math.Round(Math.Clamp(sample, -1, 1) * short.MaxValue);
     private static void Layout() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); }
 
+    [Fact]
+    public async Task ExportProtectsOtherClipsHistoryClipboardAndSavedCopies()
+    {
+        using var f = new Fixture();
+        var input = TestProjects.WriteWave(f.Directory.Path);
+        await f.Vm.ImportAsync(input);
+        var first = f.Vm.Project.Tracks[0].Clips[0];
+        var firstPath = f.Vm.Project.Assets[0].Path;
+        var expected = File.ReadAllBytes(firstPath);
+        await f.Vm.ImportAsync(input);
+        var secondPath = f.Vm.Project.Assets[1].Path;
+
+        async Task AssertProtected(string path)
+        {
+            await f.Vm.ExportClipAsync(first.Id, path);
+            Assert.Contains("project audio", f.Vm.Status);
+            Assert.Equal(expected, File.ReadAllBytes(path));
+        }
+
+        await AssertProtected(Path.Combine(Path.GetDirectoryName(secondPath)!, ".", Path.GetFileName(secondPath)));
+        f.Vm.Undo();
+        Assert.Single(f.Vm.Project.Assets);
+        await AssertProtected(secondPath); // Redo still owns this original.
+        var saved = Path.Combine(f.Directory.Path, "session.audionest");
+        await f.Vm.SaveAsync(saved);
+        await AssertProtected(Assert.Single(Directory.GetFiles(saved + ".media")));
+
+        f.Vm.Select(f.Vm.Project.Tracks[0].Id, first.Id);
+        f.Vm.Copy();
+        f.Vm.New();
+        await f.Vm.ImportAsync(input);
+        await f.Vm.ExportAsync(firstPath);
+        Assert.Contains("project audio", f.Vm.Status);
+        Assert.Equal(expected, File.ReadAllBytes(firstPath));
+
+        File.WriteAllText(f.Output, "ordinary previous export");
+        await f.Vm.ExportAsync(f.Output);
+        Assert.Equal("WAV exported.", f.Vm.Status);
+        Assert.Equal(20, Samples(f.Output).Length);
+    }
+
+    [Fact]
+    public void DirectWavExportCannotOverwriteItsOwnSource()
+    {
+        using var directory = new TempDirectory();
+        var path = TestProjects.WriteWave(directory.Path);
+        var original = File.ReadAllBytes(path);
+        var project = TestProjects.Create() with { Assets = [new(TestProjects.AssetId, path, 10)] };
+        using var buffer = TestProjects.Buffer(value: .75f);
+        using var plan = new RenderPlan(project, _ => buffer);
+        Assert.Throws<IOException>(() => WaveExporter.Export(plan, path));
+        Assert.Equal(original, File.ReadAllBytes(path));
+        Assert.Single(Directory.GetFiles(directory.Path));
+    }
+
+    [AvaloniaFact]
+    public async Task ProtectedFileIsRejectedBeforeOverwritePromptAndCanBeCorrected()
+    {
+        using var f = new Fixture();
+        await f.Vm.ImportAsync(TestProjects.WriteWave(f.Directory.Path));
+        var window = new MainWindow(f.Vm);
+        window.Show();
+        f.Vm.RequestClipExport(f.Vm.Project.Tracks[0].Clips[0].Id);
+        var dialog = Assert.IsType<ExportOptionsWindow>(Assert.Single(window.OwnedWindows));
+        var options = Assert.IsType<ExportOptionsViewModel>(dialog.DataContext);
+        options.SelectedFormat = AudioFileType.For(AudioFileFormat.Wav);
+        options.Path = f.Vm.Project.Assets[0].Path;
+        dialog.FindControl<Button>("ExportButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (options.CanExport && dialog.OwnedWindows.Count == 0) await Task.Delay(5, timeout.Token);
+        Assert.Empty(dialog.OwnedWindows);
+        Assert.Contains("project audio", options.Error);
+        options.Path = f.Output;
+        Assert.True(options.CanExport);
+        dialog.Close(null);
+        f.Vm.New();
+        window.Close();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

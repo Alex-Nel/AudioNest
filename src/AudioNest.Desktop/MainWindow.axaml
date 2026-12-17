@@ -24,7 +24,7 @@
           <Button x:Name="PauseButton" Classes="transport" Click="PauseClick" IsEnabled="{Binding CanPause}" ToolTip.Tip="Pause (Space)" a:AutomationProperties.Name="Pause">
             <PathIcon Data="{StaticResource IconPause}" />
           </Button>
-          <Button x:Name="StopButton" Classes="transport" Click="StopClick" IsEnabled="{Binding !IsBusy}" ToolTip.Tip="Stop" a:AutomationProperties.Name="Stop">
+          <Button x:Name="StopButton" Classes="transport" Click="StopClick" IsEnabled="{Binding CanStop}" ToolTip.Tip="Stop" a:AutomationProperties.Name="Stop">
             <PathIcon Data="{StaticResource IconStop}" />
           </Button>
           <Button x:Name="RecordButton" Classes="transport" Click="RecordClick" IsEnabled="{Binding CanEdit}" ToolTip.Tip="{Binding RecordLabel}" a:AutomationProperties.Name="Record">

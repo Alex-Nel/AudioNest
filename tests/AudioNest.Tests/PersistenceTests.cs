@@ -7,6 +7,61 @@ namespace AudioNest.Tests;
 
 public sealed class PersistenceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ModifiedPortableMediaRequiresAnIntactOriginalForRepair(bool truncate)
+    {
+        using var directory = new TempDirectory();
+        var source = TestProjects.WriteWave(directory.Path);
+        var project = TestProjects.Create() with { Assets = [new(TestProjects.AssetId, source, 10)] };
+        var store = new JsonProjectStore();
+        var path = Path.Combine(directory.Path, "mix.audionest");
+        await store.SaveAsync(project, path);
+        var savedJson = File.ReadAllBytes(path);
+        var reopened = await store.LoadAsync(path);
+        var copy = reopened.Assets[0].Path;
+        var original = File.ReadAllBytes(source);
+        var changed = truncate ? original[..^4] : original.ToArray();
+        changed[^1] ^= 1;
+        File.WriteAllBytes(copy, changed);
+
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadAsync(path));
+        Assert.Contains(Path.GetFileName(copy), error.Message);
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.SaveAsync(reopened with { Name = "Edited" }, path));
+        Assert.Equal(savedJson, File.ReadAllBytes(path));
+        Assert.Equal(changed, File.ReadAllBytes(copy));
+
+        // The original session still has the independent source. Saving it can
+        // repair the damaged destination, including same-length sample changes.
+        await store.SaveAsync(project, path);
+        Assert.Equal(original, File.ReadAllBytes(copy));
+        Assert.Equal(original, File.ReadAllBytes(source));
+        Assert.Equal(copy, (await store.LoadAsync(path)).Assets[0].Path);
+        Assert.Single(Directory.GetFiles(path + ".media"));
+    }
+
+    [Fact]
+    public async Task LegacyRelativeMediaCanStillBeOpenedAndResaved()
+    {
+        using var directory = new TempDirectory();
+        var source = TestProjects.WriteWave(directory.Path);
+        var store = new JsonProjectStore();
+        var path = Path.Combine(directory.Path, "legacy.audionest");
+        await store.SaveAsync(TestProjects.Create() with { Assets = [new(TestProjects.AssetId, source, 10)] }, path);
+        var json = JsonNode.Parse(File.ReadAllText(path))!;
+        json["version"] = 1;
+        json["assets"]![0]!["path"] = Path.GetFileName(source);
+        File.WriteAllText(path, json.ToJsonString());
+
+        var legacy = await store.LoadAsync(path);
+        Assert.Equal(source, legacy.Assets[0].Path);
+        await store.SaveAsync(legacy, path);
+        var portable = await store.LoadAsync(path);
+        Assert.Equal(path + ".media", Path.GetDirectoryName(portable.Assets[0].Path));
+        Assert.Equal(File.ReadAllBytes(source), File.ReadAllBytes(portable.Assets[0].Path));
+    }
+
     [Fact]
     public async Task SaveIsPortableAndRoundTripsEffectsAndOffsets()
     {

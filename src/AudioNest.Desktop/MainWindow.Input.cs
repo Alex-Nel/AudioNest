@@ -48,7 +48,7 @@ public partial class MainWindow
         if (e.Key == Key.Space && !IsTextInput(e.Source))
         {
             e.Handled = true;
-            if (!_spacePressed && e.KeyModifiers == KeyModifiers.None && _vm.CanEdit) _vm.Play();
+            if (!_spacePressed && e.KeyModifiers == KeyModifiers.None) _vm.Play();
             _spacePressed = true;
             return;
         }

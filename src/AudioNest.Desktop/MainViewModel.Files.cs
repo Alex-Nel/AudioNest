@@ -96,7 +96,7 @@ public sealed partial class MainViewModel
             await _audioSession.SaveAsync(_store, path, token);
             _projectPath = path;
             _status = "Project and media saved.";
-        });
+        }, allowPlaybackStop: true);
     }
 
     /// <summary>Render an independent offline graph so exporting does not change playback state.</summary>
@@ -118,14 +118,18 @@ public sealed partial class MainViewModel
         await ExportProjectAsync(ClipExport.Create(Project, clipId), path, fileFormat);
     }
 
+    internal Task CheckExportAsync(string path) => _audioSession.CheckExportAsync(path, _clipboard);
+
     private async Task ExportProjectAsync(AudioProject project, string path, AudioFileFormat fileFormat)
     {
         if (!CanEdit) return;
         await RunAsync(async token =>
         {
             _progress = new("Exporting");
+            path = Path.GetFullPath(path);
+            await _audioSession.CheckExportAsync(path, _clipboard, token);
             await _engine.Export.ExportAsync(project, path, fileFormat, token, _progress);
             _status = $"{AudioFileType.For(fileFormat).Name} exported.";
-        });
+        }, allowPlaybackStop: true);
     }
 }
