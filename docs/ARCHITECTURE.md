@@ -387,6 +387,12 @@ read-ahead fills hold explicit leases. Trimming or branching history releases
 unreachable variants. The last lease returns the PCM budget or closes the
 backing handle. A callback needs only its managed graph and pinned window.
 
+External imports check only the current project's originals on a worker.
+`ImportMedia` skips different lengths and compares equal-length files in
+bounded blocks, stopping at the first mismatch. A match places a fresh clip
+using the existing asset and project-rate buffer without copying or decoding.
+Recording finalization still registers each original take independently.
+
 `StreamingDecoder` reads sequential frames. Mismatched-rate conversion first
 spools native PCM because SoundFlow's linear interpolation uses the actual
 lengths of both endpoints. `AudioStorage` budgets 16 MiB per asset and 96 MiB
