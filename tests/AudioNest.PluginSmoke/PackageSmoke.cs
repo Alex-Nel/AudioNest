@@ -75,7 +75,7 @@ internal static class PackageSmoke
             number.Focus();
             number.Text = "4.123";
             number.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Enter });
-            if (Math.Abs(((GainEffectEditorViewModel)draft.Effects[0]).Value - 4.123) > 0.0001)
+            if (Math.Abs(((GainEffectEditorViewModel)draft.Effects[0]).EditValue - 4.123) > 0.0001)
                 throw new InvalidOperationException("Native AOT exact numeric editor failed.");
             edit.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Save package")).Focus();
             number.Focus();

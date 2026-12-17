@@ -150,12 +150,13 @@
     <DataTemplate DataType="{x:Type local:GainEffectEditorViewModel}" x:DataType="local:GainEffectEditorViewModel">
       <StackPanel Spacing="6">
         <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Text="Amplitude" VerticalAlignment="Center" />
-          <local:EffectParameterValue Grid.Column="1" a:AutomationProperties.Name="Gain amplitude value" />
+          <TextBlock Text="Gain" VerticalAlignment="Center" />
+          <local:EffectParameterValue Grid.Column="1" a:AutomationProperties.Name="Gain in decibels" />
         </Grid>
-        <local:EffectParameterSlider Minimum="0" Maximum="16" Value="{Binding Value}"
-               TickFrequency="0.05" IsSnapToTickEnabled="True" SmallChange="0.05" LargeChange="0.5"
-               a:AutomationProperties.Name="Clip gain" />
+        <local:EffectParameterSlider Minimum="{Binding SliderMinimum}" Maximum="{Binding EditMaximum}" Value="{Binding SliderDecibels}"
+               Ticks="0" TickPlacement="BottomRight" SmallChange="0.1" LargeChange="1"
+               ToolTip.Tip="Double-click to reset to 0 dB. Drag fully left for silence."
+               a:AutomationProperties.Name="Gain in decibels" />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type local:LimiterEffectEditorViewModel}" x:DataType="local:LimiterEffectEditorViewModel">

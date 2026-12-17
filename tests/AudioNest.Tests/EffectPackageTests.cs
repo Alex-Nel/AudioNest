@@ -549,7 +549,7 @@ public sealed class EffectPackageTests
         var owner = new Window(); owner.Show(); Layout();
         using var editor = new EffectPackageEditorWindow(vm, original);
         var pending = editor.ShowDialog<EffectPackageDefinition?>(owner); Layout();
-        Assert.Contains(editor.GetVisualDescendants().OfType<EffectParameterSlider>(), s => s.Minimum == 0 && s.Maximum == 16);
+        Assert.Contains(editor.GetVisualDescendants().OfType<EffectParameterSlider>(), s => s.Minimum < -60 && s.Maximum == 20 * Math.Log10(16));
         var inspector = editor.GetVisualDescendants().OfType<ClipInspectorView>().Single();
         var draft = (ClipInspectorViewModel)inspector.DataContext!;
         ((GainEffectEditorViewModel)draft.Effects[0]).Value = 5;

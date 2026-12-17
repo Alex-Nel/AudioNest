@@ -300,6 +300,8 @@ no-focus commands are disabled and guarded in the view model.
 `EffectParameterValue` is a styled TextBox with formatted display and numeric editing
 modes. It binds through `IEffectNumericParameter`, never reflection: single-value
 and multi-parameter editors expose display-unit values/ranges and exact setters.
+Gain converts dB to the existing 0–16 amplitude multiplier. The slider adds
+a silence position below −60 dB; double-clicking resets to unity (0 dB).
 Ceilings/normalization convert dBFS to amplitude; percentage parameters scale
 0–100 to 0–1. Sliders still quantize to ticks, but typed entry does not. Values
 remain bounded finite floats in the existing schema.

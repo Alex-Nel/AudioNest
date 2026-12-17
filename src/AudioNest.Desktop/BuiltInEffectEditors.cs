@@ -11,7 +11,24 @@ public sealed class GainEffectEditorViewModel : SingleParameterEffectEditorViewM
     protected override double Minimum => 0;
     protected override double Maximum => 16;
     protected override double Step => 0.05;
-    public override string ValueText => $"{Value:0.00####}×";
+    protected override bool UsesDecibels => true;
+    public override double EditMinimum => -60;
+    public override string ValueText => Value == 0 ? "−∞ dB" : $"{EditValue:+0.0###;-0.0###;0.0} dB";
+
+    // Reserve one slider step below -60 dB for digital silence. Never quantize
+    // a loaded multiplier or a typed value just to position the thumb.
+    public double SliderMinimum => EditMinimum - 0.1;
+    public double SliderDecibels
+    {
+        get => Value == 0 ? SliderMinimum : Math.Max(EditMinimum, EditValue);
+        set
+        {
+            if (!double.IsFinite(value)) return;
+            var db = Math.Round(value, 1, MidpointRounding.AwayFromZero);
+            if (db < EditMinimum) Set((spec, v) => spec with { Value = v }, 0);
+            else SetExactValue(Math.Min(db, EditMaximum));
+        }
+    }
 }
 
 public sealed class LimiterEffectEditorViewModel : SingleParameterEffectEditorViewModel
@@ -129,6 +146,6 @@ public sealed class DistortionEffectEditorViewModel : ClipEffectEditorViewModel
             EffectParameterViewModel.Mix(this)
         ];
     }
-    
+
     public override string Name => "Distortion";
 }
