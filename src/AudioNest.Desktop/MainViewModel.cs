@@ -190,8 +190,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     {
         get
         {
-            var whole = Position / Project.SampleRate;
-            var micros = Position % Project.SampleRate * 1_000_000 / Project.SampleRate;
+            var frame = Position;
+            var whole = frame / Project.SampleRate;
+            var micros = frame % Project.SampleRate * 1_000_000 / Project.SampleRate;
             return $"{whole / 3600:00}:{whole / 60 % 60:00}:{whole % 60:00}.{micros:000000}";
         }
     }
@@ -204,7 +205,15 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public long RecordingStart => _engine.Recording.State.Take?.Start ?? 0;
     public double TimelineWidth => Math.Max(_timelineViewportWidth, ((double)Math.Max(Math.Max(Project.Duration, Position),
         LiveRecording is null ? 0 : RecordingStart + LiveRecording.Frames) / Project.SampleRate + 5) * PixelsPerSecond);
-    public double TrackContentHeight => Project.Tracks.Sum(t => TrackHeight(t.Id));
+    public double TrackContentHeight
+    {
+        get
+        {
+            double height = 0;
+            foreach (var track in Project.Tracks) height += TrackHeight(track.Id);
+            return height;
+        }
+    }
     public double TimelineHeight => Math.Max(_timelineViewportHeight, Math.Max(TimelineMetrics.TrackHeight, TrackContentHeight));
     public string? ProjectPath => _projectPath;
     private PcmFormat Format => Project.MixFormat();
@@ -215,10 +224,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
     internal void DiscardPendingColumns() => _engine.Waveforms.DiscardPendingColumns();
 
+    private static readonly PropertyChangedEventArgs AllChanged = new(null);
+
     /// <summary>Refresh bound UI state after a project or interaction change.</summary>
     private void Notify()
     {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+        var transport = _engine.Transport.State;
+        _shownPosition = transport.Position;
+        _shownPlaying = transport.IsPlaying;
+        _waitingForAudio = transport.WaitingForAudio;
+        PropertyChanged?.Invoke(this, AllChanged);
         TimelineChanged?.Invoke();
         ClockChanged?.Invoke();
         foreach (var track in TrackHeaders) track.Refresh();
@@ -264,7 +279,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             }
             _audioSession.Edit(name, _ => next, keepPlaying);
             _status = name;
-            Notify();
+            // OnProjectChanged already refreshed the project, selection and inspector.
+            NotifyStatus();
             afterCommit?.Invoke();
 
             async Task CommitAsync()

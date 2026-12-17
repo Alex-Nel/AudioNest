@@ -161,7 +161,7 @@ internal static class PackageSmoke
         view.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Audio Diagnostics…")).Command!.Execute(null);
         var monitor = window.OwnedWindows.OfType<AudioDiagnosticsWindow>().Single();
         await Task.Delay(1100);
-        var report = monitor.FindControl<TextBlock>("Report")!.Text;
+        var report = monitor.ReportText;
         if (report is null || !report.Contains("PLAYBACK") || report.Contains(directory) || !window.IsEnabled)
             throw new InvalidOperationException("Native AOT diagnostics report failed.");
         monitor.Close();

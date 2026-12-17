@@ -62,8 +62,7 @@ internal sealed class ReadAhead : IDisposable
     private Window? _ready;
     private Window? _reading;
     private int _minimum = PageReader.Frames;
-    private readonly AudioTransport? _metrics;
-    private long _poolBytes;
+    private readonly PlaybackMetrics _metrics;
 
     private sealed class Request
     {
@@ -79,12 +78,10 @@ internal sealed class ReadAhead : IDisposable
     // finish a pending OS read without making the UI wait for it on every seek.
     public void Reprime() => Interlocked.Exchange(ref _request, new()).Ready.TrySetResult();
 
-    internal long PoolBytes => Volatile.Read(ref _poolBytes);
-
     internal long Buffered(long position) => Volatile.Read(ref _ready) is { } window && position >= window.Start
         ? Math.Max(0, window.End - position) : 0;
 
-    public ReadAhead(Func<RenderPlan?> plan, Func<long> position, Task previous, AudioTransport? metrics = null)
+    public ReadAhead(Func<RenderPlan?> plan, Func<long> position, Task previous, PlaybackMetrics metrics)
     {
         _metrics = metrics;
         _plan = plan;
@@ -138,7 +135,7 @@ internal sealed class ReadAhead : IDisposable
         {
             Interlocked.Exchange(ref _ready, null);
             _pool.Clear();
-            Volatile.Write(ref _poolBytes, 0);
+            _metrics.SetPoolBytes(0);
             _requested.Clear();
             _ordered.Clear();
             _protectedPages.Clear();
@@ -263,19 +260,16 @@ internal sealed class ReadAhead : IDisposable
             if (index == _pool.Count)
             {
                 _pool.Add(new float[PageReader.Frames * 2]);
-                Volatile.Write(ref _poolBytes, (long)_pool.Count * PageReader.Frames * ProjectPcm.BytesPerFrame);
+                _metrics.SetPoolBytes((long)_pool.Count * PageReader.Frames * ProjectPcm.BytesPerFrame);
             }
             var buffer = _pool[index++];
             var frame = key.Number * PageReader.Frames;
             var frames = (int)Math.Min(PageReader.Frames, key.Source.FrameCount - frame);
             var destination = buffer.AsSpan(0, frames * 2);
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
             if (key.Source is DiskPcm disk) disk.ReadPage(frame, destination);
             else key.Source.Offline.Read(frame, destination);
-            if (_metrics is not null)
-            {
-                Interlocked.Increment(ref _metrics.Pages);
-                Interlocked.Add(ref _metrics.ReadBytes, destination.Length * sizeof(float));
-            }
+            _metrics.PageRead(started, destination.Length * sizeof(float));
             pages.Add(key, buffer);
         }
         return new(plan, start, end, pages);

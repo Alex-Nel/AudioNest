@@ -12,8 +12,10 @@ public sealed class TimelineRulerControl : Control
     private MainViewModel? _vm;
     private bool _scrubbing;
     private Rect _viewport;
+    private double _scale;
+    private bool _dark;
 
-    /// <summary>Bind viewport and clock redraws to the visible ruler.</summary>
+    /// <summary>Tick labels follow the viewport and zoom. A separate overlay follows playback.</summary>
     public TimelineRulerControl()
     {
         Focusable = true;
@@ -29,8 +31,7 @@ public sealed class TimelineRulerControl : Control
     private void Unbind()
     {
         if (_vm is null) return;
-        _vm.TimelineChanged -= Refresh;
-        _vm.ClockChanged -= Refresh;
+        _vm.TimelineChanged -= RefreshScale;
     }
 
     /// <summary>Rebind ruler updates to the current timeline view model.</summary>
@@ -38,7 +39,17 @@ public sealed class TimelineRulerControl : Control
     {
         Unbind();
         _vm = DataContext as MainViewModel;
-        if (_vm is not null) { _vm.TimelineChanged += Refresh; _vm.ClockChanged += Refresh; }
+        if (_vm is not null) _vm.TimelineChanged += RefreshScale;
+        _scale = 0;
+        RefreshScale();
+    }
+
+    // Waveform tiles, selection and recording previews do not change ruler labels.
+    private void RefreshScale()
+    {
+        if (_vm is null || (_scale == _vm.PixelsPerSecond && _dark == _vm.IsDarkMode)) return;
+        _scale = _vm.PixelsPerSecond;
+        _dark = _vm.IsDarkMode;
         Refresh();
     }
 
@@ -53,7 +64,7 @@ public sealed class TimelineRulerControl : Control
         return (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * magnitude;
     }
 
-    /// <summary>Draw visible time ticks and the current playhead.</summary>
+    /// <summary>Draw visible time ticks.</summary>
     public override void Render(DrawingContext context)
     {
         base.Render(context);
@@ -63,18 +74,17 @@ public sealed class TimelineRulerControl : Control
         var visible = _viewport.Width > 0 ? _viewport : new Rect(Bounds.Size);
 
         var step = TickStep(_vm.PixelsPerSecond);
+        var grid = new Pen(palette.Grid, 1);
         var first = Math.Floor(visible.Left / _vm.PixelsPerSecond / step) * step;
         for (var second = first; second <= visible.Right / _vm.PixelsPerSecond; second += step)
         {
             var x = second * _vm.PixelsPerSecond;
-            context.DrawLine(new Pen(palette.Grid, 1), new Point(x, 23), new Point(x, Bounds.Height));
+            context.DrawLine(grid, new Point(x, 23), new Point(x, Bounds.Height));
             TimelineControl.Text(context, second.ToString("0.###", CultureInfo.CurrentCulture) + " s",
                 new Point(x + 5, 5), palette.Muted, 11);
         }
 
-        var cursor = (double)_vm.Position / _vm.Project.SampleRate * _vm.PixelsPerSecond;
-        context.FillRectangle(palette.Accent, new Rect(cursor - 3, 0, 6, Bounds.Height));
-        context.DrawLine(new Pen(palette.Grid, 1), new Point(0, Bounds.Height - 1), new Point(Bounds.Width, Bounds.Height - 1));
+        context.DrawLine(grid, new Point(0, Bounds.Height - 1), new Point(Bounds.Width, Bounds.Height - 1));
     }
 
     /// <summary>Translate a ruler pixel into a frame for the view model's seek policy.</summary>
@@ -113,7 +123,7 @@ public sealed class TimelineRulerControl : Control
         e.Pointer.Capture(null);
         e.Handled = true;
     }
-    
+
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);

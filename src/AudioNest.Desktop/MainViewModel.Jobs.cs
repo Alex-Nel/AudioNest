@@ -56,17 +56,24 @@ public sealed partial class MainViewModel
     {
         private int _percent;
         private long _frames;
+        private long _shownFrames;
+        private int _shownPercent = -1;
         public string? Text { get; private set; }
 
         public void Report(double value) => Volatile.Write(ref _percent, (int)(value * 100));
 
         public void Report(long value) => Interlocked.Exchange(ref _frames, value);
 
-        public void Refresh()
+        public bool Refresh()
         {
             var frames = Interlocked.Read(ref _frames);
-            var amount = frames > 0 ? $"{frames:N0} frames" : $"{Volatile.Read(ref _percent)}%";
+            var percent = Volatile.Read(ref _percent);
+            if (_shownFrames == frames && (frames > 0 || _shownPercent == percent)) return false;
+            _shownFrames = frames;
+            _shownPercent = percent;
+            var amount = frames > 0 ? $"{frames:N0} frames" : $"{percent}%";
             Text = $"{operation}… {amount} (Esc to cancel)";
+            return true;
         }
     }
 }

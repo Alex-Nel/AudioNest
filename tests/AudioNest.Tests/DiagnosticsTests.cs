@@ -5,12 +5,56 @@ using AudioNest.Hardware;
 using AudioNest.Persistence;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Xunit;
 
 namespace AudioNest.Tests;
 
 public sealed class DiagnosticsTests
 {
+    [Fact]
+    public void TimingRequestsAreIndependentAndIdempotent()
+    {
+        using var backend = new FakeBackend();
+        using var engine = new AudioEngine(backend);
+        var metrics = engine.Diagnostics;
+        var first = metrics.ObserveTiming();
+        var second = metrics.ObserveTiming();
+        first.Dispose();
+        first.Dispose();
+        Assert.True(metrics.TimingEnabled);
+        metrics.TimingEnabled = true;
+        second.Dispose();
+        Assert.True(metrics.TimingEnabled);
+        using (metrics.ObserveTiming())
+        {
+            metrics.TimingEnabled = false;
+            Assert.True(metrics.TimingEnabled);
+        }
+        Assert.False(metrics.TimingEnabled);
+    }
+
+    [Fact]
+    public void SmallCallbackBudgetsKeepFractionalTicksAcrossSampleRates()
+    {
+        using var backend = new FakeBackend();
+        using var engine = new AudioEngine(backend);
+        engine.Diagnostics.TimingEnabled = true;
+        var block = new float[2];
+        foreach (var rate in new[] { 44100, 192000 })
+        {
+            var project = TestProjects.Create(4096) with { SampleRate = rate };
+            using var buffer = TestProjects.Buffer(4096, sampleRate: rate);
+            engine.Publish(new RenderPlan(project, _ => buffer), false, 0);
+            engine.Transport.Play();
+            for (var i = 0; i < 4096; i++) backend.Output!.Pull(block);
+        }
+        var metrics = engine.Diagnostics.Snapshot();
+        Assert.Equal(8192, metrics.Callbacks);
+        Assert.Equal(4096 / 44100d + 4096 / 192000d, metrics.DeviceSeconds, 10);
+    }
+
     private sealed class CancelExport(CancellationTokenSource source) : IProgress<double>
     {
         public void Report(double value) => source.Cancel();
@@ -65,11 +109,24 @@ public sealed class DiagnosticsTests
         var dialog = Assert.IsType<AudioDiagnosticsWindow>(Assert.Single(window.OwnedWindows));
         Assert.True(window.IsEnabled);
         Assert.True(audio.Engine.Diagnostics.TimingEnabled);
-        var report = dialog.FindControl<TextBlock>("Report")!.Text!;
+        var report = dialog.ReportText;
         Assert.Contains("PLAYBACK", report);
+        Assert.Contains("No playback callbacks", report);
+        Assert.Contains("No recording this session", report);
         Assert.DoesNotContain("Private", report);
+        audio.Engine.Media.Add(TestProjects.AssetId, TestProjects.Buffer(100));
+        history.Open(TestProjects.Create(100));
+        vm.StartPlayback();
+        backend.Output!.Pull(10);
+        var reset = dialog.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Reset counters"));
+        reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Contains("No playback callbacks", dialog.ReportText);
+        Assert.Contains("Playing", dialog.ReportText);
+        Assert.Equal(10, vm.Position);
+        Assert.Equal(1, audio.Engine.Diagnostics.Snapshot().Callbacks);
         dialog.Close();
         Assert.False(audio.Engine.Diagnostics.TimingEnabled);
+        vm.New();
         window.Close();
     }
 
@@ -134,6 +191,7 @@ public sealed class DiagnosticsTests
         await ((AudioTransport)engine.Transport).ReaderCompletion.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(ready.PoolBytes > 0);
         Assert.Equal(frames * 8, ready.ReadBytes);
+        Assert.True(ready.ReadSeconds > 0);
         Assert.Equal(frames, ready.BufferedFrames);
         Assert.Equal(0, ready.ResidentBytes);
         Assert.True(samples.AsSpan().SequenceEqual(rendered));
@@ -142,5 +200,7 @@ public sealed class DiagnosticsTests
         Assert.Equal(1, m.Exports);
         Assert.Equal(frames / 48000d, m.ExportAudioSeconds, 5);
         Assert.True(m.ExportSeconds > 0);
+        Assert.True(m.ExportRenderSeconds > 0 && m.ExportRenderSeconds <= m.ExportSeconds);
+        Assert.Equal(0, m.PoolBytes);
     }
 }

@@ -32,9 +32,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
     private IAudioOutput? _output;
     private float[]? _stereoScratch;
     internal int OutputChannels => _stereoScratch is null ? 2 : 1;
-    internal volatile bool TimeCallbacks;
-    internal long Callbacks, LateCallbacks, CallbackTicks, DeviceTicks;
-    internal long Pages, ReadBytes;
+    internal PlaybackMetrics Metrics { get; } = new();
     internal ReadAhead? Reader => _prefetch;
     private RenderPlan? _plan;
     private RenderPlan? _renderedPlan;
@@ -61,7 +59,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
 
     private ReadAhead CreateReader()
     {
-        var reader = new ReadAhead(() => CurrentPlan, () => Position, ReaderCompletion, this);
+        var reader = new ReadAhead(() => CurrentPlan, () => Position, ReaderCompletion, Metrics);
         ReaderCompletion = reader.Completion;
         return reader;
     }
@@ -259,18 +257,12 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
         }
 
         // One callback writer. No event dispatch, logging, locks or per-block objects.
-        var timed = TimeCallbacks;
+        var timed = Metrics.TimeCallbacks;
         var start = timed ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (plan.DiskVoices.Length == 0) RenderReady(plan, position, output);
         else RenderWindow(plan, position, output);
 
-        if (!timed) return;
-        var ticks = System.Diagnostics.Stopwatch.GetTimestamp() - start;
-        var budget = output.Length / OutputChannels * System.Diagnostics.Stopwatch.Frequency / plan.Format.SampleRate;
-        Volatile.Write(ref CallbackTicks, CallbackTicks + ticks);
-        Volatile.Write(ref DeviceTicks, DeviceTicks + budget);
-        if (ticks > budget) Volatile.Write(ref LateCallbacks, LateCallbacks + 1);
-        Volatile.Write(ref Callbacks, Callbacks + 1);
+        if (timed) Metrics.Rendered(start, output.Length / OutputChannels, plan.Format.SampleRate);
     }
 
     // Enter/Exit protects the page arrays from worker reuse for the whole

@@ -78,8 +78,11 @@
             <TextBlock Text="TRACKS" Classes="section" Margin="12,0" VerticalAlignment="Center" />
           </Border>
           <ScrollViewer x:Name="RulerScroll" Grid.Column="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
-            <local:TimelineRulerControl x:Name="TimelineRuler" Width="{Binding TimelineWidth}" Height="32"
-                                        ToolTip.Tip="Drag to seek · left Shift snaps to clip boundaries" />
+            <Grid Width="{Binding TimelineWidth}" Height="32">
+              <local:TimelineRulerControl x:Name="TimelineRuler"
+                                          ToolTip.Tip="Drag to seek · left Shift snaps to clip boundaries" />
+              <local:PlayheadControl IsHitTestVisible="False" IsRulerMarker="True" />
+            </Grid>
           </ScrollViewer>
         </Grid>
         <ScrollViewer x:Name="TracksVerticalScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">

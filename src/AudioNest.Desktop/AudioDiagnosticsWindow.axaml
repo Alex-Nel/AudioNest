@@ -1,14 +1,76 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="AudioNest.Desktop.AudioDiagnosticsWindow"
-        Title="Audio Diagnostics" Width="550" Height="690" MinWidth="380" MinHeight="320"
+        Title="Audio Diagnostics" Width="570" Height="740" MinWidth="400" MinHeight="340"
         WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource EditorAccent}" />
+    </Style>
+    <Style Selector="TextBlock.detail">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="LineHeight" Value="21" />
+    </Style>
+    <Style Selector="TextBlock.caption">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource EditorMuted}" />
+    </Style>
+    <Style Selector="TextBlock.value">
+      <Setter Property="FontSize" Value="19" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+  </Window.Styles>
   <Grid Margin="20" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
-    <TextBlock Text="Audio Diagnostics" FontSize="20" FontWeight="SemiBold" />
+    <Grid ColumnDefinitions="*,Auto">
+      <TextBlock Text="Audio Diagnostics" FontSize="20" FontWeight="SemiBold" />
+      <TextBlock x:Name="Elapsed" Grid.Column="1" Classes="caption" VerticalAlignment="Center" />
+    </Grid>
     <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
-      <TextBlock x:Name="Report" TextWrapping="Wrap" LineHeight="21" />
+      <StackPanel Spacing="14" Margin="0,0,12,0">
+        <Border Background="{DynamicResource EditorSelected}" CornerRadius="6" Padding="14">
+          <StackPanel Spacing="6">
+            <TextBlock x:Name="Playback" Classes="heading detail" />
+            <Grid ColumnDefinitions="*,*,*">
+              <StackPanel ToolTip.Tip="Render time as a share of the available audio time.">
+                <TextBlock Classes="caption" Text="Render load" />
+                <TextBlock Classes="value" x:Name="LoadValue" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" ToolTip.Tip="Callbacks that took longer than their audio block.">
+                <TextBlock Classes="caption" Text="Over budget" />
+                <TextBlock Classes="value" x:Name="LateValue" />
+              </StackPanel>
+              <StackPanel Grid.Column="2" ToolTip.Tip="Times playback had to wait for audio data.">
+                <TextBlock Classes="caption" Text="Buffer misses" />
+                <TextBlock Classes="value" x:Name="MissValue" />
+              </StackPanel>
+            </Grid>
+            <TextBlock x:Name="Callbacks" Classes="detail" />
+          </StackPanel>
+        </Border>
+        <StackPanel Spacing="3">
+          <TextBlock Classes="heading" Text="Streaming" />
+          <TextBlock x:Name="Streaming" Classes="detail" />
+        </StackPanel>
+        <StackPanel Spacing="3">
+          <TextBlock Classes="heading" Text="Memory" />
+          <TextBlock x:Name="Memory" Classes="detail" />
+        </StackPanel>
+        <StackPanel Spacing="3">
+          <TextBlock Classes="heading" Text="Decode cache" />
+          <TextBlock x:Name="CacheUsage" Classes="detail" />
+        </StackPanel>
+        <StackPanel Spacing="3">
+          <TextBlock Classes="heading" Text="Recording" />
+          <TextBlock x:Name="Capture" Classes="detail" />
+        </StackPanel>
+        <StackPanel Spacing="3">
+          <TextBlock Classes="heading" Text="Preparation and export" />
+          <TextBlock x:Name="Preparation" Classes="detail" />
+        </StackPanel>
+      </StackPanel>
     </ScrollViewer>
-    <TextBlock Grid.Row="2" x:Name="Feedback" Foreground="{DynamicResource EditorMuted}"
+    <TextBlock Grid.Row="2" x:Name="Feedback" Classes="caption"
                Text="Reports omit names, file paths and device identifiers." TextWrapping="Wrap" />
     <Grid Grid.Row="3" ColumnDefinitions="*,Auto">
       <Button Content="Reset counters" Click="ResetClick" />

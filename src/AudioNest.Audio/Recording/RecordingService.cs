@@ -23,6 +23,7 @@ internal sealed class RecordingService(IAudioCaptureFactory capture, IAudioTrans
 {
     private IAudioRecording? _recording;
     private WriterMetrics _lastWriter;
+    internal bool HasLastTake { get; private set; }
     internal WriterMetrics Writer => _recording?.Writer ?? _lastWriter;
 
     public RecordingState State => lifetime.Recording;
@@ -60,6 +61,7 @@ internal sealed class RecordingService(IAudioCaptureFactory capture, IAudioTrans
         {
             // Keep the final fault visible after automatic stop.
             var writer = recording.Writer;
+            HasLastTake = true;
             _lastWriter = new(0, writer.DroppedFrames + (completed ? 0 : writer.PendingFrames),
                 writer.Failed || !completed);
             lifetime.Recording = default;
