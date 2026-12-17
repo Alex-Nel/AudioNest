@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <!-- Use the native RNNoise assets directly for frame-accurate offline processing. -->
+    <PackageReference Include="YellowDogMan.RRNoise.NET" IncludeAssets="native" />
+    <Content Include="../../third_party/RNNoise/LICENSE.txt" Link="licenses/RNNoise-LICENSE.txt"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../AudioNest.Audio/AudioNest.Audio.csproj" />
     <ProjectReference Include="../../third_party/PluginUI/PluginUI.Host/PluginUI.Host.csproj" />
     <ProjectReference Include="../../third_party/PluginUI/PluginUI.Host.Vst2/PluginUI.Host.Vst2.csproj" />

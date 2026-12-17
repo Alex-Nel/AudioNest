@@ -150,6 +150,16 @@ internal static class PackageSmoke
         if (vm.Inspector.Effects.Count != 3) throw new InvalidOperationException("Package ungroup failed.");
         vm.Undo();
         if (vm.Inspector.Effects.Count != 1) throw new InvalidOperationException("Package undo failed.");
+        vm.AddEffect(EffectKind.NoiseReduction);
+        await Task.Delay(100);
+        var method = window.GetVisualDescendants().OfType<ComboBox>()
+            .Single(c => c.DataContext is NoiseReductionEffectEditorViewModel);
+        method.SelectedIndex = 1;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (vm.IsBusy) await Task.Delay(10, timeout.Token);
+        if (vm.Inspector.Effects.Last().Kind != EffectKind.RNNoise || method.SelectedIndex != 1)
+            throw new InvalidOperationException("Native RNNoise preparation failed: " + vm.Status);
+        Console.WriteLine("RNNoise: Native AOT method selection and processing after a VST package passed.");
         vm.New(); window.Close();
         Console.WriteLine("Effect packages: Native AOT .audiopack import/export, project/native state, grouped controls/reparenting, detached editor, manager, reset, ungroup and undo passed.");
     }

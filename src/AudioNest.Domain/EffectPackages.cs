@@ -38,9 +38,9 @@ public static class EffectPackages
     public static ImmutableArray<EffectSpec> Copy(ImmutableArray<EffectSpec> effects) =>
         effects.Select(e => e with { Plugin = e.Plugin is { } plugin ? plugin with { } : null }).ToImmutableArray();
 
-    /// <summary>Use the same bypass rules for graph preparation and plugin bake reuse.</summary>
-    public static bool HasPlugins(ImmutableArray<EffectSpec> effects) =>
-        !effects.IsEmpty && Active(effects).Any(effect => effect.Kind == EffectKind.Plugin);
+    /// <summary>Native plugins and RNNoise require a prepared, latency-compensated chain.</summary>
+    public static bool RequiresBake(ImmutableArray<EffectSpec> effects) =>
+        !effects.IsEmpty && Active(effects).Any(effect => effect.Kind is EffectKind.Plugin or EffectKind.RNNoise);
 
     // Control-thread only. Live graphs contain the original leaf descriptions,
     // preserving state handoff and normalization prefix identity.

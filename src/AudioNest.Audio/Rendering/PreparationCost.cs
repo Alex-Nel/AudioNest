@@ -17,7 +17,7 @@ internal static class PreparationCost
         {
             var audible = !track.Muted && (!anySolo || track.Solo);
             var scanTrack = MayScan(track.Effects);
-            var bakeTrack = scanTrack && EffectPackages.HasPlugins(track.Effects);
+            var bakeTrack = scanTrack && EffectPackages.RequiresBake(track.Effects);
             if (bakeTrack && CanReuseBake(track, null, duration ??= project.Duration)) continue;
             if (scanTrack && (audible || bakeTrack) &&
                 ExceedsBudget(track, null, duration ??= project.Duration, bakeTrack)) return true;
@@ -25,7 +25,7 @@ internal static class PreparationCost
             foreach (var clip in track.Clips)
             {
                 if (clip.Muted || !MayScan(clip.Effects)) continue;
-                var bakeClip = EffectPackages.HasPlugins(clip.Effects);
+                var bakeClip = EffectPackages.RequiresBake(clip.Effects);
                 if (bakeClip && CanReuseBake(track, clip, clip.Length)) continue;
                 if ((audible || bakeTrack || bakeClip) && ExceedsBudget(track, clip, clip.Length, bakeClip)) return true;
             }
@@ -37,7 +37,7 @@ internal static class PreparationCost
         static bool MayScan(ImmutableArray<EffectSpec> effects)
         {
             foreach (var effect in effects)
-                if (!effect.Bypassed && (effect.Kind is EffectKind.Normalizer or EffectKind.Plugin || effect.Package is not null))
+                if (!effect.Bypassed && (effect.Kind is EffectKind.Normalizer or EffectKind.Plugin or EffectKind.RNNoise || effect.Package is not null))
                     return true;
             return false;
         }
@@ -54,6 +54,8 @@ internal static class PreparationCost
             var chain = EffectPackages.Active(clip?.Effects ?? track.Effects).ToArray();
             if (bake)
             {
+                // Even a short uncached voice clip can require native model initialization.
+                if (chain.Any(e => e.Kind == EffectKind.RNNoise)) return true;
                 // Materialize the input, transform once per active effect, and
                 // scan once more for each normalizer in the baked chain.
                 return Charge(1L + chain.Length + chain.Count(e => e.Kind == EffectKind.Normalizer));

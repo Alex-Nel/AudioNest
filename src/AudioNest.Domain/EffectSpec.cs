@@ -1,7 +1,8 @@
 namespace AudioNest.Domain;
 
 /// <summary>Serialized effect identities; the package kind wraps an ordered child chain.</summary>
-public enum EffectKind { Gain, HardLimiter, Compressor, Limiter, Normalizer, NoiseReduction, Amplifier, Reverb, Echo, Distortion, Plugin, Package }
+// Append new identities so older readers reject RNNoise rather than silently rendering Multiband.
+public enum EffectKind { Gain, HardLimiter, Compressor, Limiter, Normalizer, NoiseReduction, Amplifier, Reverb, Echo, Distortion, Plugin, Package, RNNoise }
 
 /// <summary>
 /// Ordered, serializable settings, not a live DSP instance or native plugin object.

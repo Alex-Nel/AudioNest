@@ -11,7 +11,7 @@ A digital audio workstation with non-destructive multitrack editing.
 - **Clip and track mixing:** mono/stereo tracks, mute/solo, independent volume and
   stereo balance, live mix controls, and input/output peak meters.
 - **Built-in effects:** gain, compressor, limiter, peak normalizer, multiband noise
-  reduction, amplifier, reverb, echo, and distortion, with exact-value entry,
+  reduction or automatic RNNoise speech cleanup, amplifier, reverb, echo, and distortion, with exact-value entry,
   bypass, and drag-reorderable clip/track chains.
 - **Reusable effect packages:** named chains with grouped controls, independent
   instances, reset/update, and `.audiopack` import/export.
@@ -152,6 +152,14 @@ bypassed. Track effects are processed from fresh state using only this clip, so
 overlaps/earlier clips cannot influence dynamics or normalization. Effect tails
 stop at the clip's end. The usual export dialog defaults to MP3 and suggests the
 clip's name; whole-project export remains available from File → Export….
+
+**Effects → Add Noise Reduction** defaults to **Multiband**. Hover over each
+parameter name for help. Choose **RNNoise** for automatic local speech cleanup.
+It can also suppress music and other wanted sounds, so use it on voice clips
+or tracks. Switching back restores the manual settings. Preparation is
+cancellable with Esc. Distribute the native library alongside the app
+(`rnnoise.dll` on Windows x64). The package also supplies Linux x64/arm64
+binaries; other platforms need a compatible native RNNoise library.
 
 **Loop** beside Snap (**Tools → Loop**) is on by default.
 Playback stops at the last clip and **Space** restarts from the beginning.

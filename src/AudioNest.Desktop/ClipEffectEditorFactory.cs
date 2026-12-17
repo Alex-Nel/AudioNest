@@ -12,7 +12,7 @@ public static class ClipEffectEditorFactory
         EffectKind.HardLimiter or EffectKind.Limiter => new LimiterEffectEditorViewModel(owner, clip, index, spec, isTrack),
         EffectKind.Compressor => new CompressorEffectEditorViewModel(owner, clip, index, spec, isTrack),
         EffectKind.Normalizer => new NormalizerEffectEditorViewModel(owner, clip, index, spec, isTrack),
-        EffectKind.NoiseReduction => new NoiseReductionEffectEditorViewModel(owner, clip, index, spec, isTrack),
+        EffectKind.NoiseReduction or EffectKind.RNNoise => new NoiseReductionEffectEditorViewModel(owner, clip, index, spec, isTrack),
         EffectKind.Amplifier => new AmplifierEffectEditorViewModel(owner, clip, index, spec, isTrack),
         EffectKind.Reverb => new ReverbEffectEditorViewModel(owner, clip, index, spec, isTrack),
         EffectKind.Echo => new EchoEffectEditorViewModel(owner, clip, index, spec, isTrack),

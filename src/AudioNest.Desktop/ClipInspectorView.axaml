@@ -174,7 +174,7 @@
     <DataTemplate DataType="{x:Type local:EffectParameterViewModel}" x:DataType="local:EffectParameterViewModel">
       <StackPanel Spacing="4" Margin="0,0,0,6">
         <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" ToolTip.Tip="{Binding Hint}" />
           <local:EffectParameterValue Grid.Column="1" a:AutomationProperties.Name="{Binding Name}" />
         </Grid>
         <local:EffectParameterSlider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Value}"
@@ -204,7 +204,15 @@
     </DataTemplate>
     <DataTemplate DataType="{x:Type local:NoiseReductionEffectEditorViewModel}" x:DataType="local:NoiseReductionEffectEditorViewModel">
       <StackPanel Spacing="6">
-        <ItemsControl ItemsSource="{Binding Parameters}" />
+        <TextBlock Text="Method" FontSize="12" />
+        <ComboBox SelectedIndex="{Binding MethodIndex, Mode=TwoWay}" HorizontalAlignment="Stretch"
+                  a:AutomationProperties.Name="Noise reduction method">
+          <ComboBoxItem Content="Multiband" />
+          <ComboBoxItem Content="RNNoise" />
+        </ComboBox>
+        <ItemsControl ItemsSource="{Binding Parameters}" IsVisible="{Binding IsMultiband}" />
+        <TextBlock IsVisible="{Binding !IsMultiband}" FontSize="11" TextWrapping="Wrap"
+                   Foreground="{DynamicResource EditorMuted}" Text="Automatically reduces background noise in speech." />
       </StackPanel>
     </DataTemplate>
     <DataTemplate DataType="{x:Type local:AmplifierEffectEditorViewModel}" x:DataType="local:AmplifierEffectEditorViewModel">

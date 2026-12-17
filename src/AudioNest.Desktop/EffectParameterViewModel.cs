@@ -12,6 +12,7 @@ public sealed class EffectParameterViewModel(ClipEffectEditorViewModel owner, st
     double displayScale = 1) : IEffectNumericParameter
 {
     public string Name => name;
+    public string? Hint { get; init; }
     public double Minimum => minimum;
     public double Maximum => maximum;
     public double Step => step;
@@ -48,9 +49,9 @@ public sealed class EffectParameterViewModel(ClipEffectEditorViewModel owner, st
     public void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
 
     /// <summary>Create the shared release-time parameter row.</summary>
-    public static EffectParameterViewModel Release(ClipEffectEditorViewModel owner) =>
-        new(owner, "Release", 1, 2000, 1, s => s.ReleaseMs, (s, v) => s with { ReleaseMs = v }, v => $"{v:0.###} ms");
-        
+    public static EffectParameterViewModel Release(ClipEffectEditorViewModel owner, string? hint = null) =>
+        new(owner, "Release", 1, 2000, 1, s => s.ReleaseMs, (s, v) => s with { ReleaseMs = v }, v => $"{v:0.###} ms") { Hint = hint };
+
     /// <summary>Create a wet-mix row whose exact entry uses percentages.</summary>
     public static EffectParameterViewModel Mix(ClipEffectEditorViewModel owner) =>
         new(owner, "Wet mix", 0, 1, 0.01, s => s.Mix, (s, v) => s with { Mix = v }, v => $"{v * 100:0.###}%", 100);
