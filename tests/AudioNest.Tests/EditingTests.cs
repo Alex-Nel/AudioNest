@@ -36,7 +36,7 @@ public sealed class EditingTests
     }
 
     [Fact]
-    public void MoveBetweenTracksAndDeleteNeverRemoveSource()
+    public void MoveKeepsTheSourceUntilTheLastClipIsDeleted()
     {
         var project = ProjectEdits.AddTrack(TestProjects.Create());
         var clip = project.Tracks[0].Clips[0];
@@ -44,7 +44,20 @@ public sealed class EditingTests
         moved.Validate();
         Assert.Empty(moved.Tracks[0].Clips);
         Assert.Equal(42, moved.Tracks[1].Clips[0].Start);
-        Assert.Single(ProjectEdits.Delete(moved, clip.Id).Assets);
+        Assert.Single(moved.Assets);
+        Assert.Empty(ProjectEdits.Delete(moved, clip.Id).Assets);
+    }
+
+    [Fact]
+    public void DeletingTracksKeepsSharedMediaEvenWhenRemainingClipIsMutedAndLocked()
+    {
+        var project = ProjectEdits.AddTrack(TestProjects.Create());
+        var clip = project.Tracks[0].Clips[0] with { Id = Guid.NewGuid(), Muted = true, Locked = true };
+        project = ProjectEdits.InsertClip(project, project.Assets[0], clip, project.Tracks[1].Id);
+        project = ProjectEdits.DeleteTrack(project, project.Tracks[0].Id);
+        project.Validate();
+        Assert.Single(project.Assets);
+        Assert.Empty(ProjectEdits.DeleteTrack(project, project.Tracks[0].Id).Assets);
     }
 
     [Fact]

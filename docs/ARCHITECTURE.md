@@ -481,6 +481,10 @@ always new, never shared with the callback. Built-in file jobs prepare and
 analyze on a worker using a snapshot of the required sources. Disk scans and
 long bakes use the same staged path for edits, pastes and undo/redo. Slider
 previews debounce for 75 ms on that path. Short edits can prepare synchronously.
+The synchronous frame budget is shared across clips and tracks. Each uncached
+normalizer scan spends its input length. A plugin bake also charges for input
+materialization and each active processing pass. Reused bakes and analyses
+cost no scan frames; disk-backed scans always use the staged path.
 `ProjectAudioSession.Edit` prepares/validates before committing history, so failed
 normalization does not publish a project that differs from the playing graph.
 
@@ -586,6 +590,9 @@ file. Original captures remain available in the working-media folder on import
 failure. `TakeWriter` accepts complete float frames in a preallocated two-second
 ring. A writer thread drains to IEEE float WAV. Stop joins it and finalizes
 the header. Queue overflow and write failure stop acceptance and report an error.
+Overflow drains the accepted prefix. If the writer itself fails, pending frames
+become drops in addition to rejected input. Diagnostics retain the final counts
+and failure flag until the next recording, including errors during finalization.
 The writer flushes roughly once per second and checks for four seconds of
 headroom above the 32 MiB disk reserve. A `.pending` sidecar identifies an
 unfinished take. Startup recovery requires exclusive access and verifies the
@@ -684,7 +691,11 @@ media authenticity system, or guarantee against every power-loss scenario.
 The loader accepts only project-relative paths within the project directory and
 reports missing media. The path check is lexical, not an OS sandbox against
 symlink/reparse-point tricks; do not treat project files as trusted executables.
-There is no automatic media collection, relinking UI, or crash-recovery browser.
+Clip and track deletion drop unreferenced assets in the same history entry.
+Muted and locked clips count as uses. Open discards stale entries from older
+projects before file access; Save only copies referenced assets.
+History and clipboard leases follow normal retirement. No files are collected
+from workspace or portable folders. There is no relinking UI or crash-recovery browser.
 
 JSON uses explicit `JsonSerializerContext` metadata, and DI uses explicit factories.
 Avalonia uses compiled bindings. AudioNest introduces no dynamic assembly scanning
@@ -763,6 +774,10 @@ immutable sample data, not mutable processors. Seeks into baked chains read alre
 history. Built-in-only chains retain the live processor/reset path. Preparation
 and history restoration complete before publishing metadata; failures retain the
 previous project. Native preparation during Open is staged before clearing media.
+Registry changes during a background refresh cancel the obsolete candidate
+and queue one refresh against the latest catalog. Explicit cancellation also
+clears that retry. Cancellation leaves playback and prior error state intact;
+a failed refresh still pauses playback. Tools → Refresh plugins retries the graph.
 
 The inspector presents Open plugin interface plus the usual section bypass/header.
 A modal `PluginEditorWindow` owns a separate instance, Avalonia native child host,

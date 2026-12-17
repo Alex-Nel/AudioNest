@@ -35,6 +35,35 @@ public sealed class UiInteractionTests
             new JsonProjectStore(), Path.Combine(directory.Path, "workspace"));
 
     [AvaloniaFact]
+    public async Task CuttingTheLastClipRemovesItsAssetInOneEditAndKeepsClipboardAndFiles()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var vm = Create(backend, directory);
+        var input = TestProjects.WriteWave(directory.Path);
+        await vm.ImportAsync(input);
+        var row = vm.Project.Tracks[0];
+        vm.Select(row.Id, row.Clips[0].Id);
+        var before = vm.Project;
+        var original = Assert.Single(before.Assets);
+        vm.Cut();
+        Assert.Empty(vm.Project.Assets);
+        vm.Undo();
+        Assert.Same(before, vm.Project);
+        vm.Redo();
+        Assert.Empty(vm.Project.Assets);
+        var path = Path.Combine(directory.Path, "clean.audionest");
+        await vm.SaveAsync(path);
+        Assert.Empty((await new JsonProjectStore().LoadAsync(path)).Assets);
+        Assert.Empty(Directory.GetFiles(path + ".media"));
+        Assert.True(File.Exists(original.Path));
+        vm.Paste();
+        var restored = Assert.Single(vm.Project.Assets);
+        Assert.Equal(original.Path, restored.Path);
+        Assert.Equal(restored.Id, vm.SelectedClip?.AssetId);
+    }
+
+    [AvaloniaFact]
     public async Task OnlyRulerSeeksAndDraggingClipsPreservesCursor()
     {
         using var directory = new TempDirectory();

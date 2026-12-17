@@ -6,6 +6,16 @@ namespace AudioNest.Application;
 /// <summary>Pure edit operations; invalid edits cannot partially mutate a project.</summary>
 public static class ProjectEdits
 {
+    /// <summary>Muted and locked clips still own their inputs. History and clipboard
+    /// retain their own references; this edit never removes files from disk.</summary>
+    public static AudioProject RemoveUnusedMedia(AudioProject project)
+    {
+        if (project.Assets.IsEmpty) return project;
+        var used = project.Tracks.SelectMany(track => track.Clips).Select(clip => clip.AssetId).ToHashSet();
+        var assets = project.Assets.RemoveAll(asset => !used.Contains(asset.Id));
+        return assets == project.Assets ? project : project with { Assets = assets };
+    }
+
     /// <summary>Add a stereo track by default.</summary>
     public static AudioProject AddTrack(AudioProject project) => AddTrack(project, TrackChannelLayout.Stereo);
     /// <summary>Append a track with the requested layout and a sequential display name.</summary>
@@ -17,7 +27,7 @@ public static class ProjectEdits
     {
         var tracks = project.Tracks.RemoveAll(t => t.Id == id);
         if (tracks.Length == project.Tracks.Length) throw new ArgumentException("Track not found.", nameof(id));
-        return project with { Tracks = tracks };
+        return RemoveUnusedMedia(project with { Tracks = tracks });
     }
 
     /// <summary>Apply a transformation to one track, preserving the original project on a no-op.</summary>
@@ -90,6 +100,10 @@ public static class ProjectEdits
 
     /// <summary>Remove a single clip from its containing track.</summary>
     public static AudioProject Delete(AudioProject project, Guid clipId) =>
+        RemoveUnusedMedia(DetachClip(project, clipId));
+
+    // Moving also detaches a clip, but its source must survive until reinsertion.
+    private static AudioProject DetachClip(AudioProject project, Guid clipId) =>
         UpdateTrack(project, FindTrack(project, clipId).Id,
             t => t with { Clips = t.Clips.RemoveAll(c => c.Id == clipId) });
 
@@ -120,13 +134,13 @@ public static class ProjectEdits
         var clip = FindTrack(project, clipId).Clips.First(c => c.Id == clipId);
         if (clip.Locked) return project;
         // Remove it from its old track before appending it to the destination.
-        return UpdateTrack(Delete(project, clipId), destinationTrack,
+        return UpdateTrack(DetachClip(project, clipId), destinationTrack,
             t => t with { Clips = t.Clips.Add(clip with { Start = start }) });
     }
 
     /// <summary>Remove all selected clip IDs across tracks in a new project snapshot.</summary>
     public static AudioProject DeleteClips(AudioProject project, IReadOnlySet<Guid> ids) =>
-        project with { Tracks = WithoutClips(project, ids).ToImmutableArray() };
+        RemoveUnusedMedia(project with { Tracks = WithoutClips(project, ids).ToImmutableArray() });
 
     private static IEnumerable<AudioTrack> WithoutClips(AudioProject project, IReadOnlySet<Guid> ids) =>
         project.Tracks.Select(t => t with { Clips = t.Clips.RemoveAll(c => ids.Contains(c.Id)) });
@@ -138,22 +152,22 @@ public static class ProjectEdits
 
         // A locked member anchors the whole group; never silently change spacing.
         if (selected.Length == 0 || selected.Any(c => c.Clip.Locked)) return project;
-        
+
         // Clamp one shared delta for the whole group so relative time/track spacing cannot drift.
         frameDelta = Math.Clamp(frameDelta, -selected.Min(c => c.Clip.Start), long.MaxValue - selected.Max(c => c.Clip.End));
         trackDelta = Math.Clamp(trackDelta, -selected.Min(c => c.Track), project.Tracks.Length - 1 - selected.Max(c => c.Track));
-        
+
         if (frameDelta == 0 && trackDelta == 0) return project;
-        
+
         // Remove the group first, then reinsert it into the new immutable track records.
         var tracks = WithoutClips(project, ids).ToArray();
-        
+
         foreach (var item in selected)
         {
             var i = item.Track + trackDelta;
             tracks[i] = tracks[i] with { Clips = tracks[i].Clips.Add(item.Clip with { Start = item.Clip.Start + frameDelta }) };
         }
-        
+
         return project with { Tracks = tracks.ToImmutableArray() };
     }
 

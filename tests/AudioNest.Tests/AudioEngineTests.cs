@@ -8,6 +8,24 @@ namespace AudioNest.Tests;
 
 public sealed class AudioEngineTests
 {
+    [Fact]
+    public async Task FailedFinalizationRetainsLossUntilTheNextRecording()
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var engine = new AudioEngine(backend);
+        engine.Recording.Start(temp.Path, Guid.NewGuid(), new(48000, 2), null);
+        backend.Recording!.Writer = new(12, 3, false);
+        backend.Recording.StopError = new IOException("Could not finalize");
+        await Assert.ThrowsAsync<IOException>(() => engine.Recording.StopAsync());
+        Assert.Equal(RecordingStatus.Idle, engine.Recording.State.Status);
+        Assert.Equal(new WriterMetrics(0, 15, true), engine.Diagnostics.Snapshot().Writer);
+        engine.Recording.Start(temp.Path, Guid.NewGuid(), new(48000, 2), null);
+        Assert.Equal(default, engine.Diagnostics.Snapshot().Writer);
+        await engine.Recording.StopAsync();
+        Assert.Equal(default, engine.Diagnostics.Snapshot().Writer);
+    }
+
     // A non-array source with different availability for real-time and exact reads.
     private sealed class Source : IAudioSource, IRealtimeAudioReader, IOfflineAudioReader, IWaveform
     {

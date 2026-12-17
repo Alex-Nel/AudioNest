@@ -7,6 +7,29 @@ namespace AudioNest.Tests;
 
 public sealed class PersistenceTests
 {
+    [Fact]
+    public async Task LegacyUnusedMediaIsSkippedBeforeFileAccessAndRemovedOnNextSave()
+    {
+        using var directory = new TempDirectory();
+        var source = TestProjects.WriteWave(directory.Path);
+        var store = new JsonProjectStore();
+        var path = Path.Combine(directory.Path, "legacy.audionest");
+        await store.SaveAsync(TestProjects.Create() with { Assets = [new(TestProjects.AssetId, source, 10)] }, path);
+        var json = JsonNode.Parse(File.ReadAllText(path))!;
+        var assets = json["assets"]!.AsArray();
+        var stale = assets[0]!.DeepClone();
+        stale["id"] = Guid.NewGuid();
+        stale["path"] = "missing.wav";
+        assets.Add(stale);
+        File.WriteAllText(path, json.ToJsonString());
+
+        var loaded = await store.LoadAsync(path);
+        Assert.Equal(TestProjects.AssetId, Assert.Single(loaded.Assets).Id);
+        Assert.Contains("missing.wav", File.ReadAllText(path));
+        await store.SaveAsync(loaded, path);
+        Assert.DoesNotContain("missing.wav", File.ReadAllText(path));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

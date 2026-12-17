@@ -18,8 +18,19 @@ internal sealed class TakeWriter : IDisposable
     private volatile bool _done;
     private volatile bool _overflow;
     private long _dropped;
-    internal WriterMetrics Metrics => new(Math.Max(0, PendingSamples) / _format.Channels,
-        Volatile.Read(ref _dropped), _failure is not null);
+    internal WriterMetrics Metrics
+    {
+        get
+        {
+            // Overflow rejects new input but still drains the accepted prefix.
+            // A dead consumer instead strands every unwritten frame, including
+            // any publication racing the fault. Never count that tail twice.
+            var stopped = _failure is not null;
+            var pending = Math.Max(0, PendingSamples) / _format.Channels;
+            var rejected = Volatile.Read(ref _dropped);
+            return stopped ? new(0, rejected + pending, true) : new(pending, rejected, _overflow);
+        }
+    }
 
     private volatile Exception? _failure;
     private bool _closed;
@@ -124,12 +135,19 @@ internal sealed class TakeWriter : IDisposable
         _worker.Join();
         try
         {
-            WriteHeader(_file, _format, _written);
-            _file.Flush(true);
+            using (_file)
+            {
+                WriteHeader(_file, _format, _written);
+                _file.Flush(true);
+            }
             if (_failure is not null) throw new IOException($"Writing the take failed: {_failure.Message}", _failure);
             File.Delete(_marker);
             if (_overflow) throw new IOException("Recording stopped because the audio writer fell behind. Only the captured prefix was saved.");
         }
-        finally { _file.Dispose(); }
+        catch (Exception error)
+        {
+            _failure ??= error;
+            throw;
+        }
     }
 }
