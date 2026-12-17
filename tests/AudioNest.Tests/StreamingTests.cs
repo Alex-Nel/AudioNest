@@ -82,6 +82,29 @@ public sealed class StreamingTests
     }
 
     [Fact]
+    public void DiskPlaybackCountsSilentRemainderAndCanSeekBackIntoAudio()
+    {
+        using var backend = new FakeBackend();
+        using var source = new ControlledSource(100, 0.25f);
+        source.Continue.Set();
+        using var transport = new AudioTransport(backend) { StopAtProjectEnd = false };
+        transport.SetPlan(new RenderPlan(TestProjects.Create(100), _ => new(source, source)));
+        transport.Play();
+        var samples = new float[256];
+        Pull(transport, backend, samples);
+        Assert.Equal(128, transport.Position);
+        Assert.Equal(0.25f, samples[199]);
+        Assert.All(samples[200..], s => Assert.Equal(0, s));
+        Pull(transport, backend, samples);
+        Assert.All(samples, s => Assert.Equal(0, s));
+        Assert.Equal(256, transport.Position);
+        transport.Seek(8);
+        Pull(transport, backend, samples);
+        Assert.Equal(0.25f, samples[0]);
+        Assert.Equal(136, transport.Position);
+    }
+
+    [Fact]
     public async Task EndOfPlaybackRetiresWorkerAndReplayPrimesAgain()
     {
         using var backend = new FakeBackend();

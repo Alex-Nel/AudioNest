@@ -140,6 +140,7 @@ public partial class MainWindow
         Item(tools, "Razor tool", () => _vm.SetTool(TimelineTool.Razor), Editable, "C", () => _vm.IsRazorTool);
         Separate(tools);
         Item(tools, "Snap clips", () => _vm.IsSnappingEnabled = !_vm.IsSnappingEnabled, check: () => _vm.IsSnappingEnabled);
+        Item(tools, "Loop", () => _vm.StopAtProjectEnd = !_vm.StopAtProjectEnd, check: () => _vm.StopAtProjectEnd);
 
         var help = Section("Help");
         AsyncItem(help, "Keyboard shortcuts", () => new KeyboardShortcutsWindow().ShowDialog(this));

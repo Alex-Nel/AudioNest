@@ -34,10 +34,25 @@ public sealed partial class MainViewModel
         PropertyChanged?.Invoke(this, StatusBarChanged);
     }
 
+    public bool StopAtProjectEnd
+    {
+        get => _engine.Transport.StopAtProjectEnd;
+        set
+        {
+            if (StopAtProjectEnd == value) return;
+            _engine.Transport.StopAtProjectEnd = value;
+            Notify();
+        }
+    }
+
     private void RefreshTransport(TransportState transport, bool resize = false)
     {
         if (_shownPosition != transport.Position)
         {
+            // Grow into the timeline's five-second margin without relayout on every tick.
+            if (transport.Position > transport.Duration && transport.SampleRate > 0)
+                resize |= _shownPosition / transport.SampleRate != transport.Position / transport.SampleRate;
+            else if (_shownPosition > transport.Duration) resize = true;
             _shownPosition = transport.Position;
             PropertyChanged?.Invoke(this, TimeChanged);
             PropertyChanged?.Invoke(this, FramesChanged);

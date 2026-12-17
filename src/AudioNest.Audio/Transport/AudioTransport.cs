@@ -15,6 +15,7 @@ public readonly record struct TransportState(long Position, long Duration, int S
 public interface IAudioTransport : ITransportClock
 {
     TransportState State { get; }
+    bool StopAtProjectEnd { get; set; }
     void Play();
     void Pause();
     void Stop();
@@ -38,6 +39,12 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
     private RenderPlan? _renderedPlan;
     private long _position;
     private int _playing;
+    private volatile bool _stopAtProjectEnd = true;
+    public bool StopAtProjectEnd
+    {
+        get => _stopAtProjectEnd;
+        set => _stopAtProjectEnd = value;
+    }
     private bool _waitingForAudio;
     private ReadAhead? _prefetch;
     private readonly object _startup = new();
@@ -111,7 +118,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
         if (_plan is null || _plan.Duration == 0 || IsPlaying) return;
 
         if (_prefetch is not null) Quiesce();
-        if (Position >= _plan.Duration)
+        if (StopAtProjectEnd && Position >= _plan.Duration)
         {
             _output?.Stop();
             _plan.Reset();
@@ -224,7 +231,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
 
         _plan?.Reset();
         Interlocked.Exchange(ref _position, frame);
-        if (resume && Position < (_plan?.Duration ?? 0)) Play();
+        if (resume && (!StopAtProjectEnd || Position < (_plan?.Duration ?? 0))) Play();
     }
 
     /// <summary>Pause, clear processor state, and rewind to the timeline origin.</summary>
@@ -252,14 +259,16 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
         {
             output.Clear();
             Volatile.Write(ref _waitingForAudio, false);
-            if (ReferenceEquals(plan, Volatile.Read(ref _plan))) FinishPlayback();
+            if (!ReferenceEquals(plan, Volatile.Read(ref _plan))) return;
+            if (StopAtProjectEnd) FinishPlayback();
+            else AdvanceThroughSilence(position, output.Length / OutputChannels);
             return;
         }
 
         // One callback writer. No event dispatch, logging, locks or per-block objects.
         var timed = Metrics.TimeCallbacks;
         var start = timed ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        if (plan.DiskVoices.Length == 0) RenderReady(plan, position, output);
+        if (plan.DiskVoices.Length == 0) RenderReady(plan, position, output, output.Length / OutputChannels);
         else RenderWindow(plan, position, output);
 
         if (timed) Metrics.Rendered(start, output.Length / OutputChannels, plan.Format.SampleRate);
@@ -296,7 +305,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
             // Never carry the old graph past a shortened edit boundary.
             var limit = Math.Min(primed.Duration, plan.Duration) - position;
             var samples = (int)Math.Min(output.Length / OutputChannels, limit) * OutputChannels;
-            RenderReady(primed, position, output[..samples]);
+            RenderReady(primed, position, output[..samples], output.Length / OutputChannels);
             output[samples..].Clear();
         }
         finally { reader.Exit(); }
@@ -310,7 +319,7 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
         output.Clear();
     }
 
-    private void RenderReady(RenderPlan plan, long position, Span<float> output)
+    private void RenderReady(RenderPlan plan, long position, Span<float> output, int deviceFrames)
     {
         var frames = (int)Math.Min(plan.Duration - position, output.Length / OutputChannels);
         if (!plan.TryReserve(position, frames))
@@ -341,12 +350,24 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
         }
         OutputMeter.Measure(output);
 
-        // Advance in frames, not interleaved samples, and never beyond the project endpoint.
+        // Count the silent remainder of a partial device block only at the
+        // actual endpoint, never while waiting for a longer replacement plan.
         var next = position + frames;
+        var atEnd = next >= (Volatile.Read(ref _plan)?.Duration ?? plan.Duration);
+        if (atEnd && !StopAtProjectEnd)
+        {
+            AdvanceThroughSilence(position, deviceFrames);
+            return;
+        }
         Interlocked.Exchange(ref _position, next);
-        // The worker may still be priming a longer live replacement while
-        // we finish the last protected block of the old graph.
-        if (next >= (Volatile.Read(ref _plan)?.Duration ?? plan.Duration)) FinishPlayback();
+        if (atEnd) FinishPlayback();
+    }
+
+    private void AdvanceThroughSilence(long position, int deviceFrames)
+    {
+        var next = position + Math.Min(long.MaxValue - position, deviceFrames);
+        Interlocked.Exchange(ref _position, next);
+        if (next == long.MaxValue) FinishPlayback();
     }
 
     // Fold only the finished mix. Track layout, pan, plugins and effects always run in the project graph.
