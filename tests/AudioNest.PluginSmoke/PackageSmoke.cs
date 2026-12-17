@@ -157,6 +157,16 @@ internal static class PackageSmoke
     private static async Task VerifyAudioDevicesAsync(MainWindow window, MainViewModel vm, string directory)
     {
         var project = vm.Project;
+        var view = window.FindControl<Menu>("EditorMenuBar")!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "View"));
+        view.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Audio Diagnostics…")).Command!.Execute(null);
+        var monitor = window.OwnedWindows.OfType<AudioDiagnosticsWindow>().Single();
+        await Task.Delay(1100);
+        var report = monitor.FindControl<TextBlock>("Report")!.Text;
+        if (report is null || !report.Contains("PLAYBACK") || report.Contains(directory) || !window.IsEnabled)
+            throw new InvalidOperationException("Native AOT diagnostics report failed.");
+        monitor.Close();
+        Console.WriteLine("Audio diagnostics: Native AOT modeless report passed.");
+
         var edit = window.FindControl<Menu>("EditorMenuBar")!.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Edit"));
         edit.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "Input/Output Devices…")).Command!.Execute(null);
         await Task.Delay(100);

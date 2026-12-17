@@ -40,6 +40,7 @@ public sealed class JsonProjectStore : IProjectStore
 
             if (!File.Exists(destination))
             {
+                Hardware.AudioDiskSpace.Require(mediaDirectory, source.Length, "project media");
                 // Copy to a unique temporary path so cancelled/failed writes cannot
                 // leave a partially written file under its content-addressed name.
                 var copying = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -53,6 +54,7 @@ public sealed class JsonProjectStore : IProjectStore
                         target.Flush(true);
                     }
 
+                    cancellationToken.ThrowIfCancellationRequested();
                     File.Move(copying, destination, false);
                 }
                 finally { if (File.Exists(copying)) File.Delete(copying); }
@@ -78,6 +80,7 @@ public sealed class JsonProjectStore : IProjectStore
                 stream.Flush(true);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(temp, path, true);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

@@ -1,5 +1,4 @@
 using AudioNest.Application;
-using AudioNest.Audio;
 using AudioNest.Hardware;
 using AudioNest.Hardware.SoundFlow;
 using AudioNest.Persistence;
@@ -13,6 +12,7 @@ namespace AudioNest.Desktop;
 public partial class App : Avalonia.Application
 {
     private ServiceProvider? _services;
+
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
     /// <summary>Build desktop services and release them when the application exits.</summary>
@@ -24,17 +24,27 @@ public partial class App : Avalonia.Application
             var services = new ServiceCollection();
             services.AddSingleton<IAudioBackend>(_ => new SoundFlowBackend());
             services.AddSingleton<IProjectStore>(_ => new JsonProjectStore());
-            services.AddSingleton(_ => new AudioDeviceSettingsStore(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AudioNest", "Settings")));
             services.AddSingleton(_ => new ProjectSession());
-            services.AddSingleton(p => new AudioLibrary(p.GetRequiredService<IAudioBackend>()));
-            services.AddSingleton(p => new AudioTransport(p.GetRequiredService<IAudioBackend>()));
+            services.AddSingleton(p => DesktopAudio.Create(p.GetRequiredService<IAudioBackend>()));
             services.AddSingleton(p => new MainViewModel(
-                p.GetRequiredService<ProjectSession>(), p.GetRequiredService<AudioLibrary>(),
-                p.GetRequiredService<AudioTransport>(), p.GetRequiredService<IAudioBackend>(),
-                p.GetRequiredService<IProjectStore>(), audioDevices: p.GetRequiredService<AudioDeviceSettingsStore>()));
+                p.GetRequiredService<ProjectSession>(), p.GetRequiredService<DesktopAudio>(),
+                p.GetRequiredService<IProjectStore>()));
+
             _services = services.BuildServiceProvider();
-            desktop.MainWindow = new MainWindow(_services.GetRequiredService<MainViewModel>());
+            var paths = _services.GetRequiredService<DesktopAudio>().Paths;
+            var vm = _services.GetRequiredService<MainViewModel>();
+            var window = new MainWindow(vm);
+            desktop.MainWindow = window;
+            window.Opened += async (_, _) =>
+            {
+                try
+                {
+                    var takes = await Task.Run(() => TakeRecovery.Recover(paths.Media));
+                    if (window.IsVisible && takes.Count > 0) await window.ShowRecoveredTakesAsync(takes);
+                }
+                catch (Exception error) { if (window.IsVisible) vm.ReportError(error); }
+            };
+
             // Dispose session/transport/backend services only after the desktop lifetime ends.
             desktop.Exit += (_, _) => _services.Dispose();
         }

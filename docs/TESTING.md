@@ -6,6 +6,123 @@ including failed-preparation rollback, reference-identity reuse, callback alloca
 limits, capture cancellation and atomic saves. Run the full native-enabled suite,
 format checks and Native AOT smoke/startup checks rather than relying on compilation alone.
 
+## Engine boundaries
+
+See [Audio health](AUDIO_HEALTH.md) for diagnostics semantics, performance
+comparisons, resource checkpoints, accelerated stress and opt-in device testing.
+
+`AudioEngineTests` uses a generated source with independent real-time/offline
+readers to check 64-bit positions, balanced reservations, whole-callback silence
+and echo continuity across retry and live replacement. It checks device-release
+failures during edits/history/open, save during playback, retained command guards,
+superseded jobs, clipboard source identity and cancellation during encoder
+finalization. `ClipExportTests` checks that detached exports with and without
+plugins preserve playback's prepared audio. `CodecTests` compares
+sequential decoder frames with the RAM import path and checks file release.
+Run `Category=AudioAllocation` separately with `Allocation.runsettings`.
+
+`SessionOwnershipTests` exercises RAM and disk variants across library replacement,
+single-use media publication, delayed project loads and saves, rollback of failed
+imports, custom workspace propagation to drafts, and header/selection identity
+through reorder and undo. The delayed store deliberately completes after an edit;
+revision checks must work even if the store cannot cancel an in-flight read.
+
+## Disk streaming
+
+`StreamingTests` forces spill with small byte budgets. It compares RAM and
+disk through playback and offline DSP, exercises delayed/failing page reads
+and superseded seeks, and checks leases, cancellation, history, editor state,
+and recording limits. Desktop imports cover 599/600/601 seconds. A generated
+601-second WAV exercises desktop import, undo/redo, save, reopen and tail export.
+Tests also block a read across Stop and disposal, replay after automatic worker
+retirement, inject a low-space error during capture, and recover a partial
+stereo frame while another take is still open. For manual recovery testing,
+terminate the desktop during a disposable recording, restart, import the WAV
+listed at startup and check the tail. Restart again to check it is not relisted.
+`CodecTests` compares all five round trips with sequential disk ingestion.
+The native smoke compares asynchronous VST2/VST3 disk bakes with the RAM renderer.
+
+`LargeWaveTests` checks both sides of the RIFF size boundary for PCM16 and
+float32, counts above 2³² frames, RF64/BW64 decoding, truncation and legacy
+take recovery. For a full-size check, allow at least 13 GiB of free space for
+the output and decoded PCM. Place one stereo frame (0.25, -0.5) at frame
+1,073,741,841 in an otherwise empty project. Export WAV and decode through
+`AudioLibrary`. The Windows x64 Release probe produced 4,294,967,448 bytes,
+1,073,741,842 decoded frames and the expected last sample in each channel.
+It also recovered a marked float32 stereo take containing 536,870,913 frames
+and one partial byte, preserving both final samples.
+
+`CompressedBoundaryTests` covers FLAC counts, unknown duration, resampling,
+truncated input, rejected mixdown and errors swallowed by native callbacks.
+`LongCodecTests` exercises MP3, AAC, FLAC and Ogg encoding, disk import,
+tail reads and backward access. By default it uses short signals. To run the
+full 2,147,495,993-frame case, set `AUDIONEST_LONG_CODEC_DIR` to a dedicated
+writable directory with at least 13 GiB free per concurrent test. For example:
+
+```powershell
+$env:AUDIONEST_LONG_CODEC_DIR = 'D:\AudioScratch'
+try {
+    dotnet test tests/AudioNest.Tests -c Release --filter 'FullyQualifiedName~LongCodecTests'
+} finally { Remove-Item Env:AUDIONEST_LONG_CODEC_DIR }
+```
+
+The large lossless cases use noise to force encoded output above 4 GiB.
+MP3 and AAC use a tone at the end of silence and allow bounded codec padding.
+For M4A, compare decoding an AAC fixture against a copy with a 4 GiB extended
+`free` box before `mdat` and corresponding `co64` offsets. The audio samples
+must match exactly. This checks container addressing separately from duration.
+
+`AudioCacheTests` verifies cross-session reuse for relocated media, corruption
+recovery, same-size source edits, format changes, concurrent publication,
+cancellation, quota eviction, age expiry, disabled/unavailable storage, and
+clearing while an audio handle is live. The headless Edit-menu test exercises
+usage, validation, clearing and limit persistence without changing project history.
+For a manual check, reopen a saved long session, clear **Edit → Audio Cache…**
+during playback, then seek and export. Close and reopen to rebuild from originals.
+
+Windows x64 Release cache probe: a generated five-minute stereo PCM16 WAV
+at 48 kHz, SoundFlow warmed up, fresh library per load, same process and
+warm OS file cache. Three loads each measured a median 359 ms with retention
+disabled and 61 ms on verified hits. The initial cache fill took 826 ms.
+These are `DecodeAsync` times, excluding project I/O, UI and effect preparation;
+device speed, codec and cold filesystem reads can change the tradeoff.
+
+The scalability tests compare shuffled, overlapping disk clips against a
+scalar reference in project order, including silent gaps and backward seeks.
+Allocation checks use 2,048 out-of-order disk clips with track processing.
+Waveform checks compare adjacent mono/stereo columns to RAM across read
+boundaries and source changes. Preparation tests cover reuse and invalidation.
+
+Windows x64 Release microbenchmark, before/after clip scheduling and vectorized
+mixing: one track, reverse-ordered contiguous 256-frame clips, one active at a
+time, shared RAM stereo source, volume 0.84 and pan 0.25. Tiered compilation
+disabled; median of five 6,000-block `RenderPlan.Render` loops after 2,000
+warmup blocks. Both versions allocated zero managed bytes in a separate
+2,000-block loop. These numbers exclude disk, device and graph preparation.
+
+| Clips | Previous µs/block | Updated µs/block |
+|---:|---:|---:|
+| 8 | 2.159 | 1.199 |
+| 128 | 2.410 | 1.214 |
+| 2,048 | 9.335 | 1.261 |
+| 10,000 | 30.342 | 1.308 |
+
+Windows x64 development probe (i7-8700, Samsung 870 QVO SATA SSD): generated
+48 kHz float stereo, eight offset voices sharing a source, 30 seeks, then
+1,200 paced 256-frame fake-device callbacks per duration. Managed data is
+live heap after collection; build time includes PCM and peaks, not decoding.
+
+| Source | Cache bytes | Build | Managed | Working set | Seek p95 | Callback p99 |
+|---|---:|---:|---:|---:|---:|---:|
+| 10 min | 232,319,616 | 0.44 s | 5.32 MiB | 39.6 MiB | 16.1 ms | 0.066 ms |
+| 1 hour | 1,393,919,904 | 2.25 s | 5.32 MiB | 43.1 MiB | 16.7 ms | 0.064 ms |
+| 4 hours | 5,575,679,376 | 79.41 s | 5.39 MiB | 45.4 MiB | 17.8 ms | 0.124 ms |
+
+No misses were observed in these short runs. They predate the seek-worker
+reuse optimization. Repeat on physical devices for 30 minutes under export
+load, then run multi-hour playback, sustained capture, disk-full recovery,
+and the remaining [platform matrix](DISK_STREAMING_PLAN.md#verification-and-acceptance).
+
 ## Track channel layout
 
 `TrackLayoutTests` checks pointer/keyboard selection, exclusive checked state,
@@ -189,7 +306,8 @@ The checks run in the functional suite on every platform and as a separate diagn
 step before each configuration's tests; a focused failure does not suppress those tests.
 Each configuration runs complementary `Category!=AudioAllocation` and
 `Category=AudioAllocation` partitions. All existing cases run, and either partition
-failing fails the job; no case is omitted or newly skipped. Only the allocation
+failing fails the job. The physical endurance case explicitly skips unless
+selected by `Test-AudioDevice.ps1`. Only the allocation
 partition uses `Allocation.runsettings` to disable concurrent/background GC in its
 testhost. Both partitions retain normal JIT/tiering settings. Reports are
 `tests.trx` (functional) and `allocation-tests.trx` (budgets).
@@ -479,7 +597,7 @@ Use disposable test material first:
   material for acceptable control-thread preparation time and cached target edits.
 - Open v1/v2/v3/v4/v5 projects and verify unchanged sound, neutral defaults, preserved
   legacy gain/clipping, v8 saving, and parameter round trips.
-- Verify dark startup and checked Tools → Dark mode, then toggle to light and back
+- Verify dark startup and checked View → Dark mode, then toggle to light and back
   without dirtying the project. Check dark styling in owned dialogs as well.
 - Test Noise Reduction with quiet hiss/hum, voice/music over noise, asymmetric
   stereo, and low-level wanted details. Adjust noise floor/reduction/attack/release,
@@ -534,8 +652,8 @@ Use disposable test material first:
   meter decay, clipping-range peaks, stopping, and restarting.
 - Deny microphone permission or unplug an input device and check error handling.
   Capture-device disconnect/dropout recovery is not yet implemented.
-- Keep takes below ten minutes (the import cap). If a longer recording fails
-  import, its original WAV remains in the local working-media directory.
+- Record past ten minutes, stop, and verify that the entire take imports as one
+  undoable clip. If import fails, verify the WAV remains in the working-media directory.
 - Save, move both project and `.media` folder, remove the original import source,
   reopen, and export. Verify Save As does not alter the old project.
 - Close a clean project; close a dirty one and test both discard and keep editing.
@@ -546,4 +664,4 @@ Use disposable test material first:
 
 Local verification covers Windows x64 build, tests, native AOT compilation, and
 native startup/clean shutdown. Physical audio I/O, macOS/Linux execution, and
-long-duration/stress/performance acceptance remain manual work.
+real-time endurance acceptance still require the target machines.

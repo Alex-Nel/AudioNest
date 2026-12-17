@@ -9,15 +9,12 @@ public sealed partial class MainViewModel
 {
     /// <summary>Return a resized track height or the default timeline height.</summary>
     public double TrackHeight(Guid id) => _trackHeights.GetValueOrDefault(id, TimelineMetrics.TrackHeight);
+
     /// <summary>Sum the heights of all tracks preceding an index.</summary>
     public double TrackTop(int index) => Project.Tracks.Take(index).Sum(t => TrackHeight(t.Id));
 
     /// <summary>Find a track's current index, or -1 if it has been removed.</summary>
-    public int TrackIndex(Guid id)
-    {
-        for (var i = 0; i < Project.Tracks.Length; i++) if (Project.Tracks[i].Id == id) return i;
-        return -1;
-    }
+    public int TrackIndex(Guid id) => _timeline.Row(id);
 
     /// <summary>Map a vertical timeline coordinate to its track, accounting for resized rows.</summary>
     public int TrackIndexAt(double y)
@@ -58,7 +55,7 @@ public sealed partial class MainViewModel
 
         SelectedTrackId = track;
         SelectedClipId = clip;
-        if (clip is { } primary) SelectedTrackId = ProjectEdits.FindTrack(Project, primary).Id;
+        if (clip is { } primary) SelectedTrackId = _timeline.Parent(primary).Id;
         _trackFocused = clip is null && track is not null && focusTrack;
 
         Notify();
@@ -72,7 +69,7 @@ public sealed partial class MainViewModel
     {
         if (CanEdit)
         {
-            _transport.Seek(frame);
+            _engine.Transport.Seek(frame);
             Notify();
         }
     }
@@ -117,11 +114,16 @@ public sealed partial class MainViewModel
     public void AddMonoTrack() => AddTrack(TrackChannelLayout.Mono);
 
     /// <summary>Append a track in one edit, then focus it if the edit succeeded.</summary>
-    private void AddTrack(TrackChannelLayout layout)
+    private void AddTrack(TrackChannelLayout layout, Action? afterSelect = null)
     {
         var count = Project.Tracks.Length;
-        Edit(layout == TrackChannelLayout.Mono ? "Add mono track" : "Add stereo track", p => ProjectEdits.AddTrack(p, layout));
-        if (Project.Tracks.Length > count) Select(Project.Tracks[^1].Id, null);
+        Edit(layout == TrackChannelLayout.Mono ? "Add mono track" : "Add stereo track", p => ProjectEdits.AddTrack(p, layout),
+            afterCommit: () =>
+            {
+                if (Project.Tracks.Length <= count) return;
+                Select(Project.Tracks[^1].Id, null);
+                afterSelect?.Invoke();
+            });
     }
 
     /// <summary>Switch between selection and razor interactions.</summary>
@@ -156,12 +158,10 @@ public sealed partial class MainViewModel
     public void Copy()
     {
         if (!HasSelectedClip) return;
-        _clipboard = ClipClipboardGroup.Capture(Project, _selected);
-        _clipboardBuffers.Clear();
-
-        // Preserve decoded audio even if the source project is later replaced.
-        foreach (var item in _clipboard.Clips) _clipboardBuffers[item.Item.Asset.Id] = _library[item.Item.Asset.Id, Format];
-        _status = $"{_clipboard.Clips.Length} clip(s) copied.";
+        var captured = _audioSession.Copy(_selected);
+        _clipboard?.Dispose();
+        _clipboard = captured;
+        _status = $"{_clipboard.Count} clip(s) copied.";
         Notify();
     }
 
@@ -181,45 +181,20 @@ public sealed partial class MainViewModel
     {
         if (!CanPaste) return;
 
-        var group = _clipboard!;
         var baseIndex = destination is { } dest ? TrackIndex(dest) : 0;
 
         if (baseIndex < 0) baseIndex = Project.Tracks.Length;
 
-        var inserted = new List<Guid>();
-        var assets = new Dictionary<Guid, AudioAsset>();
-        
-        // Reuse identical project assets; otherwise assign new IDs to copied media.
-        foreach (var item in group.Clips)
+        _ = RunAsync(async token =>
         {
-            var source = item.Item.Asset;
-            if (assets.ContainsKey(source.Id)) continue;
-            var asset = Project.Assets.FirstOrDefault(a => a == source) ?? source with { Id = Guid.NewGuid() };
-            assets[source.Id] = asset;
-            _library.Add(asset.Id, _clipboardBuffers[source.Id]);
-        }
-
-        Edit("Paste clips", p =>
-        {
-            // Create missing destination tracks before placing any clips.
-            while (p.Tracks.Length < baseIndex + group.Layouts.Length)
-                p = ProjectEdits.AddTrack(p, group.Layouts[Math.Clamp(p.Tracks.Length - baseIndex, 0, group.Layouts.Length - 1)]);
-            foreach (var item in group.Clips)
-            {
-                var asset = assets[item.Item.Asset.Id];
-                var clip = item.Item.Clip with { Id = Guid.NewGuid(), AssetId = asset.Id, Start = checked(Math.Max(0, frame) + item.Item.Clip.Start - group.Origin) };
-                inserted.Add(clip.Id);
-                p = ProjectEdits.InsertClip(p, asset, clip, p.Tracks[baseIndex + item.TrackOffset].Id);
-            }
-            return p;
+            var inserted = await _audioSession.PasteAsync(_clipboard!, baseIndex, frame, token);
+            _selected.Clear();
+            _selected.UnionWith(inserted);
+            SelectedClipId = inserted[0];
+            SelectedTrackId = _timeline.Parent(inserted[0]).Id;
+            _status = "Paste clips";
+            Notify();
         });
-
-        // Select only clips actually published by the edit; failed edits add none.
-        _selected.Clear();
-        _selected.UnionWith(inserted.Where(id => Project.Tracks.Any(t => t.Clips.Any(c => c.Id == id))));
-        SelectedClipId = _selected.Cast<Guid?>().FirstOrDefault();
-        if (SelectedClipId is { } first) SelectedTrackId = ProjectEdits.FindTrack(Project, first).Id;
-        Notify();
     }
 
     public void DeleteTrack(Guid id) => Edit("Delete track", p => ProjectEdits.DeleteTrack(p, id), keepPlaying: true);

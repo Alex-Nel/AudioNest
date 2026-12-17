@@ -1,8 +1,6 @@
 using System.Collections.Immutable;
 using AudioNest.Application;
-using AudioNest.Audio;
 using AudioNest.Domain;
-using AudioNest.Hardware;
 using AudioNest.Plugins;
 
 namespace AudioNest.Desktop;
@@ -43,47 +41,51 @@ public sealed partial class MainViewModel
     {
         AudioProject.ValidateEffects(effects, allowPackages: false);
         var session = new ProjectSession();
-        var draft = new MainViewModel(session, new AudioLibrary(_backend), new AudioTransport(_backend),
-            _backend, _store, _workspace, Plugins, packages: Packages);
-        session.Open(new AudioProject { SampleRate = Project.SampleRate, Tracks = [new AudioTrack { Effects = EffectPackages.Copy(effects) }] });
-        draft.Select(draft.Project.Tracks[0].Id, null);
-        draft.Inspector.ShowProperties = false;
-        return draft;
-    }
-
-    /// <summary>Prepare plugin-backed audio and retain a graph for safe live handoff.</summary>
-    private RenderPlan PreparePlan(AudioProject project)
-    {
-        RefreshPluginAvailability();
-        var next = _pluginAudio.Prepare(project, id => _library[id, new PcmFormat(project.SampleRate, 2)], _preparedPlan);
-        _preparedPlan = next;
-        _pluginPreparationFailed = false;
-        return next;
-    }
-
-    /// <summary>Invalidate cached plugin renders when registry entries or availability change.</summary>
-    private void RefreshPluginAvailability()
-    {
-        var stamp = $"{Plugins.Revision}:" + string.Join("|", Plugins.Entries.Select(e => $"{e.Key}:{e.Available}"));
-        if (stamp == _pluginAvailability) return;
-        _pluginAvailability = stamp;
-        _pluginAudio.Clear();
+        var draft = new MainViewModel(session, _audio.Draft(), _store, _workspace, packages: Packages);
+        try
+        {
+            session.Open(new AudioProject
+            {
+                SampleRate = Project.SampleRate,
+                Tracks = [new AudioTrack { Effects = EffectPackages.Copy(effects) }]
+            });
+            draft.Select(draft.Project.Tracks[0].Id, null);
+            draft.Inspector.ShowProperties = false;
+            return draft;
+        }
+        catch
+        {
+            // A failed plugin bake must also unsubscribe the unpublished draft.
+            draft.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Refresh the playing graph after plugin registry changes, pausing on failure.</summary>
     private void OnPluginsChanged()
     {
+        _preview?.Cancel();
+        if (IsBusy || IsRecording)
+        {
+            _refreshPending = true;
+            return;
+        }
         try
         {
-            _transport.UpdatePlan(PreparePlan(Project));
+            _refreshPending = false;
+            if (_audioSession.NeedsWorker(Project))
+            {
+                _ = RunAsync(async token =>
+                {
+                    await _engine.RefreshPluginsAsync(Project, token);
+                    _status = "Plugins refreshed.";
+                });
+                return;
+            }
+            _engine.RefreshPlugins(Project);
             Notify();
         }
-        catch (Exception ex)
-        {
-            _transport.Pause();
-            _pluginPreparationFailed = true;
-            ReportError(ex);
-        }
+        catch (Exception ex) { ReportError(ex); }
     }
 
     /// <summary>Capture a plugin's initial state and insert it into the focused chain.</summary>
@@ -163,7 +165,7 @@ public sealed partial class MainViewModel
         if (!HasEffectTarget || FocusedTarget != target) return;
         var preview = UpdateEffects(Project, target, chain =>
             index < 0 || index >= chain.Length || !ReferenceEquals(chain[index], expected) ? chain : chain.SetItem(index, replacement), packageId);
-        _transport.UpdatePlan(PreparePlan(preview));
+        Preview(preview);
     }
 
     /// <summary>Cancel pending slider edits before moving an effect inside its chain.</summary>
