@@ -1,0 +1,4 @@
+*.dll binary
+*.so binary
+*.dylib binary
+SHA256SUMS text eol=lf
