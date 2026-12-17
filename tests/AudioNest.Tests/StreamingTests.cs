@@ -505,6 +505,28 @@ public sealed class StreamingTests
         }
     }
 
+    [Fact]
+    public void ShortAnalysesShareOneBudgetAcrossClipsTracksAndEffectSlots()
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var engine = new AudioEngine(backend, library: new AudioLibrary(backend, new(temp.Path, 200 * 8)));
+        engine.Media.Add(TestProjects.AssetId, TestProjects.Buffer(100));
+        var project = TestProjects.Create(100);
+        var normalizer = new EffectSpec(EffectKind.Normalizer, .9f);
+        var clip = project.Tracks[0].Clips[0] with { Effects = [normalizer] };
+        var row = project.Tracks[0] with { Clips = [clip, clip with { Id = Guid.NewGuid() }] };
+        project = project with { Tracks = [row] };
+        Assert.False(engine.NeedsWorker(project));
+        var extra = project with { Tracks = [row with { Effects = [normalizer] }] };
+        Assert.True(engine.NeedsWorker(extra));
+        Assert.True(engine.NeedsWorker(ProjectEdits.UpdateClip(project, clip.Id,
+            c => c with { Effects = [normalizer, normalizer] })));
+        Assert.False(engine.NeedsWorker(ProjectEdits.UpdateClip(extra, clip.Id, c => c with { Muted = true })));
+        engine.Publish(engine.Prepare(project), false);
+        Assert.False(engine.NeedsWorker(extra));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -610,6 +632,46 @@ public sealed class StreamingTests
         var decoded = backend.Decode(path, format);
         Assert.Equal(frames, decoded.FrameCount);
         Assert.True(samples.AsSpan(0, frames * channels).SequenceEqual(decoded.Samples));
+    }
+
+    [Fact]
+    public void FailedDrainCountsQueuedAndRejectedFramesOnce()
+    {
+        using var temp = new TempDirectory();
+        using var checking = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var checks = 0;
+        using var writer = new TakeWriter(Path.Combine(temp.Path, "take.wav"), new(8000, 2), checkSpace: () =>
+        {
+            if (++checks == 1) return;
+            checking.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            throw new IOException("Disk full");
+        });
+        writer.Append(new float[16000]);
+        Assert.True(checking.Wait(TimeSpan.FromSeconds(5)));
+        Assert.Equal(400, writer.Append(new float[400]));
+        Assert.Equal(200, writer.Metrics.PendingFrames);
+        release.Set();
+        Assert.True(SpinWait.SpinUntil(() => writer.ShouldStop, 5000));
+        Assert.Equal(0, writer.Append(new float[60]));
+        Assert.Equal(new WriterMetrics(0, 230, true), writer.Metrics);
+        Assert.Throws<IOException>(writer.Dispose);
+        Assert.Equal(new WriterMetrics(0, 230, true), writer.Metrics);
+    }
+
+    [Fact]
+    public void OverflowFailsTheTakeButKeepsTheAcceptedPrefix()
+    {
+        using var temp = new TempDirectory();
+        var path = Path.Combine(temp.Path, "take.wav");
+        using var writer = new TakeWriter(path, new(8000, 1));
+        Assert.Equal(50, writer.Append(new float[50]));
+        Assert.Equal(0, writer.Append(new float[16001]));
+        Assert.True(writer.Metrics.Failed);
+        Assert.Throws<IOException>(writer.Dispose);
+        Assert.Equal(new WriterMetrics(0, 16001, true), writer.Metrics);
+        Assert.Equal(WaveHeader.TakeBytes + 50 * sizeof(float), new FileInfo(path).Length);
     }
 
     [Fact]

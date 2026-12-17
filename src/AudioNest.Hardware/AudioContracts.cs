@@ -33,7 +33,8 @@ public interface IAudioOutput : IDisposable
     void Stop();
 }
 
-/// <summary>Current writer queue and frames rejected after overflow or I/O failure.</summary>
+/// <summary>Dropped frames include rejected input and any unwritten queue abandoned
+/// on failure. A failed finalization need not imply any known frame loss.</summary>
 public readonly record struct WriterMetrics(long PendingFrames, long DroppedFrames, bool Failed);
 
 /// <summary>Live input capture with a meter and coarse waveform preview.</summary>

@@ -158,6 +158,14 @@ The job continues independently; **Esc** cancels the job. Choose a separate
 export filename: AudioNest protects project audio, including sources retained
 by undo/redo and the clipboard.
 
+Deleting or cutting the last clip that uses a source automatically removes
+that source from the project. Undo restores both, and cut clips can still be
+pasted. No files are deleted. Use **Save as…** with a new project name to
+create a portable copy containing only the media still in use.
+
+Cancelling a background plugin refresh keeps the previous audio playing.
+Use **Tools → Refresh plugins** to retry with the current plugin catalog.
+
 Keep the `.audionest` file and its sibling `.media` folder together. AudioNest
 checks the SHA-256 filenames of portable originals on open and save. If a copy
 is damaged and the original session still has its intact source, save again

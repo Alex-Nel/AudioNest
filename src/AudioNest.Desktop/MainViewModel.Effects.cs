@@ -61,6 +61,12 @@ public sealed partial class MainViewModel
         }
     }
 
+    // Allow a cancelled or failed refresh to be retried without changing the registry.
+    public void RefreshPlugins()
+    {
+        if (CanEdit) OnPluginsChanged();
+    }
+
     /// <summary>Refresh the playing graph after plugin registry changes, pausing on failure.</summary>
     private void OnPluginsChanged()
     {
@@ -68,6 +74,8 @@ public sealed partial class MainViewModel
         if (IsBusy || IsRecording)
         {
             _refreshPending = true;
+            // A newer catalog supersedes only a refresh, never a save or export.
+            if (_refreshingPlugins) _job?.Cancel();
             return;
         }
         try
@@ -77,12 +85,18 @@ public sealed partial class MainViewModel
             {
                 _ = RunAsync(async token =>
                 {
-                    await _engine.RefreshPluginsAsync(Project, token);
-                    _status = "Plugins refreshed.";
+                    _refreshingPlugins = true;
+                    try
+                    {
+                        await _engine.RefreshPluginsAsync(Project, token);
+                        _status = "Plugins refreshed.";
+                    }
+                    finally { _refreshingPlugins = false; }
                 }, allowPlaybackStop: true);
                 return;
             }
             _engine.RefreshPlugins(Project);
+            _status = "Plugins refreshed.";
             Notify();
         }
         catch (Exception ex) { ReportError(ex); }

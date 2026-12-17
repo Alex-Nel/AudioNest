@@ -22,6 +22,7 @@ public sealed class JsonProjectStore : IProjectStore
     private static async Task SaveCoreAsync(AudioProject project, string path, CancellationToken cancellationToken)
     {
         project.Validate();
+        project = ProjectEdits.RemoveUnusedMedia(project);
 
         // Normalize the destination before deriving its project-owned media directory.
         path = Path.GetFullPath(path);
@@ -85,6 +86,9 @@ public sealed class JsonProjectStore : IProjectStore
         if (project.Version is >= 1 and <= 7) project = project with { Version = AudioProject.CurrentVersion };
         project.Validate();
 
+        // Older saves kept assets after their last clip was deleted. Discard
+        // these before opening files so a missing unused copy cannot block Open.
+        project = ProjectEdits.RemoveUnusedMedia(project);
         var directory = Path.GetDirectoryName(path)!;
         var assets = ImmutableArray.CreateBuilder<AudioAsset>();
         var media = new ProjectMediaVerifier(cancellationToken);

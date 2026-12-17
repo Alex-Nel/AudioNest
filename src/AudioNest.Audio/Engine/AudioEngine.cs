@@ -161,6 +161,12 @@ public sealed class AudioEngine : IAudioEngine
             }
             catch { plan.Dispose(); throw; }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Only the detached candidate was abandoned. Preserve the installed
+            // graph, cursor and any prior error until a refresh actually succeeds.
+            throw;
+        }
         catch (Exception error)
         {
             if (!_disposed && _transport.CurrentPlan == original)

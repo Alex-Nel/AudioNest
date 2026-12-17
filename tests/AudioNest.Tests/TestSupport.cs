@@ -117,7 +117,15 @@ internal sealed class FakeBackend : IAudioBackend
         private bool _stopped;
         public AudioPeakMeter InputMeter { get; } = new();
         public RecordingPreview Preview { get; } = new(format);
-        public void Stop() { if (!_stopped) { _stopped = true; stop(); } }
+        public WriterMetrics Writer { get; set; }
+        public Exception? StopError { get; set; }
+        public void Stop()
+        {
+            if (_stopped) return;
+            _stopped = true;
+            stop();
+            if (StopError is not null) throw StopError;
+        }
         public void Dispose() => Stop();
     }
 }

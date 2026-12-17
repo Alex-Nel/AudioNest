@@ -8,8 +8,15 @@ public sealed partial class MainViewModel
     private bool _allowPlaybackStop;
     private JobProgress? _progress;
     private bool _refreshPending;
+    private bool _refreshingPlugins;
 
-    public void CancelOperation() => _job?.Cancel();
+    public void CancelOperation()
+    {
+        // Explicit cancellation also abandons queued registry changes, but
+        // cancelling an unrelated job must not swallow a pending refresh.
+        if (_refreshingPlugins) _refreshPending = false;
+        _job?.Cancel();
+    }
 
     // Only jobs independent of the live cursor may leave Pause and Stop available.
     private async Task RunAsync(Func<CancellationToken, Task> action, bool allowPlaybackStop = false)

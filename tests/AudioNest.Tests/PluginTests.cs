@@ -27,9 +27,11 @@ public sealed class PluginTests
         public int Calls;
         public bool Fail;
         public bool LeftOnly;
+        public Action? BeforeProcessing;
         public void Process(PluginSpec specification, IPluginAudioStream audio)
         {
             Calls++;
+            BeforeProcessing?.Invoke();
             if (Fail) throw new InvalidDataException("Test plugin failed");
             var gain = BitConverter.ToSingle(Convert.FromBase64String(specification.State));
             audio.Transform(block =>
@@ -64,6 +66,85 @@ public sealed class PluginTests
         InputChannels = 2,
         OutputChannels = 2
     };
+
+    [Fact]
+    public async Task CancelledRefreshKeepsTheLiveBakeAndCanBeRetried()
+    {
+        using var backend = new FakeBackend();
+        using var cancel = new CancellationTokenSource();
+        var renderer = new GainRenderer();
+        using var engine = new AudioEngine(backend, new PluginRenderCache(renderer));
+        engine.Media.Add(TestProjects.AssetId, TestProjects.Buffer(100));
+        var project = Chain(TestProjects.Create(100), false, Plugin());
+        engine.Publish(engine.Prepare(project), false);
+        engine.Transport.Play();
+        backend.Output!.Pull(3);
+
+        renderer.BeforeProcessing = cancel.Cancel;
+        var changed = Chain(project, false, Plugin(3));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => engine.RefreshPluginsAsync(changed, cancel.Token));
+        Assert.Null(engine.State.PreparationError);
+        Assert.True(engine.Transport.IsPlaying);
+        Assert.Equal(3, engine.Transport.Position);
+        Assert.All(backend.Output.Pull(2), sample => Assert.Equal(.5f, sample));
+
+        renderer.BeforeProcessing = null;
+        await engine.RefreshPluginsAsync(changed, CancellationToken.None);
+        Assert.All(backend.Output.Pull(2), sample => Assert.Equal(.75f, sample));
+    }
+
+    [Fact]
+    public void PluginBudgetCountsEachUncachedPassAndSkipsReusedBakes()
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var engine = new AudioEngine(backend, new PluginRenderCache(new GainRenderer()),
+            new AudioLibrary(backend, new(temp.Path, 200 * 8)));
+        engine.Media.Add(TestProjects.AssetId, TestProjects.Buffer(100));
+        var project = Chain(TestProjects.Create(100), false, Plugin());
+        Assert.False(engine.NeedsWorker(project));
+        var both = project with { Tracks = [project.Tracks[0] with { Effects = [Plugin()] }] };
+        Assert.True(engine.NeedsWorker(both));
+        engine.Publish(engine.Prepare(project), false);
+        Assert.False(engine.NeedsWorker(both));
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RegistryChangesCoalesceUnlessTheUserCancelsRefresh(bool cancel)
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        var renderer = new GainRenderer();
+        var session = new ProjectSession();
+        var library = new AudioLibrary(backend, new(temp.Path, 8));
+        using var vm = new MainViewModel(session, library, new AudioTransport(backend), backend,
+            new JsonProjectStore(), temp.Path, pluginRenderer: renderer);
+        library.Add(TestProjects.AssetId, TestProjects.Buffer());
+        session.Open(Chain(TestProjects.Create(), false, Plugin()));
+        renderer.BeforeProcessing = () => Dispatcher.UIThread.Invoke(() =>
+        {
+            renderer.BeforeProcessing = null;
+            vm.Plugins.Merge([]);
+            vm.Plugins.Merge([]);
+            if (cancel) vm.CancelOperation();
+        });
+
+        vm.Plugins.Merge([]);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (vm.IsBusy) await Task.Delay(5, timeout.Token);
+        Assert.True(vm.CanPlay);
+        Assert.Equal(cancel ? 2 : 3, renderer.Calls);
+        if (cancel)
+        {
+            Assert.Equal("Cancelled.", vm.Status);
+            vm.RefreshPlugins();
+            while (vm.IsBusy) await Task.Delay(5, timeout.Token);
+        }
+        Assert.Equal("Plugins refreshed.", vm.Status);
+        Assert.Equal(3, renderer.Calls);
+    }
 
     [Theory]
     [InlineData(false)]

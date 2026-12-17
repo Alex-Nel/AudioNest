@@ -49,15 +49,19 @@ internal sealed class RecordingService(IAudioCaptureFactory capture, IAudioTrans
         if (State.Status != RecordingStatus.Recording || State.Take is not { } take || _recording is not { } recording)
             throw new InvalidOperationException("No active recording.");
         lifetime.Recording = new(RecordingStatus.Finalizing, take);
+        var completed = false;
         try
         {
             await Task.Run(recording.Stop);
+            completed = true;
             return take;
         }
         finally
         {
             // Keep the final fault visible after automatic stop.
-            _lastWriter = recording.Writer with { PendingFrames = 0 };
+            var writer = recording.Writer;
+            _lastWriter = new(0, writer.DroppedFrames + (completed ? 0 : writer.PendingFrames),
+                writer.Failed || !completed);
             lifetime.Recording = default;
             _recording = null;
             recording.Dispose();

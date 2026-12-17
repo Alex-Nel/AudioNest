@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using AudioNest.Domain;
 
 namespace AudioNest.Audio;
@@ -11,54 +12,87 @@ internal static class PreparationCost
         if (current?.Format.SampleRate != project.SampleRate) current = null;
         long? duration = null;
         bool? currentBakes = null;
+        var anySolo = project.Tracks.Any(t => t.Solo);
         foreach (var track in project.Tracks)
         {
-            if (!track.Effects.IsEmpty && RequiresScan(track, null, duration ??= project.Duration) &&
-                (duration > limit || track.Clips.Any(c => resolve(c.AssetId).IsDiskBacked))) return true;
+            var audible = !track.Muted && (!anySolo || track.Solo);
+            var scanTrack = MayScan(track.Effects);
+            var bakeTrack = scanTrack && EffectPackages.HasPlugins(track.Effects);
+            if (bakeTrack && CanReuseBake(track, null, duration ??= project.Duration)) continue;
+            if (scanTrack && (audible || bakeTrack) &&
+                ExceedsBudget(track, null, duration ??= project.Duration, bakeTrack)) return true;
+
             foreach (var clip in track.Clips)
             {
-                if (clip.Muted || clip.Effects.IsEmpty) continue;
-                if ((clip.Length > limit || resolve(clip.AssetId).IsDiskBacked) &&
-                    RequiresScan(track, clip, clip.Length)) return true;
+                if (clip.Muted || !MayScan(clip.Effects)) continue;
+                var bakeClip = EffectPackages.HasPlugins(clip.Effects);
+                if (bakeClip && CanReuseBake(track, clip, clip.Length)) continue;
+                if ((audible || bakeTrack || bakeClip) && ExceedsBudget(track, clip, clip.Length, bakeClip)) return true;
             }
         }
         return false;
 
-        bool RequiresScan(AudioTrack track, AudioClip? clip, long frames)
+        // Most mixer edits involve only live built-ins. Avoid flattening or
+        // allocating a chain for them on every slider movement.
+        static bool MayScan(ImmutableArray<EffectSpec> effects)
         {
+            foreach (var effect in effects)
+                if (!effect.Bypassed && (effect.Kind is EffectKind.Normalizer or EffectKind.Plugin || effect.Package is not null))
+                    return true;
+            return false;
+        }
+
+        bool CanReuseBake(AudioTrack track, AudioClip? clip, long frames) =>
+            current?.PluginCache is { } cache && (currentBakes ??= cache.HasCurrentBakes) &&
+            cache.CanReuse(track, clip, project.SampleRate, frames, resolve);
+
+        // Spend one shared frame budget across all uncached passes. Division
+        // before multiplication keeps even extreme project durations safe.
+        bool ExceedsBudget(AudioTrack track, AudioClip? clip, long frames, bool bake)
+        {
+            if (frames == 0) return false;
             var chain = EffectPackages.Active(clip?.Effects ?? track.Effects).ToArray();
-            if (chain.Any(e => e.Kind == EffectKind.Plugin))
+            if (bake)
             {
-                if (current?.PluginCache is not { } cache) return true;
-                currentBakes ??= cache.HasCurrentBakes;
-                return !currentBakes.Value || !cache.CanReuse(track, clip, project.SampleRate, frames, resolve);
+                // Materialize the input, transform once per active effect, and
+                // scan once more for each normalizer in the baked chain.
+                return Charge(1L + chain.Length + chain.Count(e => e.Kind == EffectKind.Normalizer));
             }
+            var scans = 0;
             for (var slot = 0; slot < chain.Length; slot++)
             {
-                if (chain[slot].Kind != EffectKind.Normalizer) continue;
+                if (chain[slot].Kind == EffectKind.Normalizer && !Reusable(slot)) scans++;
+            }
+            return scans > 0 && Charge(scans);
+
+            bool Charge(long passes)
+            {
+                if (frames > limit / passes) return true;
+                limit -= frames * passes;
+                return clip is not null ? resolve(clip.AssetId).IsDiskBacked
+                    : track.Clips.Any(c => !c.Muted && resolve(c.AssetId).IsDiskBacked);
+            }
+
+            bool Reusable(int slot)
+            {
                 var key = (clip?.Id ?? track.Id, clip is null, slot);
                 if (current is null || !current.Analyses.TryGetValue(key, out var old) ||
                     old.Mono != (track.Layout == TrackChannelLayout.Mono) ||
-                    !old.Prefix.AsSpan().SequenceEqual(chain.AsSpan(0, slot))) return true;
-                if (clip is not null)
-                {
-                    if (!Matches(old.Clips[0], clip, old.Mono)) return true;
-                    continue;
-                }
-                if (old.Volume != track.Volume || old.Duration != frames) return true;
+                    !old.Prefix.AsSpan().SequenceEqual(chain.AsSpan(0, slot))) return false;
+                if (clip is not null) return Matches(old.Clips[0], clip, old.Mono);
+                if (old.Volume != track.Volume || old.Duration != frames) return false;
                 var index = 0;
                 foreach (var input in track.Clips)
                 {
                     if (input.Muted) continue;
-                    if (index >= old.Clips.Length) return true;
+                    if (index >= old.Clips.Length) return false;
                     var previous = old.Clips[index++];
                     if (!Matches(previous, input, old.Mono) || input.Start != previous.Clip.Start ||
                         input.Pan != previous.Clip.Pan ||
-                        !EffectPackages.Active(input.Effects).SequenceEqual(previous.Descriptions)) return true;
+                        !EffectPackages.Active(input.Effects).SequenceEqual(previous.Descriptions)) return false;
                 }
-                if (index != old.Clips.Length) return true;
+                return index == old.Clips.Length;
             }
-            return false;
         }
 
         bool Matches(PreparedClip previous, AudioClip input, bool mono) =>
