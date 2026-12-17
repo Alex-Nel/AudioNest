@@ -55,22 +55,15 @@ public static class ProjectEdits
         project.Tracks.FirstOrDefault(t => t.Clips.Any(c => c.Id == clipId))
         ?? throw new ArgumentException("Clip not found.", nameof(clipId));
 
-    /// <summary>Register an imported asset and place a clip covering all its frames on a track.</summary>
-    public static AudioProject Import(AudioProject project, AudioAsset asset, string name, Guid trackId, long at)
-    {
-        // Build the new asset list before inserting the referencing clip.
-        var next = project with { Assets = project.Assets.Add(asset) };
-        return UpdateTrack(next, trackId, t => t with
+    /// <summary>Place a fresh full-length clip, even when another clip already uses this asset.</summary>
+    public static AudioProject Import(AudioProject project, AudioAsset asset, string name, Guid trackId, long at) =>
+        InsertClip(project, asset, new AudioClip
         {
-            Clips = t.Clips.Add(new AudioClip
-            {
-                AssetId = asset.Id,
-                Name = name,
-                Start = at,
-                Length = asset.FrameCount
-            })
-        });
-    }
+            AssetId = asset.Id,
+            Name = name,
+            Start = at,
+            Length = asset.FrameCount
+        }, trackId);
 
     /// <summary>Split a clip at an interior frame without duplicating its underlying asset.</summary>
     public static AudioProject Split(AudioProject project, Guid clipId, long at)

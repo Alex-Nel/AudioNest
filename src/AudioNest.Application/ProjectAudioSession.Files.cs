@@ -69,27 +69,38 @@ public sealed partial class ProjectAudioSession
         _session.MarkSaved();
     }
 
-    /// <summary>Copy an external original before decoding. Recordings already belong to the workspace.</summary>
+    /// <summary>Reuse identical project media or copy a new external original before decoding.</summary>
     public Task ImportFileAsync(string workspace, string path, Guid? track, CancellationToken cancellationToken = default,
         IProgress<long>? progress = null) => PrepareAsync(cancellationToken, async (revision, token) =>
     {
         _engine.Transport.Pause();
         var at = _engine.Transport.Position;
-        Directory.CreateDirectory(workspace);
+        var project = _session.Project;
+        var name = Path.GetFileNameWithoutExtension(path);
         var owned = Path.Combine(workspace, $"{Guid.NewGuid():N}{Path.GetExtension(path)}");
         var created = false;
         try
         {
-            await using (var input = File.OpenRead(path))
+            // Match against the current snapshot only. History and clipboard
+            // leases do not make their assets part of the current project.
+            var existing = await Task.Run(async () =>
             {
+                using var input = File.OpenRead(path);
+                var match = ImportMedia.FindMatch(project, input, token);
+                if (match is not null) return match;
+
+                token.ThrowIfCancellationRequested();
+                Directory.CreateDirectory(workspace);
                 AudioDiskSpace.Require(workspace, input.Length, "imported media");
                 await using var output = new FileStream(owned, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
                 created = true;
+                input.Position = 0;
                 await input.CopyToAsync(output, token);
-            }
+                return null;
+            }, token);
 
             EnsureCurrent(revision, token);
-            await ImportCoreAsync(owned, track, at, Path.GetFileNameWithoutExtension(path), revision, token, progress);
+            await ImportCoreAsync(owned, track, at, name, revision, token, progress, existing);
         }
         catch
         {
@@ -106,16 +117,18 @@ public sealed partial class ProjectAudioSession
             ImportCoreAsync(path, track, at, name, revision, token, progress));
 
     private async Task ImportCoreAsync(string path, Guid? track, long at, string name, long revision,
-        CancellationToken token, IProgress<long>? progress)
+        CancellationToken token, IProgress<long>? progress, AudioAsset? existing = null)
     {
         var project = _session.Project;
-        using var buffer = await _engine.Media.DecodeAsync(path, project.MixFormat(), token, progress);
+        using var buffer = existing is null
+            ? await _engine.Media.DecodeAsync(path, project.MixFormat(), token, progress)
+            : null;
         EnsureCurrent(revision, token);
 
-        var asset = new AudioAsset(Guid.NewGuid(), path, buffer.FrameCount);
+        var asset = existing ?? new AudioAsset(Guid.NewGuid(), path, buffer!.FrameCount);
         var target = track is null ? ProjectEdits.AddTrack(project) : project;
         var next = ProjectEdits.Import(target, asset, name, track ?? target.Tracks[^1].Id, at);
-        var staged = new Dictionary<Guid, AudioBuffer> { [asset.Id] = buffer };
+        var staged = buffer is null ? null : new Dictionary<Guid, AudioBuffer> { [asset.Id] = buffer };
 
         using var change = await PrepareChangeAsync(next, revision, token, staged);
         _session.Apply("Import audio", next, change.Publish);

@@ -158,6 +158,10 @@ The job continues independently; **Esc** cancels the job. Choose a separate
 export filename: AudioNest protects project audio, including sources retained
 by undo/redo and the clipboard.
 
+Importing a byte-identical file again, even under a different name, creates
+a new full-length clip sharing the current project's original and decoded audio.
+Each clip has independent placement, trims, volume and effects.
+
 Deleting or cutting the last clip that uses a source automatically removes
 that source from the project. Undo restores both, and cut clips can still be
 pasted. No files are deleted. Use **Save as…** with a new project name to

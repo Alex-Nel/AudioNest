@@ -43,7 +43,7 @@ public sealed partial class MainViewModel
         });
     }
 
-    /// <summary>Copy source media into project-owned storage, then import it as a clip.</summary>
+    /// <summary>Import a new clip, sharing an existing original when the bytes match.</summary>
     public async Task ImportAsync(string path)
     {
         if (!CanEdit) return;

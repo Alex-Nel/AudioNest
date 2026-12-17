@@ -72,23 +72,27 @@ public sealed class ClipExportTests
         var first = f.Vm.Project.Tracks[0].Clips[0];
         var firstPath = f.Vm.Project.Assets[0].Path;
         var expected = File.ReadAllBytes(firstPath);
+        // A distinct second original is needed to exercise protection of other clips.
+        var changed = expected.ToArray();
+        changed[^1] ^= 1;
+        File.WriteAllBytes(input, changed);
         await f.Vm.ImportAsync(input);
         var secondPath = f.Vm.Project.Assets[1].Path;
 
-        async Task AssertProtected(string path)
+        async Task AssertProtected(string path, byte[] bytes)
         {
             await f.Vm.ExportClipAsync(first.Id, path);
             Assert.Contains("project audio", f.Vm.Status);
-            Assert.Equal(expected, File.ReadAllBytes(path));
+            Assert.Equal(bytes, File.ReadAllBytes(path));
         }
 
-        await AssertProtected(Path.Combine(Path.GetDirectoryName(secondPath)!, ".", Path.GetFileName(secondPath)));
+        await AssertProtected(Path.Combine(Path.GetDirectoryName(secondPath)!, ".", Path.GetFileName(secondPath)), changed);
         f.Vm.Undo();
         Assert.Single(f.Vm.Project.Assets);
-        await AssertProtected(secondPath); // Redo still owns this original.
+        await AssertProtected(secondPath, changed); // Redo still owns this original.
         var saved = Path.Combine(f.Directory.Path, "session.audionest");
         await f.Vm.SaveAsync(saved);
-        await AssertProtected(Assert.Single(Directory.GetFiles(saved + ".media")));
+        await AssertProtected(Assert.Single(Directory.GetFiles(saved + ".media")), expected);
 
         f.Vm.Select(f.Vm.Project.Tracks[0].Id, first.Id);
         f.Vm.Copy();
