@@ -15,7 +15,7 @@
       <StackPanel Classes="effectSection">
         <Border Classes="effectContainer" Classes.package="{Binding IsPackage}">
         <StackPanel>
-        <Border Classes="effectHeader" Classes.dragging="{Binding IsReordering}"
+        <Border Classes="effectHeader" Classes.package="{Binding IsPackage}" Classes.dragging="{Binding IsReordering}"
                 IsEnabled="{Binding CanEdit}" Cursor="SizeAll"
                 ToolTip.Tip="Drag to reorder. Drop inside a package to join it, or in its left gutter to move outside.">
           <Grid Classes="effectHeading" ColumnDefinitions="Auto,Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
@@ -35,7 +35,7 @@
         </Border>
         <StackPanel IsVisible="{Binding IsExpanded}">
           <Border Classes="packageDescription" IsVisible="{Binding HasHeaderDescription}" Padding="8,5" BorderThickness="0,1,0,1"
-                  Background="{DynamicResource EffectHeaderBackground}" BorderBrush="{DynamicResource EditorBorder}">
+                  Background="{DynamicResource PackageHeaderBackground}" BorderBrush="{DynamicResource EditorBorder}">
             <TextBlock Text="{Binding HeaderDescription}" FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
           </Border>
           <StackPanel Classes="effectBody" Classes.package="{Binding IsPackage}" Spacing="8" IsEnabled="{Binding CanEdit}" IsVisible="{Binding IsExpanded}">
@@ -84,8 +84,7 @@
       <Setter Property="Margin" Value="20,12,12,12" />
     </Style>
     <Style Selector="StackPanel.effectBody.package">
-      <!-- Keep the final child drop target distinct from the package end. -->
-      <Setter Property="Margin" Value="0,0,0,8" />
+      <Setter Property="Margin" Value="0" />
     </Style>
     <Style Selector="TextBox.effectValue">
       <Setter Property="MinWidth" Value="50" />
@@ -107,12 +106,23 @@
       <Setter Property="BorderBrush" Value="#BA4545" />
     </Style>
     <Style Selector="Border.effectContainer.package">
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="BorderBrush" Value="{DynamicResource InspectorDivider}" />
+      <Setter Property="BorderThickness" Value="4,3,0,3" />
+      <Setter Property="BorderBrush" Value="{DynamicResource PackageAccent}" />
       <Setter Property="Background" Value="{DynamicResource EditorPanel}" />
+    </Style>
+    <!-- The accent strip takes the place of the regular header's left padding. -->
+    <Style Selector="Border.effectHeader.package">
+      <Setter Property="Padding" Value="0,4,10,4" />
+      <Setter Property="Background" Value="{DynamicResource PackageHeaderBackground}" />
+    </Style>
+    <Style Selector="Border.effectContainer.package Border.inspectorDivider">
+      <Setter Property="Height" Value="3" />
     </Style>
     <Style Selector="Border.effectContainer.package.dropTarget">
       <Setter Property="BorderBrush" Value="{DynamicResource EditorAccent}" />
+    </Style>
+    <Style Selector="Border.effectContainer.package.dropTarget Border.effectHeader.package">
+      <Setter Property="Background" Value="{DynamicResource EditorSelected}" />
     </Style>
     <Style Selector="CheckBox.effectEnabled">
       <Setter Property="MinWidth" Value="26" />

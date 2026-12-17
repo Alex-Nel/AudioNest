@@ -188,7 +188,8 @@ public partial class ClipInspectorView : UserControl
                 // The left gutter and header's top/bottom edges target the root
                 // chain. Its middle and expanded interior target membership.
                 var insideHeader = _position.Y >= header.Top + 8 && _position.Y < header.Bottom - 8;
-                var insideBody = package.IsExpanded && _position.Y >= header.Bottom && _position.Y < bounds.Bottom - 4;
+                var insideBody = package.IsExpanded && _position.Y >= header.Bottom &&
+                    _position.Y < bounds.Bottom - container.BorderThickness.Bottom;
                 if (_position.X < bounds.Left + 24 || _position.X > bounds.Right ||
                     (!insideHeader && !insideBody)) continue;
 

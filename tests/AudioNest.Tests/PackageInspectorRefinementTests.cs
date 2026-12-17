@@ -267,7 +267,10 @@ public sealed class PackageInspectorRefinementTests
         var container = Part(window, group, "effectContainer");
         var header = Part(window, group, "effectHeader");
         var description = Part(window, group, "packageDescription");
-        Assert.Equal(1, container.BorderThickness.Left);
+        Assert.True(container.BorderThickness.Left > container.BorderThickness.Right);
+        var regular = Part(window, vm.Inspector.Effects[0], "effectHeader");
+        Assert.Equal(InWindow(regular, window, regular.Padding.Left, 0).X,
+            InWindow(header, window, header.Padding.Left, 0).X, 3);
         Assert.True(InWindow(description, window, 0, 0).Y >= InWindow(header, window, 0, header.Bounds.Height).Y);
         Assert.Equal(11, description.GetVisualDescendants().OfType<TextBlock>().Single().FontSize);
         foreach (var editor in new[] { vm.Inspector.Effects[0], group, group.Effects[0] })

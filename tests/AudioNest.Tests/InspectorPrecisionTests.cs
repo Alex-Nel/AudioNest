@@ -286,8 +286,8 @@ public sealed class InspectorPrecisionTests
         Assert.All(dividers, divider =>
         {
             var left = divider.TranslatePoint(default, container)!.Value.X;
-            Assert.Equal(1, left, 3);
-            Assert.Equal(container.Bounds.Width - 2, divider.Bounds.Width, 3);
+            Assert.Equal(container.BorderThickness.Left, left, 3);
+            Assert.Equal(container.Bounds.Width - container.BorderThickness.Left - container.BorderThickness.Right, divider.Bounds.Width, 3);
         });
         foreach (var header in container.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("effectHeader")))
         {
