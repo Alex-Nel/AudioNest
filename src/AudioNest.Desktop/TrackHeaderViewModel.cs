@@ -115,12 +115,15 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
         PreviewChanged();
     }
 
-    private void PreviewChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    private static readonly PropertyChangedEventArgs HeightChanged = new(nameof(Height));
+    private static readonly PropertyChangedEventArgs AllChanged = new(null);
+    internal void RefreshHeight() => PropertyChanged?.Invoke(this, HeightChanged);
+    private void PreviewChanged() => PropertyChanged?.Invoke(this, AllChanged);
 
     /// <summary>Refresh header bindings and command availability after an edit.</summary>
     public void Refresh()
     {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+        PropertyChanged?.Invoke(this, AllChanged);
         Mute.Refresh();
         Solo.Refresh();
         Delete.Refresh();

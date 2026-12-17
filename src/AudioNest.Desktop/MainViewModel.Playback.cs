@@ -9,6 +9,62 @@ public sealed partial class MainViewModel
 {
     private int _waveformRevision;
     private Exception? _lastReadError;
+    private long _shownPosition;
+    private bool _shownPlaying;
+    private long _remainingSeconds = long.MaxValue;
+    private bool _previewGap;
+
+    // These event arguments are immutable and shared across UI ticks and editors.
+    private static readonly PropertyChangedEventArgs StatusChanged = new(nameof(Status));
+    private static readonly PropertyChangedEventArgs StatusBarChanged = new(nameof(StatusBarText));
+    private static readonly PropertyChangedEventArgs WidthChanged = new(nameof(TimelineWidth));
+    private static readonly PropertyChangedEventArgs TimeChanged = new(nameof(PositionText));
+    private static readonly PropertyChangedEventArgs FramesChanged = new(nameof(PositionFramesText));
+    private static readonly PropertyChangedEventArgs LabelChanged = new(nameof(PlayLabel));
+    private static readonly PropertyChangedEventArgs PlayChanged = new(nameof(CanPlay));
+    private static readonly PropertyChangedEventArgs PauseChanged = new(nameof(CanPause));
+    private static readonly PropertyChangedEventArgs[] OutputChanges =
+        [new(nameof(OutputLevel)), new(nameof(OutputMeterText)), new(nameof(OutputDecibels))];
+    private static readonly PropertyChangedEventArgs[] InputChanges =
+        [new(nameof(InputLevel)), new(nameof(InputMeterText)), new(nameof(InputDecibels))];
+
+    private void NotifyStatus()
+    {
+        PropertyChanged?.Invoke(this, StatusChanged);
+        PropertyChanged?.Invoke(this, StatusBarChanged);
+    }
+
+    private void RefreshTransport(TransportState transport, bool resize = false)
+    {
+        if (_shownPosition != transport.Position)
+        {
+            _shownPosition = transport.Position;
+            PropertyChanged?.Invoke(this, TimeChanged);
+            PropertyChanged?.Invoke(this, FramesChanged);
+            ClockChanged?.Invoke();
+        }
+        if (resize) PropertyChanged?.Invoke(this, WidthChanged);
+        if (_shownPlaying != transport.IsPlaying)
+        {
+            _shownPlaying = transport.IsPlaying;
+            PropertyChanged?.Invoke(this, LabelChanged);
+            PropertyChanged?.Invoke(this, PlayChanged);
+            PropertyChanged?.Invoke(this, PauseChanged);
+        }
+        if (_waitingForAudio != transport.WaitingForAudio)
+        {
+            _waitingForAudio = transport.WaitingForAudio;
+            NotifyStatus();
+        }
+    }
+
+    private void SetPeak(ref float peak, float value, PropertyChangedEventArgs[] changes)
+    {
+        if (value < .0001f) value = 0;
+        if (peak == value) return;
+        peak = value;
+        foreach (var change in changes) PropertyChanged?.Invoke(this, change);
+    }
 
     /// <summary>Poll transport and recording previews for lightweight UI updates and meter decay.</summary>
     public void Tick()
@@ -27,51 +83,36 @@ public sealed partial class MainViewModel
             if (_lastReadError is not null) ReportError(_lastReadError);
         }
 
-        var waiting = transport.WaitingForAudio;
-        if (waiting != _waitingForAudio || _progress is not null)
-        {
-            _waitingForAudio = waiting;
-            _progress?.Refresh();
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Status)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBarText)));
-        }
+        RefreshTransport(transport);
+        if (_progress?.Refresh() == true) NotifyStatus();
 
         if (IsRecording)
         {
-            LiveRecording = _engine.Recording.Snapshot();
+            var snapshot = _engine.Recording.Snapshot();
+            if (!ReferenceEquals(snapshot, LiveRecording))
+            {
+                LiveRecording = snapshot;
+                PropertyChanged?.Invoke(this, WidthChanged);
+                TimelineChanged?.Invoke();
+            }
             if (!IsBusy && _engine.Recording.ShouldStop) _ = StopAsync();
             else if (!IsBusy && LiveRecording is { } capture)
             {
                 var remaining = (_engine.Recording.FrameLimit - capture.Frames) / capture.SampleRate;
-                if (remaining <= 60 || capture.PreviewGap)
+                if ((remaining <= 60 && remaining != _remainingSeconds) || capture.PreviewGap != _previewGap)
                 {
+                    _remainingSeconds = remaining;
+                    _previewGap = capture.PreviewGap;
                     _status = remaining <= 60 ? $"Recording will stop in {remaining} s."
                         : "Recording continues. Preview fell behind; the waveform will be rebuilt on stop.";
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBarText)));
+                    NotifyStatus();
                 }
             }
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TimelineWidth)));
-            TimelineChanged?.Invoke();
         }
 
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PositionText)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PlayLabel)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PositionFramesText)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanPlay)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanPause)));
-
         // Peak meters sample accumulated callback peaks and decay between UI ticks.
-        _outputPeak = Math.Max(_engine.Transport.ReadOutputPeak(), _outputPeak * 0.78f);
-        _inputPeak = IsRecording ? Math.Max(_engine.Recording.ReadInputPeak(), _inputPeak * 0.78f) : 0;
-
-        if (_outputPeak < 0.0001f) _outputPeak = 0;
-        if (_inputPeak < 0.0001f) _inputPeak = 0;
-
-        foreach (var property in new[] { nameof(OutputLevel), nameof(InputLevel), nameof(OutputMeterText),
-            nameof(InputMeterText), nameof(OutputDecibels), nameof(InputDecibels) })
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
-
-        ClockChanged?.Invoke();
+        SetPeak(ref _outputPeak, Math.Max(_engine.Transport.ReadOutputPeak(), _outputPeak * .78f), OutputChanges);
+        SetPeak(ref _inputPeak, IsRecording ? Math.Max(_engine.Recording.ReadInputPeak(), _inputPeak * .78f) : 0, InputChanges);
     }
 
     /// <summary>Convert amplitude to a clamped -60–0 dB meter position.</summary>
@@ -87,7 +128,7 @@ public sealed partial class MainViewModel
         try
         {
             _engine.Transport.Play();
-            Notify();
+            RefreshTransport(_engine.Transport.State, resize: true);
         }
         catch (Exception ex) { ReportError(ex); }
     }
@@ -103,8 +144,8 @@ public sealed partial class MainViewModel
         try
         {
             _engine.Transport.Pause();
-            _outputPeak = 0;
-            Notify();
+            SetPeak(ref _outputPeak, 0, OutputChanges);
+            RefreshTransport(_engine.Transport.State);
         }
         catch (Exception ex) { ReportError(ex); }
     }
@@ -121,8 +162,8 @@ public sealed partial class MainViewModel
             try
             {
                 _engine.Transport.Stop();
-                _outputPeak = 0;
-                Notify();
+                SetPeak(ref _outputPeak, 0, OutputChanges);
+                RefreshTransport(_engine.Transport.State, resize: true);
             }
             catch (Exception ex) { ReportError(ex); }
             return;
@@ -164,6 +205,8 @@ public sealed partial class MainViewModel
             var devices = AudioDevices.Current;
             var format = Format with { Channels = devices.MonoInput ? 1 : 2 };
             _engine.Recording.Start(_workspace, SelectedTrackId.Value, format, devices.Input?.Id);
+            _remainingSeconds = long.MaxValue;
+            _previewGap = false;
             LiveRecording = _engine.Recording.Snapshot();
             _status = "Recording microphone. Press Stop to finish. Live monitoring is off.";
             Notify();

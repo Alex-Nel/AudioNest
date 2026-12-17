@@ -17,7 +17,7 @@ public partial class MainWindow
     {
         if (_diagnostics is null)
         {
-            _diagnostics = new AudioDiagnosticsWindow(_vm.Diagnostics, _vm.Cache);
+            _diagnostics = new AudioDiagnosticsWindow(_vm.Diagnostics);
             _diagnostics.Closed += (_, _) => _diagnostics = null;
             _diagnostics.Show(this);
         }

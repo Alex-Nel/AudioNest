@@ -13,15 +13,17 @@ worker every 15 seconds, without pruning files or waiting on the publication loc
 | --- | --- |
 | Render load | Total timed render duration divided by the corresponding output frame budget. This is not whole-process CPU usage. An over-budget callback took longer than its own block. Timing runs only while enabled. |
 | Buffer misses | Callbacks that could not reserve/render their input and retried without advancing the clock. This is not a count of hardware driver dropouts. |
-| Disk voices, ready time, pages | Scheduled disk clips in the installed graph, current window coverage ahead of the cursor and actual page fills. Throughput is logical PCM bytes divided by observation time, not physical device bandwidth. |
-| PCM, pages and leases | Storage reservations, current reader's page pool, completed storage-backed buffers and retained references to them. Initial builder ownership is not a lease. History, clipboard and detached work can legitimately keep buffers alive. |
+| Disk voices, ready time, pages | Scheduled disk clips in the installed graph, current window coverage ahead of the cursor and actual page fills. Throughput divides logical PCM bytes by time spent reading pages, excluding idle time. It is not physical device bandwidth. |
+| PCM, pages and leases | Storage reservations, playback page pool (including a retiring reader until it releases the pool), completed storage-backed buffers and retained references to them. Initial builder ownership is not a lease. History, clipboard and detached work can legitimately keep buffers alive. |
 | Managed / process | Estimated managed heap and process working set. These overlap. Neither is the PCM budget. |
 | Cache | Hits, attempted misses and entries removed by quota, expiry or clearing. The editor and its drafts can share these counters. Disabled or bypassed cache lookups do not count. |
 | Capture | Current or last take. The writer reports queued frames, rejected frames after overflow or failure, and write errors. These cannot diagnose frames lost before the device delivered them. |
-| Preparation / export | Completed graph builds include analysis, plugin work and scheduling. Bakes count clip/track replacements, not individual effects. Export includes preparation, render, encode and publication; speed is audio seconds per elapsed second. These durations overlap; do not add them. |
+| Preparation / export | Completed graph builds include analysis, plugin work and scheduling. Bakes count clip/track replacements, not individual effects. Total export time includes preparation and worker scheduling. Rendering and encoding time runs from worker start through file publication. Speed is audio seconds per total elapsed second. These durations overlap; do not add them. |
 
 `AudioDiagnostics.Snapshot()` samples independent counters, not a transaction.
-Reset changes the observer's baseline, never the device clock or worker state.
+Each window holds an independent timing request. Closing it leaves other
+observers and explicit benchmark timing alone. Reset changes the observer's
+baseline, never the device clock or worker state.
 A job that spans reset contributes its whole duration on completion. Current
 levels and the last take are retained. The callback has no listener or dispatcher
 dependency and does not read files, lock or allocate to report timing.

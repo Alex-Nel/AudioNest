@@ -31,6 +31,7 @@ public sealed class RecordingPreview
     private float _min;
     private float _max;
     private long _frames;
+    private RecordingSnapshot? _snapshot;
 
     /// <summary>Prepare a bounded envelope cache at roughly 40 peaks per second.</summary>
     public RecordingPreview(PcmFormat format)
@@ -83,6 +84,8 @@ public sealed class RecordingPreview
     public RecordingSnapshot Snapshot()
     {
         var count = Volatile.Read(ref _published);
+        if (_consumed == count && _snapshot is { } last && last.Frames == Frames && last.PreviewGap == _gap)
+            return last;
         while (_consumed < count)
         {
             var (index, peak) = _pending[_consumed % _pending.Length];
@@ -99,6 +102,6 @@ public sealed class RecordingPreview
             while (_history.Count <= slot) _history.Add(default);
             _history[slot] = Merge(_history[slot], peak);
         }
-        return new(Frames, SampleRate, FramesPerPeak * _stride, new(_history.ToImmutable()), _gap);
+        return _snapshot = new(Frames, SampleRate, FramesPerPeak * _stride, new(_history.ToImmutable()), _gap);
     }
 }

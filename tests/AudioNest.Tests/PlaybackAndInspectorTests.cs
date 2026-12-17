@@ -18,6 +18,83 @@ namespace AudioNest.Tests;
 
 public sealed class PlaybackAndInspectorTests
 {
+    [Fact]
+    [Trait("Category", "AudioAllocation")]
+    public void IdleAndPlayingTicksDoNotAllocateOrRefreshUnrelatedControls()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        var session = new ProjectSession();
+        var audio = DesktopAudio.Create(backend, directory.Path);
+        using var vm = new MainViewModel(session, audio, new JsonProjectStore());
+        audio.Engine.Media.Add(TestProjects.AssetId, TestProjects.Buffer(1024));
+        session.Open(TestProjects.Create(1024));
+        var clocks = 0;
+        var changes = 0;
+        var redraws = 0;
+        var headerChanges = 0;
+        vm.PropertyChanged += (_, _) => changes++;
+        vm.ClockChanged += () => clocks++;
+        vm.TimelineChanged += () => redraws++;
+        vm.TrackHeaders[0].PropertyChanged += (_, _) => headerChanges++;
+        vm.Tick();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++) vm.Tick();
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, changes);
+        Assert.Equal(0, clocks);
+
+        vm.StartPlayback();
+        var block = new float[16];
+        backend.Output!.Pull(block);
+        vm.Tick();
+        before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++)
+        {
+            backend.Output.Pull(block);
+            vm.Tick();
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(101, clocks);
+        Assert.Equal(0, redraws);
+        vm.Pause();
+        vm.Seek(400);
+        vm.Zoom(2);
+        Assert.Equal(0, headerChanges);
+        Assert.Equal(1, redraws);
+    }
+
+    [Fact]
+    public void PlaybackCompletionAndMeterDecayNotifyOnlyWhileChanging()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        var session = new ProjectSession();
+        var audio = DesktopAudio.Create(backend, directory.Path);
+        using var vm = new MainViewModel(session, audio, new JsonProjectStore());
+        audio.Engine.Media.Add(TestProjects.AssetId, TestProjects.Buffer());
+        session.Open(TestProjects.Create());
+        vm.StartPlayback();
+        var changes = new List<string?>();
+        vm.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+        backend.Output!.Pull(10);
+        vm.Tick();
+        Assert.Contains(nameof(vm.CanPlay), changes);
+        Assert.Contains(nameof(vm.CanPause), changes);
+        Assert.Contains(nameof(vm.PositionText), changes);
+        Assert.True(vm.CanPlay);
+        Assert.True(vm.OutputLevel > 0);
+        changes.Clear();
+        for (var i = 0; i < 80; i++) vm.Tick();
+        Assert.Equal(0, vm.OutputLevel);
+        Assert.Contains(nameof(vm.OutputLevel), changes);
+        Assert.DoesNotContain(nameof(vm.CanPlay), changes);
+        Assert.DoesNotContain(nameof(vm.InputLevel), changes);
+        changes.Clear();
+        vm.Tick();
+        Assert.Empty(changes);
+    }
+
     private static MainViewModel Create(FakeBackend backend, TempDirectory directory) =>
         new(new ProjectSession(), new AudioLibrary(backend), new AudioTransport(backend), backend,
             new JsonProjectStore(), Path.Combine(directory.Path, "workspace"));

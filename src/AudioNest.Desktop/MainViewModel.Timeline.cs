@@ -7,6 +7,10 @@ namespace AudioNest.Desktop;
 // Selection, view geometry and clip gestures use project frames, not screen coordinates.
 public sealed partial class MainViewModel
 {
+    private static readonly PropertyChangedEventArgs HeightChanged = new(nameof(TimelineHeight));
+    private static readonly PropertyChangedEventArgs ScaleChanged = new(nameof(PixelsPerSecond));
+    private static readonly PropertyChangedEventArgs ContentHeightChanged = new(nameof(TrackContentHeight));
+
     /// <summary>Return a resized track height or the default timeline height.</summary>
     public double TrackHeight(Guid id) => _trackHeights.GetValueOrDefault(id, TimelineMetrics.TrackHeight);
 
@@ -32,8 +36,14 @@ public sealed partial class MainViewModel
     public void SetTrackHeight(Guid id, double height)
     {
         if (!double.IsFinite(height)) return;
-        _trackHeights[id] = Math.Clamp(height, TimelineMetrics.TrackHeight, TimelineMetrics.MaximumTrackHeight);
-        Notify();
+        height = Math.Clamp(height, TimelineMetrics.TrackHeight, TimelineMetrics.MaximumTrackHeight);
+        if (TrackHeight(id) == height) return;
+        _trackHeights[id] = height;
+        var index = TrackIndex(id);
+        if (index >= 0) TrackHeaders[index].RefreshHeight();
+        PropertyChanged?.Invoke(this, ContentHeightChanged);
+        PropertyChanged?.Invoke(this, HeightChanged);
+        TimelineChanged?.Invoke();
     }
 
     /// <summary>Update focused track and clip selection, optionally toggling or preserving a group.</summary>
@@ -70,7 +80,7 @@ public sealed partial class MainViewModel
         if (CanEdit)
         {
             _engine.Transport.Seek(frame);
-            Notify();
+            RefreshTransport(_engine.Transport.State, resize: true);
         }
     }
 
@@ -84,7 +94,7 @@ public sealed partial class MainViewModel
     {
         if (!double.IsFinite(width) || width <= 0 || Math.Abs(width - _timelineViewportWidth) < 0.5) return;
         _timelineViewportWidth = width;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TimelineWidth)));
+        PropertyChanged?.Invoke(this, WidthChanged);
     }
 
     /// <summary>Update vertical viewport geometry for timeline sizing.</summary>
@@ -92,22 +102,25 @@ public sealed partial class MainViewModel
     {
         if (!double.IsFinite(height) || height <= 0 || Math.Abs(height - _timelineViewportHeight) < 0.5) return;
         _timelineViewportHeight = height;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TimelineHeight)));
+        PropertyChanged?.Invoke(this, HeightChanged);
     }
 
     /// <summary>Fit the project and five seconds of trailing space into the viewport.</summary>
-    public void FitProject()
-    {
-        PixelsPerSecond = Math.Clamp(Math.Max(1, _timelineViewportWidth - 1) /
-            ((double)Math.Max(Project.Duration, Position) / Project.SampleRate + 5), 0.1, 800);
-        Notify();
-    }
+    public void FitProject() => SetScale(Math.Max(1, _timelineViewportWidth - 1) /
+        ((double)Math.Max(Project.Duration, Position) / Project.SampleRate + 5));
 
     /// <summary>Scale the timeline within supported zoom bounds.</summary>
-    public void Zoom(double multiplier)
+    public void Zoom(double multiplier) => SetScale(PixelsPerSecond * multiplier);
+
+    private void SetScale(double scale)
     {
-        PixelsPerSecond = Math.Clamp(PixelsPerSecond * multiplier, 0.1, 800);
-        Notify();
+        scale = Math.Clamp(scale, 0.1, 800);
+        if (PixelsPerSecond == scale) return;
+        PixelsPerSecond = scale;
+        PropertyChanged?.Invoke(this, ScaleChanged);
+        PropertyChanged?.Invoke(this, WidthChanged);
+        TimelineChanged?.Invoke();
+        ClockChanged?.Invoke();
     }
 
     public void AddTrack() => AddTrack(TrackChannelLayout.Stereo);
@@ -233,11 +246,21 @@ public sealed partial class MainViewModel
     /// <summary>Snap a group anchor while keeping all selected clips inside timeline bounds.</summary>
     public ClipSnap ResolveClipMove(AudioClip clip, long start, bool bypassSnapping = false)
     {
-        var isSelected = _selected.Contains(clip.Id);
-        var members = Project.Tracks.SelectMany(t => t.Clips)
-            .Where(c => isSelected ? _selected.Contains(c.Id) : c.Id == clip.Id).ToArray();
-        var minimum = clip.Start - members.Min(c => c.Start);
-        var maximum = long.MaxValue - (members.Max(c => c.End) - clip.Start);
+        // The drag anchor is always a member. Only visit the other selected
+        // clips, not every clip in the project on every pointer movement.
+        var first = clip.Start;
+        var last = clip.End;
+        if (_selected.Count > 1 && _selected.Contains(clip.Id))
+        {
+            foreach (var id in _selected)
+            {
+                if (_timeline.Clip(id) is not { } member) continue;
+                first = Math.Min(first, member.Start);
+                last = Math.Max(last, member.End);
+            }
+        }
+        var minimum = clip.Start - first;
+        var maximum = long.MaxValue - (last - clip.Start);
         start = Math.Clamp(start, minimum, maximum);
 
         var snap = SnapClips && !bypassSnapping

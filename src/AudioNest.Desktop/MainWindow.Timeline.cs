@@ -41,8 +41,10 @@ public partial class MainWindow
     private void UpdateTrackHeaderLayout()
     {
         var width = Math.Clamp(_trackHeaderWidth, TimelineMetrics.MinimumHeaderWidth, MaximumTrackHeaderWidth);
-        foreach (var row in new[] { TimelineRulerRow, TimelineTracksRow, TimelineScrollbarRow })
-            row.ColumnDefinitions[0].Width = new GridLength(width);
+        var column = new GridLength(width);
+        TimelineRulerRow.ColumnDefinitions[0].Width = column;
+        TimelineTracksRow.ColumnDefinitions[0].Width = column;
+        TimelineScrollbarRow.ColumnDefinitions[0].Width = column;
         TrackHeadersWidthGrip.Margin = new Thickness(width - TrackHeadersWidthGrip.Width, 0, 0, 0);
     }
 

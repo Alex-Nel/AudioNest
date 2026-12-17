@@ -8,6 +8,7 @@ namespace AudioNest.Desktop;
 public sealed class PlayheadControl : Control
 {
     private MainViewModel? _vm;
+    public bool IsRulerMarker { get; set; }
 
     /// <summary>Subscribe to lightweight clock ticks rather than clip-canvas redraws.</summary>
     public PlayheadControl()
@@ -27,7 +28,7 @@ public sealed class PlayheadControl : Control
     }
 
     private void Refresh() => InvalidateVisual();
-    
+
     /// <summary>Draw the current frame as one vertical timeline guide.</summary>
     public override void Render(DrawingContext context)
     {
@@ -35,6 +36,7 @@ public sealed class PlayheadControl : Control
         if (_vm is null) return;
         var x = (double)_vm.Position / _vm.Project.SampleRate * _vm.PixelsPerSecond;
         var brush = TimelinePalette.For(_vm).Accent;
-        context.DrawLine(new Pen(brush, 1.5), new Point(x, 0), new Point(x, Bounds.Height));
+        var width = IsRulerMarker ? 6 : 1.5;
+        context.FillRectangle(brush, new Rect(x - width / 2, 0, width, Bounds.Height));
     }
 }
