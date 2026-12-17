@@ -1,0 +1,103 @@
+using AudioNest.Audio.Effects;
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace AudioNest.Audio;
+
+/// <summary>Stereo block mixer shared by playback, analysis, plugin preparation and export.</summary>
+internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
+{
+    internal const int QuantumFrames = AudioBlock.Frames;
+    internal float[] ClipScratch { get; } = new float[QuantumFrames * 2];
+    internal float[] TrackScratch { get; } = new float[QuantumFrames * 2];
+
+    public bool Mix(PreparedTrack[] tracks, long start, Span<float> block, long duration, bool realtime,
+        CancellationToken cancellationToken)
+    {
+        if (!realtime) cancellationToken.ThrowIfCancellationRequested();
+        var samples = TrackScratch.AsSpan(0, block.Length);
+        foreach (var track in tracks)
+        {
+            var active = track.Schedule.Overlapping(start, start + block.Length / 2);
+            if (active.IsEmpty && track.Effects.Length == 0) continue;
+            samples.Clear();
+            if (!MixActive(track.Schedule, active, start, samples, realtime, cancellationToken)) return false;
+            AudioBlock.Scale(samples, track.Volume);
+            Process(samples, track.Effects);
+            if (track.Mono && centerMonoOutput) AudioBlock.FoldMono(samples);
+            Add(samples, block, track.Left, track.Right);
+        }
+        for (var i = 0; i < block.Length; i++)
+            block[i] = start + i / 2 >= duration ? 0 : limitOutput ? Math.Clamp(block[i], -1f, 1f) : block[i];
+        return true;
+    }
+
+    internal bool MixClips(ClipSchedule clips, long start, Span<float> samples, bool realtime,
+        CancellationToken cancellationToken) =>
+        MixActive(clips, clips.Overlapping(start, start + samples.Length / 2), start, samples, realtime, cancellationToken);
+
+    private bool MixActive(ClipSchedule clips, ReadOnlySpan<int> active, long start, Span<float> samples, bool realtime,
+        CancellationToken cancellationToken)
+    {
+        var frames = samples.Length / 2;
+        foreach (var index in active)
+        {
+            var clip = clips[index];
+            var from = Math.Max(start, clip.Clip.Start);
+            var to = Math.Min(start + frames, clip.Clip.End);
+            if (from >= to) continue;
+            var scratch = ClipScratch.AsSpan(0, (int)(to - from) * 2);
+            if (!FillClip(clip, from - clip.Clip.Start, scratch, realtime, cancellationToken)) return false;
+            Process(scratch, clip.Effects);
+            Add(scratch, samples[((int)(from - start) * 2)..], clip.Left, clip.Right);
+        }
+        return true;
+    }
+
+    internal static bool FillClip(PreparedClip input, long offset, Span<float> samples, bool realtime,
+        CancellationToken cancellationToken)
+    {
+        var clip = input.Clip;
+        var from = clip.SourceOffset + offset;
+        if (realtime)
+        {
+            if (!input.Realtime.TryRead(from, samples)) return false;
+        }
+        else input.Offline.Read(from, samples, cancellationToken);
+
+        AudioBlock.ApplyClipInput(samples, input.FoldInput, clip.Volume);
+        return true;
+    }
+
+    private static void Add(ReadOnlySpan<float> source, Span<float> destination, float left, float right)
+    {
+        if (Vector.IsHardwareAccelerated && source.Length >= Vector<float>.Count)
+        {
+            var input = MemoryMarshal.Cast<float, Vector<float>>(source);
+            var output = MemoryMarshal.Cast<float, Vector<float>>(destination);
+            // Broadcast the two channel gains as one pair, without folding
+            // multiplication into addition (the scalar rounding order matters).
+            var pair = new Vector2(left, right);
+            var gain = Vector.AsVectorSingle(new Vector<long>(System.Runtime.CompilerServices.Unsafe.BitCast<Vector2, long>(pair)));
+            for (var i = 0; i < input.Length; i++) output[i] += input[i] * gain;
+            var processed = input.Length * Vector<float>.Count;
+            source = source[processed..];
+            destination = destination[processed..];
+        }
+        for (var i = 0; i < source.Length; i += 2)
+        {
+            destination[i] += source[i] * left;
+            destination[i + 1] += source[i + 1] * right;
+        }
+    }
+
+    internal static void Reset(IAudioProcessor[] chain)
+    {
+        foreach (var processor in chain) processor.Reset();
+    }
+
+    internal static void Process(Span<float> samples, IAudioProcessor[] effects)
+    {
+        foreach (var effect in effects) effect.Process(samples);
+    }
+}

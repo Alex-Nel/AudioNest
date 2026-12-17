@@ -2,25 +2,66 @@
 
 For a shorter file-by-file entry route, see [CODE_GUIDE.md](CODE_GUIDE.md).
 Large coordinators use responsibility-named partial files while retaining one
-owner and the existing APIs/lifetimes. Domain records have individual source files;
+owner for each lifetime. Domain records have individual source files;
 render preparation and native codec/session wrappers are separated from their
-callback/device entry points. This organization does not change dependency direction.
+callback/device entry points.
 
 ## Dependency direction
 
 ```text
 Desktop (Avalonia + explicit DI composition root)
-  ├─ Application ── Domain
+  ├─ Application ── Domain + Audio
   ├─ Persistence ── Application / Domain
   ├─ Audio ──────── Domain + Hardware contracts
+  ├─ Plugins ────── Audio + Domain + PluginUI
   └─ Hardware.SoundFlow ── Hardware contracts + SoundFlow/MiniAudio/FFmpeg
 ```
 
 `Domain` and `Hardware` have no NuGet dependencies. Neither the domain nor the
 engine references Avalonia, serialization, DI, or SoundFlow. Persistence and
 hardware adapters are replaceable through `IProjectStore` and `IAudioBackend`.
-Several assemblies belong to the same conceptual layer; this is not a new
-seven-layer architecture.
+
+### Ownership boundaries
+
+The eight production projects have an acyclic dependency graph. Keep the
+following decisions with their owners when extending the editor:
+
+| Decision | Owner | Boundary |
+|---|---|---|
+| Data locations | Desktop `ApplicationPaths` | Resolve once for the editor; drafts and recovery use the same layout. Only consumers create directories. |
+| Which edit wins | `ProjectAudioSession` | Capture a revision before loading or copying. Only a current result may publish. |
+| Which media stays alive | `AudioLibrary` and `StagedMedia` | A batch leases existing variants and owns new decodes. A published index retains its own buffers. |
+| Which graph to build | `PlanPreparation` | Resolve staged sources before library sources. Workers receive a pinned snapshot, never the live index. |
+| Which graph plays | `AudioTransport` | The installed plan is authoritative. A device callback may finish an older protected window. |
+| Which plugins to bake | `PluginRenderCache` | Fork immutable entries for each plan. `PluginBakeScheduler` serializes related jobs and enforces thread affinity. |
+| What the UI displays | `MainViewModel` and `TimelineIndex` | Track and clip IDs resolve into the latest immutable track array. Preserve surviving controls and focus. |
+
+`ApplicationPaths` derives `Settings`, `EffectPackages`, `Plugins` and `Cache`
+beside the media workspace, including when the workspace has a trailing separator.
+The default is `AudioNest` under local application data. Application data paths are
+independent of both portable project media paths and the executable location.
+
+## Editor audio API
+
+`DesktopAudio` composes one `IAudioEngine` per editor, with a shared host-owned
+backend. The engine owns transport, recording, media, waveform lookup, device
+selection, export and the active plan. `IPluginPlanBuilder` is implemented by
+`PluginRenderCache` and injected at composition; the engine has no native plugin
+dependency. Built-in-only sessions can construct `AudioEngine` directly.
+
+`ProjectPcm` defines the stereo float editing format at the project clock.
+Capture preferences, track layout and final device folding apply at different
+boundaries. Do not use any of those settings as the media-library key.
+
+Commands run on the control thread. `AudioEngineState` combines transport and
+recording snapshots with any plugin refresh failure that prevents playback.
+The command services enforce these rules even if a caller retains a reference:
+recording and finalization block playback, seeking, device changes and graph
+replacement; capture pauses playback first. A failed plugin refresh blocks Play
+until a valid graph is published. Disposal closes the services to new work.
+Command failures propagate to the caller. The desktop polls the clock, meters,
+recording preview and latest job progress; no device callback raises UI events.
+Disposing the editor releases its capture and output before the host closes the backend.
 
 ## Project state and edits
 
@@ -34,9 +75,23 @@ seven-layer architecture.
   Snapshots share unchanged records and never duplicate PCM.
 - Domain invariants are checked after edits, before saving, and on loading. Invalid
   edits leave the current graph unchanged.
-- `ProjectSession` and `AudioLibrary` are control/UI-thread-owned. Background tasks
-  decode data into staging objects; the UI publishes them after successful decode.
-  Failed project loading preserves the active project.
+- `ProjectAudioSession` coordinates control-thread-owned `ProjectSession` and
+  `AudioLibrary`. Before changing history, validate the target, prepare the
+  graph and stage the media index. Complete any fallible output release before
+  installing the graph and cursor. The index swap and history commit follow
+  synchronously. A release failure can pause playback but keeps the old graph,
+  media and history. `Changed` only notifies observers; `MarkSaved` skips audio
+  publication entirely.
+- A newer file preparation cancels its predecessor. Open, import and rate
+  changes recheck cancellation and the session revision after each awaited
+  stage. Undoing back to the same object cannot revive stale work.
+  Open decodes fresh media even if asset IDs match the old project.
+  `ProjectAudioSession.Files.cs` distinguishes external imports, which require
+  an owned copy, from recorded takes. A failed external import releases its
+  private copy; a failed take import leaves the recording available. A save
+  marks only the snapshot actually written as clean.
+  Recording finalization yields a take with its original path, track, start and
+  format; importing it follows the same preparation path as other media.
 
 Add an edit by implementing a pure transform and invoking `Apply` once per user
 gesture. Never insert sample buffers, view objects, or device handles into project
@@ -45,9 +100,12 @@ unknown versions currently fail closed.
 
 ## Rendering and thread boundaries
 
-`RenderPlan` compiles a validated project into a prepared graph with references to
-shared PCM, private processor instances, and preallocated scratch buffers. It mixes
-bounded 1024-frame blocks:
+`RenderPlanBuilder` compiles a validated project into a `PreparedGraph` with
+bound readers, private processor instances and reusable analysis results.
+`NormalizationAnalyzer` borrows the mixer's scratch before publication.
+`RenderPlan` owns execution state and handoff. `AudioBlock` supplies common
+clip gain, mono input folding and peak measurement for built-ins and plugin
+baking. `AudioMixer` uses preallocated scratch for 1,024-frame blocks:
 
 ```text
 source region → clip volume → clip effect chain → clip stereo balance
@@ -58,9 +116,9 @@ source region → clip volume → clip effect chain → clip stereo balance
 Mute and solo are resolved during plan preparation. Clip/track chains preserve
 order. Structural timeline edits and undo/redo pause playback and rebuild the
 graph. Track mixing controls and inspector effect edits instead build a fresh graph
-on the control thread and publish it with `AudioTransport.UpdatePlan`. The callback
-reads one graph reference per invocation; an in-flight callback finishes the old
-graph before the next one sees the new graph. Position, output device, and playing
+and publish it on the control thread with `AudioTransport.UpdatePlan`. A callback
+finishes its protected graph; the previous window can continue playing until
+the new graph has resident pages. Position, output device, and playing
 state are preserved. Graphs are never concurrently mutated. Output-format changes
 are rejected on the live path. Export creates a separate graph, so it never shares
 processor state with playback.
@@ -77,7 +135,15 @@ clips and their tails cannot contribute. Duration is exactly the clip length,
 without pre-roll or post-clip tail expansion. File-menu export still starts at
 project frame zero and ends at the latest clip end.
 
-At the callback boundary, `AdoptStateFrom` transfers compressor/limiter envelopes
+`ClipSchedule` indexes start times and subtree end frames during preparation.
+Mixing, source reservations and read-ahead each have their own preallocated
+query workspace. Sparse queries skip unrelated intervals; dense overlaps and
+small schedules can use a linear scan. Matches retain project order for
+floating-point summation and reverse reservation release. The mixer skips
+empty blocks only on tracks without effects, so delay tails still run.
+
+At the callback boundary, `AdoptStateFrom` uses prepared track and effect-bearing
+clip ID indexes to transfer compressor/limiter envelopes
 and noise-reduction filter/gain and echo/reverb delay state
 for unchanged immutable effect records on the same track/clip. Only the audio
 thread reads/copies that mutable state, after the old callback has completed.
@@ -90,8 +156,33 @@ future live native processing.
 
 The render callback performs no file access, UI calls, locks, LINQ, or managed
 allocation. It is a managed soft-real-time implementation, **not** a hard-real-time
-latency guarantee. Sample lookup, linear graph traversal, RAM decoding, and lack
-of a streaming scheduler are deliberate MVP tradeoffs.
+latency guarantee. Before state handoff or any processor runs, the transport
+reserves every nonresident source range needed for the **whole callback**,
+including all stereo blocks folded into mono. `IRealtimeAudioReader.TryReserve`
+must guarantee subsequent `TryRead` calls through `Release`. Failed reservations
+leave no pins; earlier successes are released in reverse order. RAM readers
+skip reservations. Graphs without processors may instead discard a partial mix.
+On a miss, the callback outputs silence, reports `WaitingForAudio` and preserves
+both position and processor state for retry. Offline
+`Render`, normalization and plugin baking use exact `IOfflineAudioReader.Read`
+calls with cancellation. Read errors propagate instead of becoming silent files.
+
+For disk voices, `ReadAhead` primes the output asynchronously. Its single worker
+fills 8,192-frame stereo pages, sharing reads across voices by source and page
+number. It starts with a one-second target, increasing to at most four seconds
+in response to fill latency or underruns and backing off after fast fills.
+Nearest slices cover all voices first. Offline PCM, plugin spool and waveform
+I/O sharing that storage yield for up to 5 ms per operation during a fill;
+playback bypasses the wait. This is cooperative, not OS-level I/O priority.
+Each window holds at most 512 pages (32 MiB); the building, published and
+callback-protected windows share a reuse pool. The callback publishes its
+window reference and rechecks publication before reading. The worker cannot
+recycle the published or in-flight pages. Seeking replaces the prime request,
+so a stale read cannot restart the device. The transport reports misses,
+buffering and read failures for UI polling. Natural completion retires the
+worker and drops its page pool. Stop detaches it without joining a blocked
+read. A later start waits asynchronously for the previous worker to finish,
+so only one fill owns pages and media leases per transport generation at a time.
 
 `AudioTransport` owns the output session and frame position. Only device callbacks
 advance playback position; UI timers merely sample `ITransportClock`. Stop/seek
@@ -280,16 +371,53 @@ Track layouts are stereo by default. Mono tracks average normalized source L/R
 before clip effects, duplicate the mono signal into the stereo render bus, then
 apply track effects and recenter the result. Saved pan is ignored for mono, and
 its pan control is disabled. Assets are never converted destructively.
-`AudioBuffer` caches both source-envelope and mono-downmix peaks, so mono
+`WaveformCache` caches both source-envelope and mono-downmix peaks, so mono
 anti-phase cancellation is reflected in the waveform as well as playback/export.
 
-`AudioBuffer` owns interleaved normalized float PCM and a 256-frame min/max cache.
-The caller transfers array ownership and must not subsequently mutate it.
+`AudioBuffer` pairs an immutable `IAudioSource` with a display-only `IWaveform`.
+The RAM implementation owns interleaved normalized float PCM and builds a
+256-frame min/max cache. The caller transfers array ownership and must not
+subsequently mutate it. Timeline drawing uses `IWaveformProvider` only.
 `AudioLibrary` keys buffers by asset ID **and PCM format**, so project history
 can reference different rates without re-decoding inside undo/redo or callbacks.
-New/Open clears those variants; the immutable session clipboard retains its own
-buffer references. Trying many rates increases retained RAM; streaming/cache
-eviction and conversion progress/cancellation remain future work.
+New/Open replaces the index. `ProjectClipboard` retains its own references;
+paste reuses an asset only if its metadata and actual buffer still match.
+Library publication, clipboard, preparation jobs, plans, plugin caches and
+read-ahead fills hold explicit leases. Trimming or branching history releases
+unreachable variants. The last lease returns the PCM budget or closes the
+backing handle. A callback needs only its managed graph and pinned window.
+
+`StreamingDecoder` reads sequential frames. Mismatched-rate conversion first
+spools native PCM because SoundFlow's linear interpolation uses the actual
+lengths of both endpoints. `AudioStorage` budgets 16 MiB per asset and 96 MiB
+per editor for PCM, including compaction. `AudioSpool` spills once to a private
+file with a checked header, interleaved float PCM and waveform levels. Peak,
+page, decoder, DSP and native memory are separate from the PCM budget.
+`DiskWaveform` reduces 256-frame stereo/mono extrema by 16:1 until at most
+1,024 bins remain. Painting uses that overview immediately; `WaveformTiles`
+measures partial columns on a worker and the UI polls a completion revision.
+Viewport, zoom and project changes discard pending work, retaining ready
+columns. Adjacent narrow columns share an 8,192-frame PCM window; the worker
+holds only a weak identity between requests.
+
+`DesktopAudio` shares an `AudioCache` between the editor and drafts. The
+desktop uses XXH128 over the decoder recipe/version, extension, target PCM
+format and original file content. Project IDs, paths and timestamps alone
+cannot authorize reuse. Every hit verifies the original, the complete derived
+file checksum and the waveform layout on a worker. Only the peak overview
+stays in RAM. A miss decodes normally. The final disk spool can be published
+by atomic rename after validation and flush, without copying the PCM again.
+In-memory assets, native-rate intermediates and plugin bakes stay session-only.
+
+`Cache/Decoded` holds reusable `.anpcm` files and private `.part` stages.
+`Settings/audio-cache.limit` stores the byte budget independently of projects.
+The default is 8 GiB; zero disables retention. Cleanup removes abandoned stages,
+entries unused for 30 days and then the least recently used files until within
+budget. A short exclusive file lock serializes publication across processes.
+Clearing invalidates pending publications in the editor; open handles survive
+unlink until their final lease ends. Active and temporary working space is
+separate from retained bytes. Under disk pressure, storage can reclaim retained
+entries before retrying its space check. Projects always save original media.
 
 `ProjectSampleRate` performs pure clock conversion using Int128 rational arithmetic,
 rounding frame boundaries to the nearest target sample. Asset lengths come from
@@ -349,9 +477,11 @@ comparison (PCM reference, source bounds, relevant volume/pan/timing/layout, and
 preceding active descriptions, plus project duration for track analysis).
 New PCM invalidates the cache, even with the same
 asset ID. Target-only/metadata changes reuse peaks. Processor instances/scratch are
-always new, never shared with the callback. Analysis still runs on the control
-thread; progress, cancellation, and background-job orchestration remain future work.
-`MainViewModel.Edit` prepares/validates before committing history, so failed
+always new, never shared with the callback. Built-in file jobs prepare and
+analyze on a worker using a snapshot of the required sources. Disk scans and
+long bakes use the same staged path for edits, pastes and undo/redo. Slider
+previews debounce for 75 ms on that path. Short edits can prepare synchronously.
+`ProjectAudioSession.Edit` prepares/validates before committing history, so failed
 normalization does not publish a project that differs from the playing graph.
 
 `NoiseReductionProcessor` uses a complementary parallel one-pole filter bank with
@@ -406,8 +536,14 @@ promise that arbitrary stateful effects work without those additions.
 
 ## Hardware and recording
 
-`IAudioBackend` abstracts float PCM decoding/encoding, device discovery, output
-callbacks, and file-backed recording. Only `Hardware.SoundFlow` imports SoundFlow types.
+`IAudioBackend` groups `IAudioDeviceProvider`, `IAudioOutputFactory`,
+`IAudioCaptureFactory`, `IAudioDecoder` and `IAudioEncoderFactory`. Services
+consume the capabilities they need. SoundFlow also implements `IAudioDecoderFactory`
+for disposable sequential decoder sessions. Their `Read` returns **frames** in
+the actual decoder format. Desktop imports use these sessions without a duration
+cap. The separate `Decode` convenience API materializes PCM in RAM and limits
+each sample array to 1 GiB, including rate/layout conversion intermediates.
+Only `Hardware.SoundFlow` imports SoundFlow types.
 Native initialization is lazy, allowing projects/UI to open without audio hardware.
 Edit → Input/Output Devices… stores device and channel choices outside project metadata using
 `AudioDeviceSettingsStore`, a versioned, source-generated JSON settings file under
@@ -447,24 +583,52 @@ Capture requests mono or stereo WAV at the project sample rate regardless of the
 playback layout. It runs without monitoring and imports the finished take at the
 cursor on the selected track. Its true length comes from decoding the finalized
 file. Original captures remain available in the working-media folder on import
-failure. Capture currently delegates encoding to SoundFlow's stock recorder, which
-does work on its capture callback. Replace this with a preallocated bounded ring
-buffer plus background encoder before pursuing low-latency recording guarantees.
+failure. `TakeWriter` accepts complete float frames in a preallocated two-second
+ring. A writer thread drains to IEEE float WAV. Stop joins it and finalizes
+the header. Queue overflow and write failure stop acceptance and report an error.
+The writer flushes roughly once per second and checks for four seconds of
+headroom above the 32 MiB disk reserve. A `.pending` sidecar identifies an
+unfinished take. Startup recovery requires exclusive access and verifies the
+writer's float WAV layout before trimming partial frames and repairing sizes.
+Recovered paths are shown for manual import; no project metadata is inferred.
 
-`RecordingPreview` adds a single-producer fixed envelope (40 bins/second, up to
-ten minutes) and an atomic captured-frame count. Append does not allocate or lock;
-UI snapshots copy only published, immutable completed bins. A presentation-only
+`WaveHeader` selects classic RIFF or RF64 from the exact byte count, including
+header overhead. PCM16 export uses a 44- or 80-byte header. Float capture
+reserves a 36-byte `JUNK` chunk that can become `ds64` without moving samples.
+Recovery recognizes both the original 56-byte and current 92-byte take layouts
+by marker version. `ExtendedWaveDecoder` reads mono/stereo RF64 and BW64
+PCM or IEEE float in bounded blocks with 64-bit chunk and frame counts.
+Classic WAV still uses SoundFlow. Both paths share the `.wav` picker entry,
+project media handling, resampling and cache.
+
+`RecordingPreview` publishes roughly 40 bins/second into a separate bounded queue
+with an atomic frame count. The UI maintains a structurally shared overview,
+merging adjacent extrema at 32,768 bins. A preview gap is reported separately
+from lost audio. A presentation-only
 recording draft grows from captured frames, not wall time, and disappears on Stop;
 only importing the finalized WAV adds an undoable project clip.
 
 WAV/MP3/FLAC imports retain MiniAudio decoding. AAC/M4A/OGG use the bundled
 `SoundFlow.Codecs.FFMpeg` 1.4.2 decoder with explicit rate/channel normalization.
 `AudioExporter` streams the shared renderer into `IAudioFileEncoder` for MP3,
-AAC/ADTS, OGG/Vorbis, and FLAC; WAV keeps the managed PCM16 writer. Temporary files
+AAC/ADTS, OGG, and FLAC; WAV keeps the managed PCM16 writer. Temporary files
 are renamed only after successful finalization. `AacFileEncoder` uses source-generated
 native interop for the bundled wrapper's ADTS muxer: its stock factory incorrectly
 passes the codec name `aac` as a container. No external ffmpeg executable is needed.
 Native codec packaging and LGPL obligations are described in `DEPENDENCIES.md`.
+
+SoundFlow 1.4.2 exposes 32-bit sample `Length` and `Seek`. Import counts actual
+complete frames in 64 bits through EOF and performs later random reads on the
+PCM store. `CodecFile` keeps byte offsets in 64 bits, remembers callback I/O
+errors even if native code treats them as EOF, and checks disk headroom every
+8 MiB of compressed output. Finalization checks for delayed write failures.
+The bundled Windows Ogg muxer currently writes FLAC packets; Ogg is a container.
+
+Native `.flac` export preflights the 36-bit STREAMINFO frame count before
+rendering. After FFmpeg drains, the seekable output is patched with the actual
+per-channel count without altering sample rate, channels or bit depth. On input
+a zero count means unknown. Check a declared count at the native rate only:
+MiniAudio may have already resampled the output to the project clock.
 
 `AudioPeakMeter` transfers only peak amplitudes with atomic compare/exchange and
 read/reset operations; it performs no UI calls, allocation, locks, or sample
@@ -503,7 +667,8 @@ The original file is unchanged until Save. The version bump prevents older reade
 from ignoring plugin identities and opaque saved state.
 Save copies
 SHA-256-addressed media first and replaces a temporary metadata file last. Export
-uses the same temporary-file publication pattern. These protect the old file on
+uses the same temporary-file publication pattern and rechecks cancellation
+after encoder finalization, immediately before replacement. These protect the old file on
 ordinary operation failure; they are not a database, cross-volume transaction,
 media authenticity system, or guarantee against every power-loss scenario.
 
@@ -567,16 +732,25 @@ chain; pan, final mono centering, and the master ceiling retain their normal ord
 Raw track rendering suppresses the final ceiling/centering until after its chain.
 Prepared clip IDs prevent a second mono-input conversion of processed audio.
 Built-in normalizers in these chains measure their actual prepared prefix.
+`IPluginAudioStream` gives each chain private working media. Native effects
+read bounded blocks before writing latency-corrected output over frames already
+consumed. Bakes use `AudioSpool` with the same PCM budget as imported media.
 Native effects use planar preallocated blocks, mono/stereo adaptation, silent
 auxiliary inputs, and zero-input draining to remove reported latency before the
 next effect/mixing. A changing or invalid latency aborts preparation.
 Clip tails end at the clip edge; track tails render through gaps up to project end.
 
-Prepared buffers are keyed by target description, source buffer identity, format,
-mono layout and duration. Registry/availability changes invalidate the cache.
-Native sessions/modules are disposed before publishing a graph, and mutable DSP
-objects never enter the playback callback. Playback/export share cached sample
-data, not mutable processors. Seeks into baked chains read already prepared
+Prepared buffers are keyed by audio inputs, source buffer identity, format,
+mono layout and duration. Clip position and pan are applied after clip baking
+but are inputs to track baking. Names, lock state and track pan don't require
+new bakes. Registry/availability changes invalidate the cache. The engine's
+`PreparationCost` checks existing bakes and normalization analyses before
+scheduling a long edit. Preparation independently verifies reuse at build time.
+Plugin preparation forks the active plan's index and stages replacements
+privately. Only publishing a plan selects its cache for future reuse. A detached
+export or abandoned preparation cannot evict playback's entries. Native sessions
+and modules are disposed before publishing a graph. Playback/export share
+immutable sample data, not mutable processors. Seeks into baked chains read already prepared
 history. Built-in-only chains retain the live processor/reset path. Preparation
 and history restoration complete before publishing metadata; failures retain the
 previous project. Native preparation during Open is staged before clearing media.
@@ -593,8 +767,9 @@ layout width as well as the child dimensions so the host note wraps instead of
 widening the side gutters. The bold "Note: " prefix distinguishes host instructions;
 empty error space is hidden and the footer uses a compact 4-pixel gap.
 
-This is a prepared-effects host, not a low-latency live plugin rack: long tracks
-require additional RAM and synchronous control-thread preparation; no live knob
+Asynchronous bakes serialize instance lifetimes per engine on a dedicated thread
+(STA on Windows). macOS retains main-thread hosting pending vendor verification.
+This is a prepared-effects host, not a low-latency live plugin rack: no live knob
 audition, automation, MIDI instruments, external sidechain routing, architecture
 bridge, or post-project tail extension is supplied. Only scans are crash-isolated;
 native editor/preparation faults can terminate the app. Windows x64 has native

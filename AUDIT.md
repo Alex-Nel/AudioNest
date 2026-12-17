@@ -1,5 +1,20 @@
 # AudioNest implementation audit
 
+## 2026-12-15 — Disk-backed audio
+
+- Added byte-budgeted PCM storage, exact independent offline reads, read-ahead
+  playback and asynchronous waveform detail. Imports, clock variants and
+  processed plugin media use the same storage policy. Project saves continue
+  to copy the original media.
+- Staged long edits, history and previews, added Esc cancellation, and moved
+  recording writes off the capture callback. Clipboard, jobs and published
+  plans hold independent leases across graph and project replacements.
+- [Streaming tests and measurements](docs/TESTING.md#disk-streaming) include
+  a 601-second take, eight-voice SSD probe, five codec comparisons, delayed
+  and failed reads, and native plugin disk bakes. Removed the ten-minute
+  import cap and recording countdown. Disk-space and RIFF checks remain;
+  sustained hardware and platform checks are still pending.
+
 ## 2026-12-10 — Matching device-dialog section and note spacing
 
 - Increased the input-selector-to-output-label gap to 26 logical pixels and

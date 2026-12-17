@@ -19,7 +19,16 @@ public sealed record AudioProject
 
     /// <summary>End frame of the last clip, or zero when the project has no clips.</summary>
     [JsonIgnore]
-    public long Duration => Tracks.SelectMany(t => t.Clips).Select(c => c.End).DefaultIfEmpty().Max();
+    public long Duration
+    {
+        get
+        {
+            long end = 0;
+            foreach (var track in Tracks)
+                foreach (var clip in track.Clips) end = Math.Max(end, clip.End);
+            return end;
+        }
+    }
 
     /// <summary>Reject malformed project metadata before it enters history, persistence, or rendering.</summary>
     public void Validate()
@@ -34,11 +43,13 @@ public sealed record AudioProject
 
         // Identity is unique across assets, tracks and clips, not just within each collection.
         var ids = new HashSet<Guid>();
+        var assets = new Dictionary<Guid, AudioAsset>(Assets.Length);
         foreach (var asset in Assets)
         {
             if (asset is null || asset.Id == Guid.Empty || !ids.Add(asset.Id) || string.IsNullOrWhiteSpace(asset.Path) ||
                 asset.FrameCount <= 0)
                 throw new InvalidDataException("Invalid or duplicate audio asset.");
+            assets.Add(asset.Id, asset);
         }
 
         foreach (var track in Tracks)
@@ -55,7 +66,7 @@ public sealed record AudioProject
             {
                 if (clip is null) throw new InvalidDataException("Null clip.");
                 // Each clip must refer to a known asset and fit within both source and timeline bounds.
-                var asset = Assets.FirstOrDefault(a => a.Id == clip.AssetId);
+                assets.TryGetValue(clip.AssetId, out var asset);
                 // Subtract before comparing source bounds to avoid overflowing long values.
                 if (clip.Id == Guid.Empty || !ids.Add(clip.Id) || asset is null ||
                     string.IsNullOrWhiteSpace(clip.Name) || clip.Start < 0 || clip.SourceOffset < 0 ||
@@ -74,6 +85,7 @@ public sealed record AudioProject
     public static void ValidateEffects(ImmutableArray<EffectSpec> effects, bool allowPackages = true)
     {
         if (effects.IsDefault || effects.Length > 1024) throw new InvalidDataException("Missing or oversized effect chain.");
+        if (effects.IsEmpty) return;
 
         var packages = new HashSet<Guid>();
         foreach (var effect in effects)
@@ -87,7 +99,7 @@ public sealed record AudioProject
 
                 if (package.Saved is null) throw new InvalidDataException("Missing saved package configuration.");
                 package.Saved.Validate();
-                
+
                 // Child chains use the same parameter checks, but cannot contain another wrapper.
                 ValidateEffects(package.Effects, allowPackages: false);
                 continue;

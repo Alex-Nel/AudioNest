@@ -22,7 +22,7 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
     }
 
     public Guid Id { get; }
-    private AudioTrack Track => _owner.Project.Tracks.First(t => t.Id == Id);
+    private AudioTrack Track => _owner.HeaderTrack(Id);
     public string Name => Track.Name;
     public string ChannelText => Track.Layout == TrackChannelLayout.Mono ? "MONO" : "STEREO";
     public bool IsSelected => _owner.FocusedTarget is not null && _owner.SelectedTrackId == Id;
@@ -116,7 +116,7 @@ public sealed class TrackHeaderViewModel : INotifyPropertyChanged
     }
 
     private void PreviewChanged() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
-    
+
     /// <summary>Refresh header bindings and command availability after an edit.</summary>
     public void Refresh()
     {

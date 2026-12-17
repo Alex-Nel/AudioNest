@@ -1,0 +1,18 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="AudioNest.Desktop.AudioDiagnosticsWindow"
+        Title="Audio Diagnostics" Width="550" Height="690" MinWidth="380" MinHeight="320"
+        WindowStartupLocation="CenterOwner">
+  <Grid Margin="20" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="12">
+    <TextBlock Text="Audio Diagnostics" FontSize="20" FontWeight="SemiBold" />
+    <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+      <TextBlock x:Name="Report" TextWrapping="Wrap" LineHeight="21" />
+    </ScrollViewer>
+    <TextBlock Grid.Row="2" x:Name="Feedback" Foreground="{DynamicResource EditorMuted}"
+               Text="Reports omit names, file paths and device identifiers." TextWrapping="Wrap" />
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto">
+      <Button Content="Reset counters" Click="ResetClick" />
+      <Button Grid.Column="1" Content="Copy report" Click="CopyClick" />
+    </Grid>
+  </Grid>
+</Window>

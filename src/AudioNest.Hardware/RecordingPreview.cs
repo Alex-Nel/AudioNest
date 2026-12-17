@@ -1,17 +1,32 @@
+using System.Collections.Immutable;
+
 namespace AudioNest.Hardware;
 
 /// <summary>Minimum and maximum amplitudes of a short recording interval.</summary>
 public readonly record struct RecordingPeak(float Minimum, float Maximum);
 
-/// <summary>UI-owned copy of published recording peaks and the current frame count.</summary>
-public sealed record RecordingSnapshot(long Frames, int SampleRate, int FramesPerPeak, RecordingPeak[] Peaks);
+public sealed class RecordingPeaks(ImmutableList<RecordingPeak> peaks) : IReadOnlyList<RecordingPeak>
+{
+    public int Count => peaks.Count;
+    public int Length => Count;
+    public RecordingPeak this[int index] => peaks[index];
+    public IEnumerator<RecordingPeak> GetEnumerator() => peaks.GetEnumerator();
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+/// <summary>Immutable, structurally shared UI snapshot. A preview gap does not mean missing recorded PCM.</summary>
+public sealed record RecordingSnapshot(long Frames, int SampleRate, int FramesPerPeak, RecordingPeaks Peaks,
+    bool PreviewGap = false);
 
 /// <summary>Single audio-thread producer, UI snapshots. Fixed-size envelope storage; no raw PCM retained.</summary>
 public sealed class RecordingPreview
 {
-    private readonly RecordingPeak[] _peaks = new RecordingPeak[40 * 600];
+    private readonly (long Index, RecordingPeak Peak)[] _pending = new (long, RecordingPeak)[8192];
+    private readonly ImmutableList<RecordingPeak>.Builder _history = ImmutableList.CreateBuilder<RecordingPeak>();
     private readonly int _channels;
-    private int _published;
+    private long _published, _consumed, _index;
+    private int _stride = 1;
+    private volatile bool _gap;
     private int _partialFrames;
     private float _min;
     private float _max;
@@ -45,15 +60,14 @@ public sealed class RecordingPreview
             }
 
             if (++_partialFrames < FramesPerPeak) continue;
-            
-            if (_published < _peaks.Length)
+
+            if (_published - Volatile.Read(ref _consumed) < _pending.Length)
             {
-                _peaks[_published] = new RecordingPeak(_min, _max);
-                // Publish the slot only after both extrema are written.
+                _pending[_published % _pending.Length] = (_index, new RecordingPeak(_min, _max));
                 Volatile.Write(ref _published, _published + 1);
             }
-
-            // Even after the bounded cache fills, keep counting recorded frames.
+            else _gap = true;
+            _index++;
             _partialFrames = 0;
             _min = _max = 0;
         }
@@ -61,11 +75,30 @@ public sealed class RecordingPreview
         Interlocked.Add(ref _frames, samples.Length / _channels);
     }
 
-    // The UI copies only published, immutable slots; partial peaks stay on the producer thread.
-    /// <summary>Copy complete peak windows for the UI without exposing the producer's current window.</summary>
+    private static RecordingPeak Merge(RecordingPeak a, RecordingPeak b) =>
+        new(Math.Min(a.Minimum, b.Minimum), Math.Max(a.Maximum, b.Maximum));
+
+    // UI consumer. Compact the entire overview only at powers of two. Absolute
+    // indices preserve alignment if the preview queue filled while the UI was busy.
     public RecordingSnapshot Snapshot()
     {
         var count = Volatile.Read(ref _published);
-        return new(Frames, SampleRate, FramesPerPeak, _peaks.AsSpan(0, count).ToArray());
+        while (_consumed < count)
+        {
+            var (index, peak) = _pending[_consumed % _pending.Length];
+            Volatile.Write(ref _consumed, _consumed + 1);
+            while (index / _stride >= 32768)
+            {
+                var size = (_history.Count + 1) / 2;
+                for (var i = 0; i < size; i++)
+                    _history[i] = 2 * i + 1 < _history.Count ? Merge(_history[2 * i], _history[2 * i + 1]) : _history[2 * i];
+                _history.RemoveRange(size, _history.Count - size);
+                _stride *= 2;
+            }
+            var slot = (int)(index / _stride);
+            while (_history.Count <= slot) _history.Add(default);
+            _history[slot] = Merge(_history[slot], peak);
+        }
+        return new(Frames, SampleRate, FramesPerPeak * _stride, new(_history.ToImmutable()), _gap);
     }
 }

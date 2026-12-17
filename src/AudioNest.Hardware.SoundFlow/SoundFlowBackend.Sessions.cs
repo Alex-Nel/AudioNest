@@ -43,11 +43,14 @@ public sealed partial class SoundFlowBackend
         }
     }
 
-    private sealed class Recording(AudioCaptureDevice device, Recorder recorder, AudioPeakMeter meter, RecordingPreview preview, AudioProcessCallback observe) : IAudioRecording
+    private sealed class Recording(AudioCaptureDevice device, TakeWriter writer, AudioPeakMeter meter, RecordingPreview preview, AudioProcessCallback observe) : IAudioRecording
     {
         private bool _stopped;
         public AudioPeakMeter InputMeter => meter;
         public RecordingPreview Preview => preview;
+        public bool ShouldStop => writer.ShouldStop;
+        public WriterMetrics Writer => writer.Metrics;
+        public long FrameLimit => writer.FrameLimit;
 
         /// <summary>Stop input callbacks, finalize the recording, and release native resources once.</summary>
         public void Stop()
@@ -55,19 +58,13 @@ public sealed partial class SoundFlowBackend
             if (_stopped) return;
             _stopped = true;
             // Quiesce the callback before finalizing the encoder or stream.
-            device.Stop();
-            device.OnAudioProcessed -= observe;
-            meter.Clear();
-
-            try
-            {
-                var result = recorder.StopRecording();
-                if (result.IsFailure) throw new IOException($"Cannot finalize recording: {result.Error}");
-            }
+            try { device.Stop(); }
             finally
             {
-                recorder.Dispose();
-                device.Dispose();
+                device.OnAudioProcessed -= observe;
+                meter.Clear();
+                try { device.Dispose(); }
+                finally { writer.Dispose(); }
             }
         }
 

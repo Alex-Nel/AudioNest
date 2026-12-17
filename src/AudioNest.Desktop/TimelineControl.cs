@@ -25,6 +25,9 @@ public sealed partial class TimelineControl : Control
     private bool _bypassSnapping;
     private bool _toggleSelectionOnClick;
     private Rect _viewport;
+    private Rect _lastViewport;
+    private double _lastZoom;
+    private AudioProject? _lastProject;
     private enum Gesture { Move, TrimStart, TrimEnd }
     private Gesture _gesture;
 
@@ -63,6 +66,13 @@ public sealed partial class TimelineControl : Control
         var trim = _dragging && _dragClip is not null && _gesture != Gesture.Move ? TrimPosition() : (ClipTrimSnap?)null;
         var palette = TimelinePalette.For(vm);
         var visible = _viewport.Width > 0 ? _viewport : new Rect(Bounds.Size);
+        if (visible != _lastViewport || _lastZoom != vm.PixelsPerSecond || !ReferenceEquals(vm.Project, _lastProject))
+        {
+            vm.DiscardPendingColumns();
+            _lastViewport = visible;
+            _lastZoom = vm.PixelsPerSecond;
+            _lastProject = vm.Project;
+        }
 
         // Paint only visible rows/grid columns; the canvas can be much larger than the viewport.
         context.FillRectangle(palette.Surface, new Rect(Bounds.Size));
@@ -116,14 +126,14 @@ public sealed partial class TimelineControl : Control
                     if (clip.Locked) label += "  · LOCKED";
                     if (clip.Effects.Any(e => e.Kind == EffectKind.HardLimiter)) label += "  · LIM";
                     Text(context, label, new Point(Math.Max(rect.X + 8, visible.Left + 8), rect.Y + 4), palette.Text, 11);
-                    var buffer = vm.Buffer(clip.AssetId);
+                    var peaks = vm.Waveform(clip.AssetId);
                     var pen = new Pen(palette.Wave, 1);
                     var center = rect.Y + 30 + (rect.Height - 30) / 2;
                     var amplitude = Math.Max(8, (rect.Height - 44) / 2);
                     var waveform = WaveformBounds(rect);
 
                     // Waveforms use cached source extrema, not the post-effect output.
-                    var firstPixel = Math.Max(0, (int)(visible.Left - rect.X));
+                    var firstPixel = Math.Max(0, Math.Floor(visible.Left - rect.X));
                     var lastPixel = Math.Min(rect.Width, visible.Right - rect.X);
                     using (context.PushClip(waveform))
                     {
@@ -132,7 +142,7 @@ public sealed partial class TimelineControl : Control
                             var from = clip.SourceOffset + (long)(pixel / rect.Width * clip.Length);
                             var to = Math.Min(clip.SourceOffset + clip.Length,
                                 clip.SourceOffset + (long)((pixel + 2) / rect.Width * clip.Length) + 1);
-                            var peak = buffer.Peak(from, to, track.Layout == TrackChannelLayout.Mono);
+                            var peak = peaks.Peak(from, to, track.Layout == TrackChannelLayout.Mono);
                             var x = rect.X + pixel;
                             DrawWaveformColumn(context, pen, waveform, x, center, amplitude, peak.Minimum, peak.Maximum);
                         }
@@ -216,7 +226,7 @@ public sealed partial class TimelineControl : Control
 
             using (context.PushClip(waveform))
             {
-                for (var pixel = Math.Max(0, (int)(visible.Left - rect.Left)); pixel < Math.Min(rect.Width, visible.Right - rect.Left); pixel += 2)
+                for (var pixel = Math.Max(0, Math.Floor(visible.Left - rect.Left)); pixel < Math.Min(rect.Width, visible.Right - rect.Left); pixel += 2)
                 {
                     var from = (int)(pixel / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak);
                     var to = (int)((pixel + 2) / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak) + 1;
@@ -232,7 +242,7 @@ public sealed partial class TimelineControl : Control
             }
         }
     }
-    
+
     /// <summary>Draw a culture-aware label with the shared timeline typeface.</summary>
     internal static void Text(DrawingContext context, string value, Point point, IBrush brush, double size)
     {

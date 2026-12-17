@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="AudioNest.Tests" />
+    <PackageReference Include="System.IO.Hashing" />
     <ProjectReference Include="../AudioNest.Domain/AudioNest.Domain.csproj" />
     <ProjectReference Include="../AudioNest.Hardware/AudioNest.Hardware.csproj" />
   </ItemGroup>

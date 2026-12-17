@@ -1,16 +1,55 @@
 using System.ComponentModel;
+using AudioNest.Audio;
+using AudioNest.Domain;
 
 namespace AudioNest.Desktop;
 
 // UI polling observes transport time; only the audio callback advances playback.
 public sealed partial class MainViewModel
 {
+    private int _waveformRevision;
+    private Exception? _lastReadError;
+
     /// <summary>Poll transport and recording previews for lightweight UI updates and meter decay.</summary>
     public void Tick()
     {
+        var revision = _engine.Waveforms.WaveformRevision;
+        if (_waveformRevision != revision)
+        {
+            _waveformRevision = revision;
+            TimelineChanged?.Invoke();
+        }
+
+        var transport = _engine.Transport.State;
+        if (transport.ReadError != _lastReadError)
+        {
+            _lastReadError = transport.ReadError;
+            if (_lastReadError is not null) ReportError(_lastReadError);
+        }
+
+        var waiting = transport.WaitingForAudio;
+        if (waiting != _waitingForAudio || _progress is not null)
+        {
+            _waitingForAudio = waiting;
+            _progress?.Refresh();
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Status)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBarText)));
+        }
+
         if (IsRecording)
         {
-            LiveRecording = _recording!.Preview.Snapshot();
+            LiveRecording = _engine.Recording.Snapshot();
+            if (!IsBusy && _engine.Recording.ShouldStop) _ = StopAsync();
+            else if (!IsBusy && LiveRecording is { } capture)
+            {
+                var remaining = (_engine.Recording.FrameLimit - capture.Frames) / capture.SampleRate;
+                if (remaining <= 60 || capture.PreviewGap)
+                {
+                    _status = remaining <= 60 ? $"Recording will stop in {remaining} s."
+                        : "Recording continues. Preview fell behind; the waveform will be rebuilt on stop.";
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(StatusBarText)));
+                }
+            }
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TimelineWidth)));
             TimelineChanged?.Invoke();
         }
@@ -22,8 +61,8 @@ public sealed partial class MainViewModel
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanPause)));
 
         // Peak meters sample accumulated callback peaks and decay between UI ticks.
-        _outputPeak = Math.Max(_transport.OutputMeter.ReadAndReset(), _outputPeak * 0.78f);
-        _inputPeak = IsRecording ? Math.Max(_recording!.InputMeter.ReadAndReset(), _inputPeak * 0.78f) : 0;
+        _outputPeak = Math.Max(_engine.Transport.ReadOutputPeak(), _outputPeak * 0.78f);
+        _inputPeak = IsRecording ? Math.Max(_engine.Recording.ReadInputPeak(), _inputPeak * 0.78f) : 0;
 
         if (_outputPeak < 0.0001f) _outputPeak = 0;
         if (_inputPeak < 0.0001f) _inputPeak = 0;
@@ -43,11 +82,11 @@ public sealed partial class MainViewModel
     /// <summary>Toggle transport playback while respecting busy and plugin-error states.</summary>
     public void Play()
     {
-        if (!CanEdit || (!_transport.IsPlaying && _pluginPreparationFailed)) return;
+        if (!CanPlay && !CanPause) return;
         try
         {
-            if (_transport.IsPlaying) _transport.Pause();
-            else _transport.Play();
+            if (_engine.Transport.IsPlaying) _engine.Transport.Pause();
+            else _engine.Transport.Play();
             Notify();
         }
         catch (Exception ex) { ReportError(ex); }
@@ -62,7 +101,7 @@ public sealed partial class MainViewModel
     {
         if (CanEdit)
         {
-            _transport.Pause();
+            _engine.Transport.Pause();
             _outputPeak = 0;
             Notify();
         }
@@ -75,31 +114,35 @@ public sealed partial class MainViewModel
     public async Task StopAsync()
     {
         if (IsBusy) return;
-        if (_recording is null)
+        if (!IsRecording)
         {
-            _transport.Stop();
+            _engine.Transport.Stop();
             _outputPeak = 0;
             Notify();
             return;
         }
 
-        var recording = _recording;
-        var path = _recordingPath!;
-        var track = _recordingTrack;
-        var at = _recordingStart;
-
-        await RunAsync(async () =>
+        await RunAsync(async token =>
         {
-            // Finalize the take before decoding it into the normal non-destructive media path.
-            try { await Task.Run(recording.Stop); }
+            var path = _engine.Recording.State.Take?.Path;
+            var automatic = _engine.Recording.ShouldStop;
+            RecordingTake take;
+            try { take = await _engine.Recording.StopAsync(); }
+            catch (Exception error) { throw new IOException($"{error.Message} Check the take at {path}", error); }
             finally
             {
-                _recording = null;
                 _inputPeak = 0;
                 LiveRecording = null;
             }
-            await ImportCoreAsync(path, track, at);
-            _status = "Recording added. The original take is preserved.";
+            _progress = new("Importing take");
+            try
+            {
+                await _audioSession.ImportAsync(take.Path, take.TrackId, take.Start, Path.GetFileNameWithoutExtension(take.Path),
+                    token, _progress);
+            }
+            catch (Exception error) { throw new IOException($"{error.Message} Original take: {take.Path}", error); }
+            _status = automatic ? "Recording stopped automatically. Take finalized and added."
+                : "Recording added. The original take is preserved.";
         });
     }
 
@@ -109,17 +152,13 @@ public sealed partial class MainViewModel
         if (!CanEdit) return;
         try
         {
-            _transport.Pause();
+            _preview?.Cancel();
             _outputPeak = _inputPeak = 0;
-            if (SelectedTrackId is null) AddTrack();
-            Directory.CreateDirectory(_workspace);
-            _recordingPath = Path.Combine(_workspace, $"Take-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.wav");
-            _recordingStart = Position;
-            _recordingTrack = SelectedTrackId!.Value;
+            if (SelectedTrackId is null) { AddTrack(TrackChannelLayout.Stereo, Record); return; }
             var devices = AudioDevices.Current;
             var format = Format with { Channels = devices.MonoInput ? 1 : 2 };
-            _recording = _backend.StartRecording(format, _recordingPath, devices.Input?.Id);
-            LiveRecording = _recording.Preview.Snapshot();
+            _engine.Recording.Start(_workspace, SelectedTrackId.Value, format, devices.Input?.Id);
+            LiveRecording = _engine.Recording.Snapshot();
             _status = "Recording microphone. Press Stop to finish. Live monitoring is off.";
             Notify();
         }

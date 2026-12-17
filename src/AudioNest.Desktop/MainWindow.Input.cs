@@ -36,6 +36,12 @@ public partial class MainWindow
     /// <summary>Handle transport and editor shortcuts while leaving text inputs alone.</summary>
     private async void OnKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && _vm.IsBusy)
+        {
+            _vm.CancelOperation();
+            e.Handled = true;
+            return;
+        }
         if (LeftAlt(e)) _vm.IsLeftAltDown = true;
         if (LeftShift(e)) _vm.IsLeftShiftDown = true;
 
@@ -46,7 +52,7 @@ public partial class MainWindow
             _spacePressed = true;
             return;
         }
-        
+
         if (e.Handled || IsTextInput(e.Source) || !_vm.CanEdit) return;
 
         var control = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);

@@ -1,0 +1,30 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:a="using:Avalonia.Automation"
+        x:Class="AudioNest.Desktop.AudioCacheWindow"
+        Title="Audio Cache" Width="520" Height="375" MinWidth="420" MinHeight="340"
+        WindowStartupLocation="CenterOwner">
+  <Grid Margin="20" RowDefinitions="*,Auto" RowSpacing="14">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+      <StackPanel Spacing="12">
+        <TextBlock Text="Audio Cache" FontSize="20" FontWeight="SemiBold" />
+        <TextBlock Text="Keep decoded audio and waveforms on this computer to reopen projects faster. Original media is still required."
+                   TextWrapping="Wrap" />
+        <TextBlock x:Name="UsageLabel" Text="Checking disk usage…" FontWeight="SemiBold" />
+        <Grid ColumnDefinitions="*,125">
+          <TextBlock Text="Maximum disk space (GiB)" VerticalAlignment="Center" />
+          <TextBox Grid.Column="1" x:Name="LimitBox" MaxLength="5"
+                   a:AutomationProperties.Name="Maximum disk space in GiB" />
+        </Grid>
+        <TextBlock Text="Enter 0 to disable caching. Files expire after 30 days without reuse. Active audio and temporary processing files may use additional space."
+                   TextWrapping="Wrap" Foreground="{DynamicResource EditorMuted}" />
+        <TextBlock x:Name="CacheStatus" TextWrapping="Wrap" />
+      </StackPanel>
+    </ScrollViewer>
+    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+      <Button x:Name="ClearCacheButton" Content="Clear audio cache" Click="ClearClick" />
+      <Button Grid.Column="1" Content="Cancel" IsCancel="True" Click="CancelClick" />
+      <Button Grid.Column="2" x:Name="ApplyCacheButton" Content="Apply" IsDefault="True" Click="ApplyClick" />
+    </Grid>
+  </Grid>
+</Window>

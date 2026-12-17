@@ -1,4 +1,6 @@
 using AudioNest.Desktop;
+using AudioNest.Audio;
+using AudioNest.Domain;
 using AudioNest.Plugins;
 using Avalonia;
 using Avalonia.Controls;
@@ -46,9 +48,14 @@ public sealed class SmokeApplication : Avalonia.Application
                         registry.Merge(new InProcessModuleScanner().Scan(Path.Combine(lifetime.Args[0], module), format, TimeSpan.FromSeconds(30)));
                         var registration = registry.EnabledEffects.Single(p => p.Description.Format == format);
                         var saved = registration.Specification;
-                        foreach (var apply in new[] { false, true })
+                        var cycles = int.TryParse(Environment.GetEnvironmentVariable("AUDIONEST_EDITOR_CYCLES"), out var requested)
+                            ? Math.Clamp(requested, 1, 100) : 1;
+                        var instances = new List<WeakReference>();
+                        for (var iteration = 0; iteration < cycles * 2; iteration++)
                         {
+                            var apply = iteration % 2 == 1;
                             using var session = new PluginSession(registration, saved);
+                            instances.Add(new WeakReference(session.Instance));
                             using var editor = new PluginEditorWindow(session, 48000);
                             var result = editor.ShowDialog<string?>(shell);
                             await Task.Delay(400);
@@ -89,12 +96,40 @@ public sealed class SmokeApplication : Avalonia.Application
                             }
                             else if (state is not null) throw new InvalidOperationException("Cancel returned modified state.");
                         }
+
+                        // The final instance can remain rooted in the async state machine.
+                        // Prior iterations should not accumulate as windows are reopened.
+                        if (cycles > 1)
+                        {
+                            await Task.Delay(100);
+                            GC.Collect();
+                            GC.WaitForPendingFinalizers();
+                            GC.Collect();
+                            var retained = instances.Take(instances.Count - 1).Count(reference => reference.IsAlive);
+                            Console.WriteLine($"{format}: {instances.Count} editor opens, {retained} earlier instances retained.");
+                            if (retained != 0) throw new InvalidOperationException("Plugin instances survived editor disposal.");
+                        }
+
                         using (var restored = new PluginSession(registration, saved))
                             if (Math.Abs(restored.Instance.GetParameter(restored.Instance.FindParameter("Gain")!.Id) - 0.625) > 0.0001)
                                 throw new InvalidOperationException("Editor state did not restore.");
                         var output = new PluginAudioRenderer(registry).Render(saved, Enumerable.Repeat(0.1f, 4096).ToArray(), 48000);
                         if (output.Any(s => !float.IsFinite(s)) || output.Max() <= 0.1f)
                             throw new InvalidOperationException("Native processing did not apply the edited gain.");
+                        var storage = new AudioStorage(directory, 0);
+                        using var input = storage.Create(new(48000, 2));
+                        input.Append(Enumerable.Repeat(0.1f, output.Length).ToArray());
+                        using var source = input.Complete();
+                        var asset = new AudioAsset(Guid.NewGuid(), "smoke.wav", source.FrameCount);
+                        var clip = new AudioClip { AssetId = asset.Id, Length = asset.FrameCount, Effects = [new(EffectKind.Plugin, 0, Plugin: saved)] };
+                        var project = new AudioProject { Assets = [asset], Tracks = [new AudioTrack { Clips = [clip] }] };
+                        using var cache = new PluginRenderCache(new PluginAudioRenderer(registry), registry);
+                        using var worker = cache.Fork(storage);
+                        using var plan = await worker.PrepareAsync(project, _ => source, null, default);
+                        var baked = new float[output.Length];
+                        plan.Render(0, baked);
+                        if (!baked.AsSpan().SequenceEqual(output))
+                            throw new InvalidOperationException("Disk bake differs from native in-memory processing.");
                         Console.WriteLine($"{format}: native window, {(format == PluginFormat.Vst2 ? "attached editor" : "generic editor")}, Cancel/Apply, state restore, processing, disposal passed.");
                     }
                     // Verify native-created UI surfaces before running project/package integration checks.
