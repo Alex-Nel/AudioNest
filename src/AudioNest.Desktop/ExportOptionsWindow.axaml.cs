@@ -7,11 +7,14 @@ namespace AudioNest.Desktop;
 public partial class ExportOptionsWindow : Window
 {
     private readonly ExportOptionsViewModel _vm;
+    private readonly Func<string, Task>? _checkDestination;
+    private bool _checking;
 
     /// <summary>Bind export format and path validation to the dialog.</summary>
-    public ExportOptionsWindow(bool hasAudio, string suggestedName = "Mixdown")
+    public ExportOptionsWindow(bool hasAudio, string suggestedName = "Mixdown", Func<string, Task>? checkDestination = null)
     {
         InitializeComponent();
+        _checkDestination = checkDestination;
         DataContext = _vm = new ExportOptionsViewModel(hasAudio, suggestedName);
     }
 
@@ -38,8 +41,28 @@ public partial class ExportOptionsWindow : Window
     /// <summary>Confirm overwrite and return the validated export request.</summary>
     private async void ExportClick(object? sender, RoutedEventArgs e)
     {
-        if (!_vm.CanExport) return;
-        if (File.Exists(_vm.Path))
+        if (_checking || !_vm.CanExport) return;
+        var path = _vm.Path;
+        var format = _vm.SelectedFormat.Format;
+
+        // Do not invite the user to confirm an overwrite that would destroy
+        // project media. A slow path check must not approve a newer selection.
+        if (_checkDestination is not null && File.Exists(path))
+        {
+            _checking = true;
+            try { await _checkDestination(path); }
+            catch (Exception error)
+            {
+                if (IsVisible && path == _vm.Path && format == _vm.SelectedFormat.Format)
+                    _vm.RejectDestination(error.Message);
+                return;
+            }
+            finally { _checking = false; }
+
+            if (!IsVisible || path != _vm.Path || format != _vm.SelectedFormat.Format) return;
+        }
+
+        if (File.Exists(path))
         {
             var confirm = new Window { Title = "Replace existing file?", Width = 390, Height = 160, WindowStartupLocation = WindowStartupLocation.CenterOwner };
             var yes = new Button { Content = "Replace" };
@@ -59,6 +82,6 @@ public partial class ExportOptionsWindow : Window
             if (!await confirm.ShowDialog<bool>(this)) return;
         }
 
-        Close(new ExportRequest(System.IO.Path.GetFullPath(_vm.Path), _vm.SelectedFormat.Format));
+        Close(new ExportRequest(System.IO.Path.GetFullPath(path), format));
     }
 }

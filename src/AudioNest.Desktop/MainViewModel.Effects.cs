@@ -79,7 +79,7 @@ public sealed partial class MainViewModel
                 {
                     await _engine.RefreshPluginsAsync(Project, token);
                     _status = "Plugins refreshed.";
-                });
+                }, allowPlaybackStop: true);
                 return;
             }
             _engine.RefreshPlugins(Project);

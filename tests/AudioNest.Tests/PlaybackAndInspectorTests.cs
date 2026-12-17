@@ -35,6 +35,75 @@ public sealed class PlaybackAndInspectorTests
     }
     private static void Close(Window window, MainViewModel vm) { vm.New(); window.Close(); Layout(); }
 
+    // Hold an actual offline read until the UI has paused/stopped playback.
+    // The device reads the same PCM without ever waiting on the export gate.
+    private sealed class GatedExport(IAudioSource source, ManualResetEventSlim release) : IAudioSource, IOfflineAudioReader
+    {
+        public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public PcmFormat Format => source.Format;
+        public long FrameCount => source.FrameCount;
+        public IRealtimeAudioReader Realtime => source.Realtime;
+        public IOfflineAudioReader Offline => this;
+
+        public void Read(long startFrame, Span<float> destination, CancellationToken token)
+        {
+            Reading.TrySetResult();
+            if (!release.Wait(TimeSpan.FromSeconds(10), token)) throw new TimeoutException();
+            source.Offline.Read(startFrame, destination, token);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExportLeavesPlaybackControlsAvailableButKeepsEditingLocked(bool pauseFirst)
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var release = new ManualResetEventSlim();
+        using var buffer = TestProjects.Buffer(48000);
+        var source = new GatedExport(buffer.Source, release);
+        var history = new ProjectSession();
+        var audio = DesktopAudio.Create(backend, Path.Combine(directory.Path, "workspace"));
+        using var vm = new MainViewModel(history, audio, new JsonProjectStore());
+        audio.Engine.Media.Add(TestProjects.AssetId, new AudioBuffer(source, buffer.Waveform));
+        history.Open(TestProjects.Create(48000));
+        var window = new MainWindow(vm);
+        window.Show();
+        Layout();
+        vm.StartPlayback();
+        backend.Output!.Pull(64);
+
+        var output = Path.Combine(directory.Path, "mix.wav");
+        var exporting = vm.ExportAsync(output);
+        await source.Reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(vm.IsBusy);
+        Assert.False(vm.CanEdit);
+        Assert.True(window.FindControl<Button>("PauseButton")!.IsEnabled);
+        Assert.False(window.FindControl<Button>("RecordButton")!.IsEnabled);
+        if (pauseFirst)
+        {
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            Assert.False(backend.Output.Started);
+            Assert.Equal(64, vm.Position);
+        }
+
+        var stop = window.FindControl<Button>("StopButton")!;
+        Assert.True(stop.IsEnabled);
+        stop.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.False(backend.Output.Started);
+        Assert.Equal(0, vm.Position);
+        Assert.True(vm.IsBusy);
+        release.Set();
+        await exporting;
+        Assert.Equal("WAV exported.", vm.Status);
+        Assert.Equal(44 + 48000 * 4, new FileInfo(output).Length);
+        Assert.Equal(0, vm.Position);
+        Assert.True(vm.CanEdit);
+        Close(window, vm);
+    }
+
     [Fact]
     [Trait("Category", "AudioAllocation")]
     public void LivePlanHandoffKeepsDeviceAndClockAndDoesNotAllocateInCallback()

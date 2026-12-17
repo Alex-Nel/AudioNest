@@ -186,7 +186,8 @@ public partial class MainWindow
     /// <summary>Collect format and path before starting the offline export.</summary>
     private async Task ExportAudioAsync()
     {
-        var request = await new ExportOptionsWindow(_vm.Project.Duration > 0).ShowDialog<ExportRequest?>(this);
+        var dialog = new ExportOptionsWindow(_vm.Project.Duration > 0, checkDestination: _vm.CheckExportAsync);
+        var request = await dialog.ShowDialog<ExportRequest?>(this);
         if (request is not null) await _vm.ExportAsync(request.Path, request.Format);
     }
 
@@ -194,7 +195,7 @@ public partial class MainWindow
     {
         if (!_vm.CanExportClip(clipId)) return;
         var clip = _vm.Project.Tracks.SelectMany(t => t.Clips).First(c => c.Id == clipId);
-        var dialog = new ExportOptionsWindow(true, clip.Name) { Title = "Export clip" };
+        var dialog = new ExportOptionsWindow(true, clip.Name, _vm.CheckExportAsync) { Title = "Export clip" };
         var request = await dialog.ShowDialog<ExportRequest?>(this);
         if (request is not null) await _vm.ExportClipAsync(clipId, request.Path, request.Format);
     });

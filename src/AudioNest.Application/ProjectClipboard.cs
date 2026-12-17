@@ -12,6 +12,7 @@ public sealed class ProjectClipboard : IDisposable
     private readonly Dictionary<Guid, AudioBuffer> _sources;
     public int Count => _group.Clips.Length;
     public int SampleRate => _group.SampleRate;
+    internal IEnumerable<string> SourcePaths => _group.Clips.Select(clip => clip.Item.Asset.Path);
 
     internal ProjectClipboard(AudioProject project, IReadOnlySet<Guid> selected, IAudioLibrary media)
     {

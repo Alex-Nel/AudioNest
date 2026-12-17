@@ -10,13 +10,19 @@ public sealed record ExportRequest(string Path, AudioFileFormat Format);
 public sealed class ExportOptionsViewModel(bool hasAudio, string suggestedName = "Mixdown") : INotifyPropertyChanged
 {
     private string _path = SuggestedPath(suggestedName);
+    private string? _destinationError;
     private AudioFileType _format = AudioFileType.For(AudioFileFormat.Mp3);
     public IReadOnlyList<AudioFileType> Formats => AudioFileType.All;
 
     public string Path
     {
         get => _path;
-        set { _path = value; Changed(); }
+        set
+        {
+            _path = value;
+            _destinationError = null;
+            Changed();
+        }
     }
 
     public AudioFileType SelectedFormat
@@ -26,6 +32,7 @@ public sealed class ExportOptionsViewModel(bool hasAudio, string suggestedName =
         {
             if (value is null) return;
             _format = value;
+            _destinationError = null;
             // Changing format updates the suggested suffix but leaves an invalid path editable.
             try { if (!string.IsNullOrWhiteSpace(Path)) _path = System.IO.Path.ChangeExtension(Path, value.Extension); }
             catch (ArgumentException) { }
@@ -39,6 +46,7 @@ public sealed class ExportOptionsViewModel(bool hasAudio, string suggestedName =
         get
         {
             if (!hasAudio) return "Add audio before exporting.";
+            if (_destinationError is not null) return _destinationError;
             try
             {
                 if (string.IsNullOrWhiteSpace(Path)) return "Choose an output file.";
@@ -54,6 +62,13 @@ public sealed class ExportOptionsViewModel(bool hasAudio, string suggestedName =
     }
 
     public bool CanExport => Error.Length == 0;
+
+    internal void RejectDestination(string message)
+    {
+        _destinationError = message;
+        Changed();
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
     private void Changed() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
 

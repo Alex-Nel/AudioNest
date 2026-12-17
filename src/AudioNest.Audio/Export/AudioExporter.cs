@@ -19,7 +19,7 @@ public static class AudioExporter
 
         cancellationToken.ThrowIfCancellationRequested();
         if (format == AudioFileFormat.Flac) FlacLimits.RequireFrameCount(plan.Duration);
-        WriteAtomically(path, cancellationToken, temp =>
+        WriteAtomically(plan, path, cancellationToken, temp =>
         {
             using var encoder = backend.OpenEncoder(temp, plan.Format, format);
             RenderBlocks(plan, cancellationToken, encoder.Write, progress);
@@ -45,15 +45,20 @@ public static class AudioExporter
     }
 
     // Publish only after the writer has flushed and disposed its encoder or stream.
-    internal static void WriteAtomically(string path, CancellationToken cancellationToken, Action<string> write)
+    internal static void WriteAtomically(RenderPlan plan, string path, CancellationToken cancellationToken, Action<string> write)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        path = Path.GetFullPath(path);
+        var replace = File.Exists(path);
+        if (replace) ExportDestination.Check(path, plan.Assets.Select(asset => asset.Path), cancellationToken);
+
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             write(temp);
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temp, path, true);
+            // A file created while this render was running was never approved for replacement.
+            File.Move(temp, path, overwrite: replace);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

@@ -82,11 +82,11 @@ public sealed partial class MainViewModel
     /// <summary>Toggle transport playback while respecting busy and plugin-error states.</summary>
     public void Play()
     {
-        if (!CanPlay && !CanPause) return;
+        if (CanPause) { Pause(); return; }
+        if (!CanPlay) return;
         try
         {
-            if (_engine.Transport.IsPlaying) _engine.Transport.Pause();
-            else _engine.Transport.Play();
+            _engine.Transport.Play();
             Notify();
         }
         catch (Exception ex) { ReportError(ex); }
@@ -99,12 +99,14 @@ public sealed partial class MainViewModel
 
     public void Pause()
     {
-        if (CanEdit)
+        if (!CanPause) return;
+        try
         {
             _engine.Transport.Pause();
             _outputPeak = 0;
             Notify();
         }
+        catch (Exception ex) { ReportError(ex); }
     }
 
     public void SkipToStart() => Seek(0);
@@ -113,12 +115,16 @@ public sealed partial class MainViewModel
     /// <summary>Stop transport or finalize and import the current recording.</summary>
     public async Task StopAsync()
     {
-        if (IsBusy) return;
+        if (!CanStop) return;
         if (!IsRecording)
         {
-            _engine.Transport.Stop();
-            _outputPeak = 0;
-            Notify();
+            try
+            {
+                _engine.Transport.Stop();
+                _outputPeak = 0;
+                Notify();
+            }
+            catch (Exception ex) { ReportError(ex); }
             return;
         }
 
