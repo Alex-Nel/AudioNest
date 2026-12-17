@@ -6,6 +6,7 @@ using AudioNest.Desktop;
 using AudioNest.Domain;
 using AudioNest.Hardware;
 using AudioNest.Persistence;
+using AudioNest.Plugins;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -21,6 +22,130 @@ namespace AudioNest.Tests;
 
 public sealed class NoiseAndAmplifierTests
 {
+    [Theory]
+    [InlineData(8000)]
+    [InlineData(22050)]
+    [InlineData(44100)]
+    [InlineData(48000)]
+    [InlineData(96000)]
+    [InlineData(192000)]
+    public void RNNoisePreservesTimingChannelsAndPartialFinalBlocks(int rate)
+    {
+        using var directory = new TempDirectory();
+        using var builder = new PluginRenderCache(new PluginAudioRenderer(new PluginRegistry(directory.Path)));
+        var storage = new AudioStorage(directory.Path, assetLimit: 0);
+        using var cache = builder.Fork(storage);
+        var frames = rate / 2 + 17;
+        var samples = new float[frames * 2];
+        var impulse = frames - 9;
+        samples[impulse * 2] = 0.8f;
+        using var buffer = new AudioBuffer(new DecodedAudio(new(rate, 2), samples));
+        var project = TestProjects.Create(frames) with { SampleRate = rate };
+        var clip = project.Tracks[0].Clips[0];
+        var package = EffectPackages.Apply(new(Guid.NewGuid(), "Voice", "", [BuiltInEffects.Create(EffectKind.RNNoise)]));
+        project = ProjectEdits.UpdateClip(project, clip.Id, c => c with { Effects = [package] });
+        using var plan = cache.Prepare(project, _ => buffer);
+        Assert.Equal(frames, plan.Duration);
+        var output = new float[samples.Length];
+        plan.Render(0, output);
+        var peak = 0;
+        for (var i = 0; i < frames; i++)
+        {
+            Assert.Equal(0, output[i * 2 + 1]);
+            if (Math.Abs(output[i * 2]) > Math.Abs(output[peak * 2])) peak = i;
+        }
+        Assert.InRange(peak, impulse - 2, impulse + 2);
+        Assert.True(Math.Abs(output[peak * 2]) > 0.00001);
+        Assert.Equal(0.8f, buffer.Sample(impulse, 0));
+        using var repeat = cache.Prepare(project, _ => buffer);
+        Assert.Equal(1, storage.Bakes);
+        Assert.Equal(1, storage.Reuses);
+    }
+
+    [Theory]
+    [InlineData(0.006f, 0.5f)]
+    [InlineData(0.06f, 0.9f)]
+    public void RNNoiseReducesSteadyNoiseAndPackageBypassRestoresOriginal(float level, float maximumPowerRatio)
+    {
+        using var directory = new TempDirectory();
+        using var cache = new PluginRenderCache(new PluginAudioRenderer(new PluginRegistry(directory.Path)));
+        const int frames = 96000;
+        var random = new Random(123);
+        var samples = Enumerable.Range(0, frames * 2).Select(_ => (random.NextSingle() - 0.5f) * level).ToArray();
+        using var buffer = new AudioBuffer(new DecodedAudio(new(48000, 2), samples));
+        var project = TestProjects.Create(frames);
+        var package = EffectPackages.Apply(new(Guid.NewGuid(), "Voice", "", [BuiltInEffects.Create(EffectKind.RNNoise)]));
+        AudioProject WithEffect(EffectSpec effect) => project with { Tracks = [project.Tracks[0] with { Effects = [effect] }] };
+        var output = new float[samples.Length];
+        using var active = cache.Prepare(WithEffect(package), _ => buffer);
+        active.Render(0, output);
+        // Measure after the first second so the model can adapt to the background.
+        var ratio = output.Skip(frames).Sum(x => x * x) / samples.Skip(frames).Sum(x => x * x);
+        // Suppression is adaptive, not a fixed depth. Louder noise can be mistaken for speech.
+        Assert.InRange(ratio, 0.000001f, maximumPowerRatio);
+        using var bypass = cache.Prepare(WithEffect(package with { Bypassed = true }), _ => buffer);
+        bypass.Render(0, output);
+        Assert.Equal(samples, output);
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task NoiseMethodSwitchKeepsManualSettingsAndSurvivesReopen(bool track)
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend { DecodedFrames = 12345 };
+        using var vm = new MainViewModel(new ProjectSession(), new AudioLibrary(backend), new AudioTransport(backend), backend,
+            new JsonProjectStore(), Path.Combine(directory.Path, "workspace"));
+        await vm.ImportAsync(TestProjects.WriteWave(directory.Path));
+        var row = vm.Project.Tracks[0];
+        vm.Select(row.Id, track ? null : row.Clips[0].Id);
+        vm.AddEffect(EffectKind.NoiseReduction);
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal, Height = 1000 };
+        window.Show(); Layout();
+        var editor = Assert.IsType<NoiseReductionEffectEditorViewModel>(vm.Inspector.Effects.Single());
+        var method = window.GetVisualDescendants().OfType<ComboBox>().Single(c => c.DataContext == editor);
+        Assert.Equal(0, method.SelectedIndex);
+        Assert.All(editor.Parameters, p => Assert.False(string.IsNullOrWhiteSpace(p.Hint)));
+        editor.Parameters[0].Value = -36;
+        var manual = vm.FocusedEffects.Single();
+        method.SelectedIndex = 1;
+        await WaitForEdit();
+        Assert.Equal(EffectKind.RNNoise, vm.FocusedEffects.Single().Kind);
+        Assert.DoesNotContain(window.GetVisualDescendants().OfType<EffectParameterSlider>(), s => s.IsEffectivelyVisible);
+        vm.Undo(); Layout();
+        Assert.Equal(manual, vm.FocusedEffects.Single());
+        Assert.Equal(0, method.SelectedIndex);
+        vm.Redo();
+        await WaitForEdit();
+        var path = Path.Combine(directory.Path, "voice.audionest");
+        await vm.SaveAsync(path);
+        await vm.OpenAsync(path);
+        vm.Select(row.Id, track ? null : row.Clips[0].Id); Layout();
+        var reopened = Assert.IsType<NoiseReductionEffectEditorViewModel>(vm.Inspector.Effects.Single());
+        Assert.Equal(1, reopened.MethodIndex);
+        vm.Play();
+        var playback = backend.Output!.Pull(backend.DecodedFrames);
+        vm.Pause();
+        var export = Path.Combine(directory.Path, "voice.wav");
+        await vm.ExportAsync(export);
+        var bytes = File.ReadAllBytes(export);
+        Assert.Equal(44 + playback.Length * 2, bytes.Length);
+        for (var i = 0; i < playback.Length; i++)
+            Assert.InRange(Math.Abs(BitConverter.ToInt16(bytes, 44 + 2 * i) / 32768f - playback[i]), 0, 0.0001f);
+        reopened.MethodIndex = 0;
+        Assert.Equal(manual, vm.FocusedEffects.Single());
+        vm.New(); window.Close(); Layout();
+
+        async Task WaitForEdit()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (vm.IsBusy) await Task.Delay(10, timeout.Token);
+            Layout();
+            Assert.DoesNotContain("Error:", vm.Status);
+        }
+    }
+
     private static IAudioProcessor Noise(float floor = -30, float reduction = 12, int rate = 48000, int channels = 2) =>
         new BuiltInEffectFactory().Create(BuiltInEffects.Create(EffectKind.NoiseReduction) with
         { Value = floor, ReductionDb = reduction }, new PcmFormat(rate, channels));

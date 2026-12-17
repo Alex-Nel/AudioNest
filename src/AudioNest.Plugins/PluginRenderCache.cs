@@ -7,7 +7,7 @@ using AudioNest.Hardware;
 namespace AudioNest.Plugins;
 
 /// <summary>
-/// Bakes only chains containing plugins, preserving source media/domain records.
+/// Bakes chains containing plugins or RNNoise, preserving source media/domain records.
 /// Latency is removed per plugin before mixing. Native lifetimes end here.
 /// Playback, seek, live graph replacement and export use immutable RAM or disk sources.
 /// </summary>
@@ -81,7 +81,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         {
             var input = track.Clips[i];
             var source = resolve(input.AssetId);
-            if (!input.Muted && EffectPackages.HasPlugins(input.Effects))
+            if (!input.Muted && EffectPackages.RequiresBake(input.Effects))
             {
                 if (!_cache.TryGetValue(input.Id, out var baked) || !SameInput(baked.Description, input) ||
                     !ReferenceEquals(baked.Sources[0], source) || baked.Mono != entry.Mono) return false;
@@ -185,7 +185,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
 
             foreach (var clip in track.Clips)
             {
-                if (!EffectPackages.HasPlugins(clip.Effects) || clip.Muted)
+                if (!EffectPackages.RequiresBake(clip.Effects) || clip.Muted)
                 {
                     clips.Add(clip);
                     continue;
@@ -223,7 +223,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
             // Effects can be inserted on an empty track before any media exists.
             // Keep their descriptions in the domain, but no native/built-in chain
             // should be instantiated for a zero-duration prepared project.
-            var bakeTrack = EffectPackages.HasPlugins(track.Effects);
+            var bakeTrack = EffectPackages.RequiresBake(track.Effects);
             if (bakeTrack && projectDuration == 0)
                 prepared = prepared with { Effects = [] };
 
@@ -290,6 +290,12 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (spec.Bypassed) continue;
+
+            if (spec.Kind == EffectKind.RNNoise)
+            {
+                RNNoiseRenderer.Process(audio, cancellationToken);
+                continue;
+            }
 
             if (spec.Kind == EffectKind.Plugin)
             {

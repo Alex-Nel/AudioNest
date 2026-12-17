@@ -84,7 +84,8 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
                 if (node.Editor is not null) continue;
                 var editor = _target == target && node.Spec.Kind != EffectKind.Package
                     ? previous.FirstOrDefault(e => e.ParentPackageId == node.Parent && e.Index == node.Index &&
-                        e.Kind == node.Spec.Kind && !used.Contains(e)) : null;
+                        (e.Kind == node.Spec.Kind || e is NoiseReductionEffectEditorViewModel &&
+                            node.Spec.Kind is EffectKind.NoiseReduction or EffectKind.RNNoise) && !used.Contains(e)) : null;
                 editor ??= ClipEffectEditorFactory.Create(_owner, selected.Id, node.Index, node.Spec, selected.IsTrack);
                 if (!pool.Contains(editor)) pool.Add(editor);
                 node.Editor = editor;
@@ -129,7 +130,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
             if (old < 0) collection.Insert(i, next[i]);
             else if (old != i) collection.Move(old, i);
         }
-        
+
         while (collection.Count > next.Length) collection.RemoveAt(collection.Count - 1);
     }
 }

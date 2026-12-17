@@ -18,8 +18,8 @@ internal sealed class PlanPreparation(IAudioLibrary media, IPluginPlanBuilder? p
 
     private IPluginPlanBuilder? ForkPlugins(AudioProject project, RenderPlan? previous)
     {
-        if (plugins is null || !project.Tracks.Any(t => EffectPackages.HasPlugins(t.Effects) ||
-            t.Clips.Any(c => EffectPackages.HasPlugins(c.Effects)))) return null;
+        if (plugins is null || !project.Tracks.Any(t => EffectPackages.RequiresBake(t.Effects) ||
+            t.Clips.Any(c => EffectPackages.RequiresBake(c.Effects)))) return null;
 
         return (previous?.PluginCache ?? plugins).Fork(media.Storage);
     }

@@ -509,6 +509,17 @@ state. This is frequency-selective downward expansion, not profile learning, FFT
 overlap-add, AI denoising, or a substitute for a later restoration-quality processor.
 It can color/attenuate wanted low-level content; listening acceptance remains important.
 
+Noise Reduction offers two methods in one editor. The original `NoiseReduction`
+kind means Multiband. `RNNoise` is an appended effect kind, retaining the same
+manual settings so switching back is lossless. Older readers reject the new
+kind rather than silently using a different processor. Like native plugins,
+active RNNoise chains use `PluginRenderCache` for cancellable ordered preparation,
+cache reuse, seek and export. `RNNoiseRenderer` processes the private stereo spool
+in place with independent channel states, the bundled model and 480-frame
+48 kHz calls. Centered windowed-sinc conversion handles other project clocks.
+Lookahead and zero padding compensate the model's one-block delay and flush
+the last partial block without changing duration. See `third_party/RNNoise/LICENSE.txt`.
+
 Amplifier converts its primary dB value to an amplitude factor at construction.
 It reuses the stateless gain processor, with no automatic limiting or saturation;
 the existing master ceiling and optional subsequent limiter remain independent.

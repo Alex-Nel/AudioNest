@@ -82,13 +82,28 @@ public sealed class NoiseReductionEffectEditorViewModel : ClipEffectEditorViewMo
     {
         Parameters =
         [
-            new(this, "Noise floor", -90, -10, 0.5, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0###} dBFS"),
-            new(this, "Reduction", 0, 36, 0.5, s => s.ReductionDb, (s, v) => s with { ReductionDb = v }, v => $"{v:0.0###} dB"),
-            new(this, "Attack", 0.1, 200, 0.1, s => s.AttackMs, (s, v) => s with { AttackMs = v }, v => $"{v:0.0###} ms"),
-            EffectParameterViewModel.Release(this)
+            new(this, "Noise floor", -90, -10, 0.5, s => s.Value, (s, v) => s with { Value = v }, v => $"{v:0.0###} dBFS")
+                { Hint = "Estimated background level. Raise it to suppress louder noise, at the risk of losing quiet sounds." },
+            new(this, "Reduction", 0, 36, 0.5, s => s.ReductionDb, (s, v) => s with { ReductionDb = v }, v => $"{v:0.0###} dB")
+                { Hint = "Maximum amount to turn down noise in each frequency band. 0 dB leaves it unchanged." },
+            new(this, "Attack", 0.1, 200, 0.1, s => s.AttackMs, (s, v) => s with { AttackMs = v }, v => $"{v:0.0###} ms")
+                { Hint = "How quickly sound returns to full volume. Shorter times preserve the beginnings of words." },
+            EffectParameterViewModel.Release(this, "How quickly suppression returns as sound fades. Longer times smooth the gaps between words.")
         ];
     }
     public override string Name => "Noise Reduction";
+    public bool IsMultiband => Kind == EffectKind.NoiseReduction;
+
+    // Both methods share one editor. Keep the manual settings when switching back.
+    public int MethodIndex
+    {
+        get => IsMultiband ? 0 : 1;
+        set
+        {
+            if (value is not (0 or 1) || value == MethodIndex) return;
+            Commit(Spec with { Kind = value == 0 ? EffectKind.NoiseReduction : EffectKind.RNNoise });
+        }
+    }
 }
 
 public sealed class AmplifierEffectEditorViewModel : SingleParameterEffectEditorViewModel

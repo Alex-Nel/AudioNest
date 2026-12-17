@@ -124,7 +124,7 @@ public sealed record AudioProject
                     EffectKind.Gain => effect.Value is < 0 or > 16,
                     EffectKind.HardLimiter or EffectKind.Limiter or EffectKind.Normalizer => effect.Value is <= 0 or > 1,
                     EffectKind.Compressor => effect.Value is < -60 or > 0,
-                    EffectKind.NoiseReduction => effect.Value is < -90 or > -10,
+                    EffectKind.NoiseReduction or EffectKind.RNNoise => effect.Value is < -90 or > -10,
                     EffectKind.Amplifier => effect.Value is < -60 or > 36,
                     EffectKind.Reverb => effect.Value is < 0.2f or > 10,
                     EffectKind.Echo => effect.Value is < 10 or > 2000,
