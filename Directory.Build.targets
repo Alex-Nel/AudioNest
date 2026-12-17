@@ -1,0 +1,19 @@
+<Project>
+  <!-- The SDK strips the target RID from referenced class libraries. Select the
+       RNNoise binary in the app/test host so cross-publishes work too. -->
+  <Choose>
+    <When Condition="'$(MSBuildProjectName)' == 'AudioNest.Desktop' Or '$(MSBuildProjectName)' == 'AudioNest.Tests' Or '$(MSBuildProjectName)' == 'AudioNest.PluginSmoke'">
+      <PropertyGroup>
+        <RNNoiseRid>$(RuntimeIdentifier)</RNNoiseRid>
+        <RNNoiseRid Condition="'$(RNNoiseRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</RNNoiseRid>
+        <RNNoiseLibrary Condition="'$(RNNoiseRid)' == 'win-x64' Or '$(RNNoiseRid)' == 'win-arm64'">rnnoise.dll</RNNoiseLibrary>
+        <RNNoiseLibrary Condition="'$(RNNoiseRid)' == 'linux-x64' Or '$(RNNoiseRid)' == 'linux-arm64'">librnnoise.so</RNNoiseLibrary>
+        <RNNoiseLibrary Condition="'$(RNNoiseRid)' == 'osx-x64' Or '$(RNNoiseRid)' == 'osx-arm64'">librnnoise.dylib</RNNoiseLibrary>
+      </PropertyGroup>
+      <ItemGroup Condition="'$(RNNoiseLibrary)' != ''">
+        <Content Include="$(MSBuildThisFileDirectory)third_party/RNNoise/$(RNNoiseRid)/$(RNNoiseLibrary)"
+                 Link="$(RNNoiseLibrary)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      </ItemGroup>
+    </When>
+  </Choose>
+</Project>

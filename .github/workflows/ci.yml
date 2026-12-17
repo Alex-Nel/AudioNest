@@ -50,6 +50,9 @@ jobs:
       DIAGNOSTICS: artifacts/ci/${{ matrix.rid }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify all bundled RNNoise architectures and checksums
+        if: runner.os == 'Linux'
+        run: python3 third_party/RNNoise/build.py
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -208,6 +211,8 @@ jobs:
               continue
             fi
             output="tests/AudioNest.Tests/bin/$configuration/net10.0/$RID"
+            # Other dependencies also ship dylibs, so check RNNoise explicitly.
+            lipo "$output/librnnoise.dylib" -verify_arch "$NATIVE_ARCHITECTURE" || inspection_status=1
             # PE32/.NET DLLs are normal on macOS; compatibility tests inspect their CLR flags.
             find "$output" -type f \( -name 'PluginUI.Host*.dll' -o -name '*.dylib' \) -print0 |
               {
@@ -232,12 +237,26 @@ jobs:
               } 2>&1 | tee "$DIAGNOSTICS/$configuration/architectures.log" || inspection_status=1
           done
           exit "$inspection_status"
+      - name: Verify RNNoise in desktop publish
+        if: runner.os != 'Windows'
+        run: |
+          output="artifacts/regular/$RID"
+          dotnet publish src/AudioNest.Desktop -c Release -r "$RID" --self-contained true -o "$output"
+          library=librnnoise.so
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            library=librnnoise.dylib
+            lipo "$output/$library" -verify_arch "$NATIVE_ARCHITECTURE"
+          fi
+          cmp "third_party/RNNoise/$RID/$library" "$output/$library"
+          test -s "$output/licenses/RNNoise-LICENSE.txt"
       - name: Publish Native AOT (Windows x64)
         # Retain the existing AOT gate inside its platform job, even if tests failed.
         if: ${{ !cancelled() && matrix.rid == 'win-x64' && steps.restore.outcome == 'success' }}
         run: |
           dotnet publish src/AudioNest.Desktop -c Release -r "$RID" -p:PublishAot=true -o "artifacts/aot/$RID" \
             2>&1 | tee "$DIAGNOSTICS/Release/publish-aot.log"
+          cmp "third_party/RNNoise/$RID/rnnoise.dll" "artifacts/aot/$RID/rnnoise.dll"
+          test -s "artifacts/aot/$RID/licenses/RNNoise-LICENSE.txt"
       - name: Upload diagnostics
         uses: actions/upload-artifact@v4
         if: always()

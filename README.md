@@ -158,8 +158,9 @@ parameter name for help. Choose **RNNoise** for automatic local speech cleanup.
 It can also suppress music and other wanted sounds, so use it on voice clips
 or tracks. Switching back restores the manual settings. Preparation is
 cancellable with Esc. Distribute the native library alongside the app
-(`rnnoise.dll` on Windows x64). The package also supplies Linux x64/arm64
-binaries; other platforms need a compatible native RNNoise library.
+(`rnnoise.dll` on Windows x64/arm64, `librnnoise.so` on Linux x64/arm64, and
+`librnnoise.dylib` on macOS Intel and Apple Silicon). The matching library
+is bundled automatically on those targets. See [RNNoise build notes](third_party/RNNoise/README.md).
 
 **Loop** beside Snap (**Tools → Loop**) is on by default.
 Playback stops at the last clip and **Space** restarts from the beginning.
