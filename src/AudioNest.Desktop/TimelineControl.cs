@@ -4,12 +4,13 @@ using AudioNest.Domain;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
 
 namespace AudioNest.Desktop;
 
 /// <summary>Clip-only canvas. Ruler gestures and track controls are separate hit-test surfaces.</summary>
-public sealed partial class TimelineControl : Control
+public sealed partial class TimelineControl : Decorator
 {
     private const double ClipHeaderHeight = 24;
     // The track separator occupies the last two raster rows. Compensate at
@@ -21,6 +22,17 @@ public sealed partial class TimelineControl : Control
     private AudioClip? _dragClip;
     private Point _press;
     private Point _pointer;
+    private Point? _hover;
+    private readonly TranslateTransform _guidePosition = new();
+    private readonly Border _razorGuide = new()
+    {
+        Width = 1,
+        Opacity = 0.55,
+        IsVisible = false,
+        IsHitTestVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Top
+    };
     private bool _dragging;
     private bool _bypassSnapping;
     private bool _toggleSelectionOnClick;
@@ -36,10 +48,19 @@ public sealed partial class TimelineControl : Control
     {
         Focusable = true;
         ClipToBounds = true;
+        // Move a separate visual so hovering never repaints the waveforms.
+        _razorGuide.RenderTransform = _guidePosition;
+        Child = _razorGuide;
         DataContextChanged += (_, _) => Bind();
         DetachedFromVisualTree += (_, _) => { if (_vm is not null) _vm.TimelineChanged -= Refresh; };
         AttachedToVisualTree += (_, _) => Bind();
-        EffectiveViewportChanged += (_, e) => { _viewport = e.EffectiveViewport; Refresh(); };
+        EffectiveViewportChanged += (_, e) =>
+        {
+            // Scrolling can move a different frame under a stationary pointer.
+            if (_hover is { } point) _hover = point + (e.EffectiveViewport.Position - _viewport.Position);
+            _viewport = e.EffectiveViewport;
+            Refresh();
+        };
         ContextRequested += OnContextRequested;
     }
 
@@ -52,7 +73,32 @@ public sealed partial class TimelineControl : Control
         Refresh();
     }
 
-    private void Refresh() => InvalidateVisual();
+    private void Refresh()
+    {
+        UpdateRazorGuide();
+        InvalidateVisual();
+    }
+
+    private void UpdateRazorGuide()
+    {
+        if (_vm is { IsRazorTool: true, CanEdit: true } vm && _hover is { } point &&
+            HitClip(point) is { } clip)
+        {
+            // Match SplitAt's frame rounding and exclude the two existing boundaries.
+            var frame = Frame(point.X);
+            if (frame > clip.Start && frame < clip.End)
+            {
+                var row = vm.TrackIndexAt(point.Y);
+                _guidePosition.X = X(frame) - _razorGuide.Width / 2;
+                _guidePosition.Y = vm.TrackTop(row) + ClipTopInset;
+                _razorGuide.Height = vm.TrackHeight(vm.Project.Tracks[row].Id) - ClipTopInset - ClipBottomInset;
+                _razorGuide.Background = TimelinePalette.For(vm).Text;
+                _razorGuide.IsVisible = true;
+                return;
+            }
+        }
+        _razorGuide.IsVisible = false;
+    }
     private double X(long frame) => (double)frame / _vm!.Project.SampleRate * _vm.PixelsPerSecond;
     private long Frame(double x) => Math.Max(0, (long)Math.Round(x / _vm!.PixelsPerSecond * _vm.Project.SampleRate));
     private long FrameDelta(double pixels) => (long)Math.Round(pixels / _vm!.PixelsPerSecond * _vm.Project.SampleRate);

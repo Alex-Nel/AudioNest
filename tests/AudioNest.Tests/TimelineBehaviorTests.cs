@@ -64,14 +64,28 @@ public sealed class TimelineBehaviorTests
         vm.Redo();
         window.KeyPressQwerty(PhysicalKey.C, RawInputModifiers.None);
         Assert.True(vm.IsRazorTool);
+        var guide = Assert.IsType<Border>(canvas.Child);
+        window.MouseMove(At(canvas, window, new Point(90, 70)));
+        Layout();
+        Assert.True(guide.IsVisible);
+        Assert.False(guide.IsHitTestVisible);
+        var preview = guide.TranslatePoint(new Rect(guide.Bounds.Size).Center, canvas)!.Value;
+        Assert.Equal(90, preview.X, 2);
+        Assert.InRange(preview.Y, guide.Bounds.Height / 2, vm.TrackHeight(vm.Project.Tracks[0].Id) - guide.Bounds.Height / 2);
+        window.MouseMove(At(canvas, window, new Point(200, 70)));
+        Assert.False(guide.IsVisible);
+        window.MouseMove(At(canvas, window, new Point(90, 70)));
         Click(window, canvas, new Point(90, 70));
+        Assert.False(guide.IsVisible);
         Assert.Equal(2, vm.Project.Tracks[0].Clips.Length);
         Assert.Equal(48000, vm.Project.Tracks[0].Clips[1].SourceOffset);
         Assert.Equal(48000, vm.Position);
         vm.Undo();
         Assert.Single(vm.Project.Tracks[0].Clips);
+        Assert.True(guide.IsVisible);
         window.KeyPressQwerty(PhysicalKey.V, RawInputModifiers.None);
         Assert.True(vm.IsSelectionTool);
+        Assert.False(guide.IsVisible);
         Close(window, vm);
     }
 

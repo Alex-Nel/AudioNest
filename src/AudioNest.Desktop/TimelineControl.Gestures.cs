@@ -72,6 +72,7 @@ public sealed partial class TimelineControl
         Focus();
 
         _press = _pointer = e.GetPosition(this);
+        _hover = _press;
         ResetDrag();
         _bypassSnapping = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
 
@@ -122,25 +123,43 @@ public sealed partial class TimelineControl
         e.Handled = true;
     }
 
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        _hover = null;
+        UpdateRazorGuide();
+    }
+
     /// <summary>Update the drag preview or hover cursor without committing metadata.</summary>
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
         if (_dragClip is null || e.Pointer.Captured != this)
         {
-            var clip = HitClip(e.GetPosition(this));
-            Cursor = new Cursor(_vm?.IsRazorTool == true ? StandardCursorType.Cross :
-                clip is { Locked: false } && GestureAt(clip, e.GetPosition(this).X) != Gesture.Move ? StandardCursorType.SizeWestEast : StandardCursorType.Arrow);
+            var point = e.GetPosition(this);
+            _hover = point;
+            if (_vm?.IsRazorTool == true)
+            {
+                Cursor = RazorCursor;
+                UpdateRazorGuide();
+                return;
+            }
+            var clip = HitClip(point);
+            Cursor = new Cursor(clip is { Locked: false } && GestureAt(clip, point.X) != Gesture.Move
+                ? StandardCursorType.SizeWestEast : StandardCursorType.Arrow);
             return;
         }
 
         _pointer = e.GetPosition(this);
+        _hover = _pointer;
         _bypassSnapping = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
-        
+
         // Wait for a small motion threshold so clicking does not accidentally move a clip.
         _dragging = _dragging || Math.Abs(_pointer.X - _press.X) > 4 || Math.Abs(_pointer.Y - _press.Y) > 4;
         Refresh();
     }
+
+    private static readonly Cursor RazorCursor = new(StandardCursorType.Cross);
 
     /// <summary>Commit one trim or group move, or toggle a Shift-click selection.</summary>
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -197,7 +216,7 @@ public sealed partial class TimelineControl
         var clip = HitClip(point);
         if (clip is null) _vm.ClearSelection(track.Id);
         else _vm.Select(track.Id, clip.Id, preserveGroup: _vm.IsClipSelected(clip.Id));
-        
+
         ContextMenu = TimelineContextMenus.Clip(_vm, track.Id, clip, Frame(point.X));
         ContextMenu.Open(this);
     }
