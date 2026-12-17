@@ -12,11 +12,11 @@
     <!-- Shared section chrome; typed templates below supply only each effect's parameter body.
          Class names are also drag hit-test anchors used by the code-behind. -->
     <DataTemplate x:Key="EffectSectionTemplate" x:DataType="local:ClipEffectEditorViewModel">
-      <StackPanel Classes="effectSection" Margin="0,0,0,12">
-        <Border Classes="effectContainer" Classes.package="{Binding IsPackage}" Margin="8,0" CornerRadius="3">
+      <StackPanel Classes="effectSection">
+        <Border Classes="effectContainer" Classes.package="{Binding IsPackage}">
         <StackPanel>
-        <Border Classes="effectHeader" Classes.dragging="{Binding IsReordering}" Padding="4"
-                CornerRadius="2" IsEnabled="{Binding CanEdit}" Cursor="SizeAll"
+        <Border Classes="effectHeader" Classes.dragging="{Binding IsReordering}"
+                IsEnabled="{Binding CanEdit}" Cursor="SizeAll"
                 ToolTip.Tip="Drag to reorder. Drop inside a package to join it, or in its left gutter to move outside.">
           <Grid Classes="effectHeading" ColumnDefinitions="Auto,Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
             <ToggleButton Classes="effectExpand" Content="{Binding ExpansionGlyph}" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
@@ -44,7 +44,7 @@
         </StackPanel>
         </StackPanel>
         </Border>
-        <Border Classes="inspectorDivider effectEndDivider" Margin="0,12,0,0" />
+        <Border Classes="inspectorDivider effectEndDivider" />
       </StackPanel>
     </DataTemplate>
   </UserControl.Resources>
@@ -71,12 +71,21 @@
     </Style>
     <Style Selector="Border.effectHeader">
       <Setter Property="Background" Value="{DynamicResource EffectHeaderBackground}" />
+      <Setter Property="Padding" Value="4,4,10,4" />
     </Style>
     <Style Selector="StackPanel.effectBody">
-      <Setter Property="Margin" Value="4,8,4,4" />
+      <Setter Property="Margin" Value="12" />
+    </Style>
+    <!-- Indent child controls without interrupting the header and divider bands. -->
+    <Style Selector="ItemsControl.packageEffects Border.effectHeader">
+      <Setter Property="Padding" Value="12,4,10,4" />
+    </Style>
+    <Style Selector="ItemsControl.packageEffects StackPanel.effectBody">
+      <Setter Property="Margin" Value="20,12,12,12" />
     </Style>
     <Style Selector="StackPanel.effectBody.package">
-      <Setter Property="Margin" Value="0,8,0,4" />
+      <!-- Keep the final child drop target distinct from the package end. -->
+      <Setter Property="Margin" Value="0,0,0,8" />
     </Style>
     <Style Selector="TextBox.effectValue">
       <Setter Property="MinWidth" Value="50" />
@@ -138,7 +147,7 @@
   </UserControl.Styles>
   <UserControl.DataTemplates>
     <DataTemplate DataType="{x:Type local:PackageEffectEditorViewModel}" x:DataType="local:PackageEffectEditorViewModel">
-      <StackPanel Spacing="8">
+      <StackPanel>
         <Border Classes="inspectorDivider packageStartDivider" />
         <TextBlock Text="Drop effects here or use ⋯ to add an effect." IsVisible="{Binding !HasChildren}"
                    FontSize="11" TextWrapping="Wrap" Margin="8,4" Foreground="{DynamicResource EditorMuted}" />
@@ -297,11 +306,13 @@
         </StackPanel>
         <TextBlock Text="{Binding SelectionText}" TextWrapping="Wrap" LineHeight="18" FontSize="11" />
       </StackPanel>
-      <Border x:Name="RootEffectsDivider" Classes="inspectorDivider" />
-      <TextBlock Text="No effects. Use the Effects menu to add an effect."
-                 IsVisible="{Binding !HasEffects}" TextWrapping="Wrap"
-                 Foreground="{DynamicResource EditorMuted}" FontSize="12" Margin="12,0" />
-      <ItemsControl x:Name="EffectSections" ItemsSource="{Binding Effects}" ItemTemplate="{StaticResource EffectSectionTemplate}" />
+      <StackPanel>
+        <Border x:Name="RootEffectsDivider" Classes="inspectorDivider" />
+        <TextBlock Text="No effects. Use the Effects menu to add an effect."
+                   IsVisible="{Binding !HasEffects}" TextWrapping="Wrap"
+                   Foreground="{DynamicResource EditorMuted}" FontSize="12" Margin="12,12,12,0" />
+        <ItemsControl x:Name="EffectSections" ItemsSource="{Binding Effects}" ItemTemplate="{StaticResource EffectSectionTemplate}" />
+      </StackPanel>
     </StackPanel>
   </ScrollViewer>
   <!-- Overlay rather than a list item, so insertion feedback never shifts the drop targets. -->
