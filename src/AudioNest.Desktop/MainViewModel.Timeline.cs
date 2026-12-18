@@ -107,6 +107,21 @@ public sealed partial class MainViewModel
         PropertyChanged?.Invoke(this, WidthChanged);
     }
 
+    // Keep the large scroll position in double precision. Only viewport-local
+    // coordinates reach the renderer, even many hours into a sample-level zoom.
+    internal double TimelineOffset { get; private set; }
+
+    internal void SetTimelineOffset(double offset)
+    {
+        if (TimelineOffset == offset) return;
+        TimelineOffset = offset;
+        TimelineChanged?.Invoke();
+        ClockChanged?.Invoke();
+    }
+
+    internal double TimelineX(long frame) => frame * (PixelsPerSecond / DisplayProject.SampleRate) - TimelineOffset;
+    internal long TimelineFrame(double x) => Math.Max(0, (long)Math.Round((TimelineOffset + x) * (DisplayProject.SampleRate / PixelsPerSecond)));
+
     /// <summary>Update vertical viewport geometry for timeline sizing.</summary>
     public void SetTimelineViewportHeight(double height)
     {
@@ -124,7 +139,7 @@ public sealed partial class MainViewModel
 
     private void SetScale(double scale)
     {
-        scale = Math.Clamp(scale, 0.1, 800);
+        scale = Math.Clamp(scale, 0.1, TimelineMetrics.MaximumZoom);
         if (PixelsPerSecond == scale) return;
         PixelsPerSecond = scale;
         PropertyChanged?.Invoke(this, ScaleChanged);

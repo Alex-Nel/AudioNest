@@ -11,7 +11,7 @@ public sealed class TimelineRulerControl : Control
 {
     private MainViewModel? _vm;
     private bool _scrubbing;
-    private Rect _viewport;
+    private double _offset;
     private double _scale;
     private bool _dark;
 
@@ -24,7 +24,6 @@ public sealed class TimelineRulerControl : Control
         DataContextChanged += (_, _) => Bind();
         AttachedToVisualTree += (_, _) => Bind();
         DetachedFromVisualTree += (_, _) => Unbind();
-        EffectiveViewportChanged += (_, e) => { _viewport = e.EffectiveViewport; Refresh(); };
     }
 
     /// <summary>Detach event handlers when the ruler leaves the visual tree.</summary>
@@ -47,7 +46,8 @@ public sealed class TimelineRulerControl : Control
     // Waveform tiles, selection and recording previews do not change ruler labels.
     private void RefreshScale()
     {
-        if (_vm is null || (_scale == _vm.PixelsPerSecond && _dark == _vm.IsDarkMode)) return;
+        if (_vm is null || (_scale == _vm.PixelsPerSecond && _offset == _vm.TimelineOffset && _dark == _vm.IsDarkMode)) return;
+        _offset = _vm.TimelineOffset;
         _scale = _vm.PixelsPerSecond;
         _dark = _vm.IsDarkMode;
         Refresh();
@@ -58,10 +58,22 @@ public sealed class TimelineRulerControl : Control
     /// <summary>Choose a readable 1/2/5 tick interval for the current zoom level.</summary>
     internal static double TickStep(double pixelsPerSecond)
     {
-        var ideal = 64 / pixelsPerSecond;
+        var ideal = (pixelsPerSecond > TimelineMetrics.DetailZoom ? 88 : 64) / pixelsPerSecond;
         var magnitude = Math.Pow(10, Math.Floor(Math.Log10(ideal)));
         var fraction = ideal / magnitude;
         return (fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10) * magnitude;
+    }
+
+    // Use the same viewport-relative grid for both surfaces. Increment a local
+    // pixel distance rather than repeatedly adding tiny fractions to a long time.
+    internal static IEnumerable<(double X, double Seconds)> Ticks(MainViewModel vm, double width)
+    {
+        var step = TickStep(vm.PixelsPerSecond);
+        var spacing = step * vm.PixelsPerSecond;
+        var first = Math.Floor(vm.TimelineOffset / spacing);
+        var left = first * spacing - vm.TimelineOffset;
+        for (var i = 0; left + i * spacing <= width; i++)
+            yield return (left + i * spacing, (first + i) * step);
     }
 
     /// <summary>Draw visible time ticks.</summary>
@@ -71,16 +83,12 @@ public sealed class TimelineRulerControl : Control
         if (_vm is null) return;
         var palette = TimelinePalette.For(_vm);
         context.FillRectangle(palette.Alternate, new Rect(Bounds.Size));
-        var visible = _viewport.Width > 0 ? _viewport : new Rect(Bounds.Size);
-
-        var step = TickStep(_vm.PixelsPerSecond);
         var grid = new Pen(palette.Grid, 1);
-        var first = Math.Floor(visible.Left / _vm.PixelsPerSecond / step) * step;
-        for (var second = first; second <= visible.Right / _vm.PixelsPerSecond; second += step)
+        var format = _vm.PixelsPerSecond > TimelineMetrics.DetailZoom ? "0.000" : "0.###";
+        foreach (var (x, second) in Ticks(_vm, Bounds.Width))
         {
-            var x = second * _vm.PixelsPerSecond;
             context.DrawLine(grid, new Point(x, 23), new Point(x, Bounds.Height));
-            TimelineControl.Text(context, second.ToString("0.###", CultureInfo.CurrentCulture) + " s",
+            TimelineControl.Text(context, second.ToString(format, CultureInfo.CurrentCulture) + " s",
                 new Point(x + 5, 5), palette.Muted, 11);
         }
 
@@ -91,7 +99,7 @@ public sealed class TimelineRulerControl : Control
     private void Seek(Point point)
     {
         if (_vm is null) return;
-        _vm.SeekFromRuler(Math.Max(0, (long)Math.Round(point.X / _vm.PixelsPerSecond * _vm.Project.SampleRate)));
+        _vm.SeekFromRuler(_vm.TimelineFrame(point.X));
     }
 
     /// <summary>Begin captured playhead scrubbing on a left-button press.</summary>

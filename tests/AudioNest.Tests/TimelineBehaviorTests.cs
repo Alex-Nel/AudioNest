@@ -30,6 +30,59 @@ public sealed class TimelineBehaviorTests
     private static void Close(Window window, MainViewModel vm) { vm.New(); window.Close(); Layout(); }
 
     [AvaloniaFact]
+    public void MaximumZoomKeepsRulerWaveformAndEditsAlignedBeyondTwoBillionPixels()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        var session = new ProjectSession();
+        var library = new AudioLibrary(backend);
+        using var vm = new MainViewModel(session, library, new AudioTransport(backend), backend,
+            new JsonProjectStore(), directory.Path);
+        const long start = 13L * 3600 * 48000 + 17;
+        library.Add(TestProjects.AssetId, TestProjects.Buffer(48000));
+        session.Open(TestProjects.Create(48000, start));
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal };
+        window.Show(); Layout();
+        var scroll = window.FindControl<ScrollViewer>("TimelineScroll")!;
+        var ruler = window.FindControl<TimelineRulerControl>("TimelineRuler")!;
+        var canvas = window.FindControl<TimelineControl>("TimelineClips")!;
+        Assert.Equal(90, vm.PixelsPerSecond);
+        vm.Seek(start + 200);
+        window.ZoomAroundPlayhead(1000); Layout();
+        Assert.Equal(48000, vm.PixelsPerSecond);
+        Assert.True(scroll.Extent.Width > int.MaxValue);
+        Assert.Equal(scroll.Viewport.Width / 2, vm.Position - scroll.Offset.X, 1);
+        scroll.Offset = new Vector(start - 100, 0);
+        Layout();
+        Assert.Equal(start - 100, scroll.Offset.X);
+        Assert.Equal(scroll.Viewport.Width, canvas.Bounds.Width);
+        Click(window, ruler, new Point(219, 12));
+        Assert.Equal(start + 119, vm.Position);
+        Click(window, ruler, new Point(220, 12));
+        Assert.Equal(start + 120, vm.Position);
+        vm.SetTool(TimelineTool.Razor);
+        window.MouseMove(At(canvas, window, new Point(221, 60))); Layout();
+        var guide = Assert.IsType<Border>(canvas.Child);
+        Assert.True(guide.IsVisible);
+        Assert.Equal(221, guide.TranslatePoint(new Rect(guide.Bounds.Size).Center, canvas)!.Value.X, 2);
+        Click(window, canvas, new Point(221, 60));
+        Assert.Equal(start + 121, vm.Project.Tracks[0].Clips[1].Start);
+        vm.Undo();
+        vm.SetTool(TimelineTool.Selection);
+        var edge = At(canvas, window, new Point(100, 60));
+        window.MouseDown(edge, MouseButton.Left);
+        window.MouseMove(edge + new Vector(1, 0));
+        window.MouseUp(edge + new Vector(1, 0), MouseButton.Left);
+        Assert.Equal(start + 1, vm.Project.Tracks[0].Clips[0].Start);
+        Assert.Equal(1, vm.Project.Tracks[0].Clips[0].SourceOffset);
+        vm.Undo();
+        Click(window, window.FindControl<Button>("FitButton")!, new Point(20, 20));
+        Assert.Equal(.1, vm.PixelsPerSecond);
+        Assert.Equal(0, scroll.Offset.X);
+        Close(window, vm);
+    }
+
+    [AvaloniaFact]
     public async Task ForwardToolSelectsByTimeInOneTrackAndDragsEvenFromAnEdge()
     {
         using var directory = new TempDirectory();

@@ -167,6 +167,8 @@ and trims clips. **Track select forward (A)** selects clips starting at or after
 the clicked clip on that track. Drag to move them together. **Razor (C)** splits
 a clip. With **Hand (H)**, left-drag to pan across time and tracks. Right-drag
 right or up to zoom in, left or down to zoom out, anchored at the press point.
+Zoom reaches 48,000 pixels per second (one pixel per frame at 48 kHz).
+At that level, hold **Alt** to bypass snapping for single-frame edits.
 
 **Loop** beside Snap (**Tools → Loop**) is on by default.
 Playback stops at the last clip and **Space** restarts from the beginning.

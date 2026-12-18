@@ -12,10 +12,13 @@ namespace AudioNest.Desktop;
 public sealed partial class TimelineControl
 {
     // Convert captured pointer deltas to project frames before preview or commit.
+    private double _pressOffset;
+    private double DragPixels => _pointer.X - _press.X + (_vm!.TimelineOffset - _pressOffset);
+
     private ClipSnap DragPosition() => _vm!.ResolveClipMove(_dragClip!,
-        Math.Max(0, _dragClip!.Start + FrameDelta(_pointer.X - _press.X)), _bypassSnapping);
+        Math.Max(0, _dragClip!.Start + FrameDelta(DragPixels)), _bypassSnapping);
     private ClipTrimSnap TrimPosition() => _vm!.ResolveClipTrim(_dragClip!,
-        (_gesture == Gesture.TrimStart ? _dragClip!.Start : _dragClip!.End) + FrameDelta(_pointer.X - _press.X),
+        (_gesture == Gesture.TrimStart ? _dragClip!.Start : _dragClip!.End) + FrameDelta(DragPixels),
         _gesture == Gesture.TrimStart, _bypassSnapping);
 
     /// <summary>Find the visible clip under the pointer, with a small edge-resize halo.</summary>
@@ -74,6 +77,7 @@ public sealed partial class TimelineControl
         Focus();
 
         _press = _pointer = e.GetPosition(this);
+        _pressOffset = _vm.TimelineOffset;
         _hover = _press;
         ResetDrag();
         _bypassSnapping = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
@@ -150,8 +154,11 @@ public sealed partial class TimelineControl
         _hover = _pointer;
         _bypassSnapping = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
 
-        // Wait for a small motion threshold so clicking does not accidentally move a clip.
-        _dragging = _dragging || Math.Abs(_pointer.X - _press.X) > 4 || Math.Abs(_pointer.Y - _press.Y) > 4;
+        // Preserve the normal click threshold, but allow single-frame drags
+        // when each frame has its own pixel.
+        var precise = _vm!.PixelsPerSecond >= _vm.Project.SampleRate;
+        _dragging = _dragging || Math.Abs(DragPixels) > 4 || Math.Abs(_pointer.Y - _press.Y) > 4 ||
+            (precise && FrameDelta(DragPixels) != 0);
         Refresh();
     }
 

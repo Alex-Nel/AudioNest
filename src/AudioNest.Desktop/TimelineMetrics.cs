@@ -12,4 +12,6 @@ public static class TimelineMetrics
     public const double TrackHeight = 164;
     public const double MaximumTrackHeight = 600;
     public const double SnapPixels = 8;
+    public const double DetailZoom = 800;
+    public const double MaximumZoom = 48000;
 }
