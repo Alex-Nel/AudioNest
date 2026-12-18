@@ -1,5 +1,12 @@
 # AudioNest implementation audit
 
+## 2026-12-17 — Inspector placement
+
+Right-click the **Clip Inspector** or **Track Inspector** header to move the
+inspector to the opposite side of the tracks and timeline. The panel keeps
+its width and defaults to the right in a new window. The header has no hover
+tooltip.
+
 ## 2026-12-15 — Disk-backed audio
 
 - Added byte-budgeted PCM storage, exact independent offline reads, read-ahead

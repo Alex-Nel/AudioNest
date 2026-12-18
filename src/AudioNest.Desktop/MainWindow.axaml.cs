@@ -43,7 +43,17 @@ public partial class MainWindow : Window
 
         // Panel widths are view state; resizing never edits the project or its undo history.
         SizeChanged += (_, _) => UpdateResponsiveLayout();
-        InspectorSplitter.DragCompleted += (_, _) => _inspectorWidth = EditorBody.ColumnDefinitions[2].ActualWidth;
+        var moveInspector = new MenuItem { Header = "Move inspector to left" };
+        moveInspector.Command = new UiCommand(() =>
+        {
+            var moveLeft = Grid.GetColumn(Inspector) == 2;
+            Grid.SetColumn(Inspector, moveLeft ? 0 : 2);
+            Grid.SetColumn(TimelineArea, moveLeft ? 2 : 0);
+            moveInspector.Header = moveLeft ? "Move inspector to right" : "Move inspector to left";
+            UpdateResponsiveLayout();
+        });
+        MainInspector.InspectorHeader.ContextMenu = new ContextMenu { Items = { moveInspector } };
+        InspectorSplitter.DragCompleted += (_, _) => _inspectorWidth = EditorBody.ColumnDefinitions[Grid.GetColumn(Inspector)].ActualWidth;
         MeterSplitter.DragCompleted += (_, _) => _meterWidth = ToolbarGrid.ColumnDefinitions[4].ActualWidth;
         TrackHeadersWidthGrip.DragDelta += (_, e) => ResizeTrackHeaders(TimelineTracksRow.ColumnDefinitions[0].ActualWidth + e.Vector.X);
         TrackHeadersWidthGrip.KeyDown += (_, e) =>

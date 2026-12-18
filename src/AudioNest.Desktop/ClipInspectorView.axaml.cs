@@ -246,14 +246,14 @@ public partial class ClipInspectorView : UserControl
         _dropPackageBorder?.Classes.Remove("dropTarget");
         _dropPackageBorder = null;
     }
-    private bool Contains(Point point) => point.X >= 0 && point.X <= Bounds.Width && point.Y >= 0 && point.Y <= Bounds.Height;
+    private bool Contains(Point point) => InspectorScroll.Bounds.Contains(point);
 
     /// <summary>Scroll while dragging near an edge and recompute the destination.</summary>
     private void AutoScroll()
     {
         if (!_dragging || !ValidDrag()) { CancelDrag(); return; }
         if (!Contains(_position)) { EffectDropIndicator.IsVisible = false; ClearPackageHighlight(); return; }
-        var delta = _position.Y < 28 ? -18 : _position.Y > Bounds.Height - 28 ? 18 : 0;
+        var delta = _position.Y < InspectorScroll.Bounds.Top + 28 ? -18 : _position.Y > InspectorScroll.Bounds.Bottom - 28 ? 18 : 0;
 
         if (delta != 0)
         {

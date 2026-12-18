@@ -261,10 +261,15 @@
       </StackPanel>
     </DataTemplate>
   </UserControl.DataTemplates>
-  <Grid>
-  <ScrollViewer x:Name="InspectorScroll" HorizontalScrollBarVisibility="Disabled">
+  <Grid RowDefinitions="Auto,*">
+  <Border x:Name="InspectorHeader" Height="32" IsVisible="{Binding ShowProperties}"
+          Background="{DynamicResource EffectHeaderBackground}" BorderBrush="{DynamicResource EditorBorder}"
+          BorderThickness="0,0,0,1">
+    <TextBlock x:Name="InspectorTitle" Text="{Binding Title}" Classes="section" FontSize="12"
+               HorizontalAlignment="Center" VerticalAlignment="Center" />
+  </Border>
+  <ScrollViewer x:Name="InspectorScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Spacing="12" Margin="0,12">
-      <TextBlock x:Name="InspectorTitle" Text="{Binding Title}" Classes="section" FontSize="12" Margin="12,0" IsVisible="{Binding ShowProperties}" />
       <!-- Permanent, non-removable global section. Duration/source bounds remain
            read-only; timeline trimming owns source-region edits. -->
       <StackPanel Spacing="6" Margin="12,0" IsVisible="{Binding ShowProperties}">
@@ -326,7 +331,7 @@
     </StackPanel>
   </ScrollViewer>
   <!-- Overlay rather than a list item, so insertion feedback never shifts the drop targets. -->
-  <Border x:Name="EffectDropIndicator" Background="{DynamicResource EditorAccent}" IsVisible="False"
+  <Border x:Name="EffectDropIndicator" Grid.RowSpan="2" Background="{DynamicResource EditorAccent}" IsVisible="False"
           IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top" ZIndex="10" />
   </Grid>
 </UserControl>
