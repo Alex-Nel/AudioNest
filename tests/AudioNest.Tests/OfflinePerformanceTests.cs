@@ -11,6 +11,44 @@ namespace AudioNest.Tests;
 
 public sealed class OfflinePerformanceTests
 {
+    [Fact]
+    public void FixedBakeTransfersOnlyCompleteAudioAndKeepsReservationUntilLastLease()
+    {
+        using var directory = new TempDirectory();
+        var storage = new AudioStorage(directory.Path);
+        using var spool = storage.CreateBake(new(48000, 2), 5);
+        spool.Append([1, 2, 3, 4]);
+        Assert.Throws<InvalidDataException>(() => spool.CompleteBake(default));
+        Assert.Throws<InvalidDataException>(() => spool.Append(new float[8]));
+        spool.Append([5, 6, 7, 8, 9, 10]);
+        spool.Write(2, [-5, -6]);
+        using var result = spool.CompleteBake(default);
+        Assert.Throws<ObjectDisposedException>(() => spool.Write(0, [0, 0]));
+        Assert.Throws<ObjectDisposedException>(() => spool.Append([0, 0]));
+        using (AudioBuffer.Retain([result]))
+        {
+            result.Dispose();
+            Assert.Equal(40, storage.ResidentBytes);
+            Assert.Equal(-5, result.Sample(2, 0));
+            Assert.Equal(10, result.Sample(4, 1));
+        }
+        Assert.Equal(0, storage.ResidentBytes);
+    }
+
+    [Fact]
+    public void FixedBakeRejectsInvalidSamplesAndReleasesCancelledWork()
+    {
+        var storage = new AudioStorage();
+        using (var spool = storage.CreateBake(new(48000, 2), 32769))
+        {
+            spool.Append(new float[65536]);
+            spool.Append([1, float.PositiveInfinity]);
+            Assert.Throws<InvalidDataException>(() => spool.CompleteBake(default));
+            Assert.Throws<OperationCanceledException>(() => spool.CompleteBake(new CancellationToken(true)));
+        }
+        Assert.Equal(0, storage.ResidentBytes);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1 << 20)]

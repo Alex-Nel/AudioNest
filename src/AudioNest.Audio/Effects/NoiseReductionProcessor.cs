@@ -1,5 +1,7 @@
 using AudioNest.Domain;
 using AudioNest.Hardware;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 
 namespace AudioNest.Audio.Effects;
 
@@ -59,7 +61,12 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
     public void Process(Span<float> samples)
     {
         if (_transparent) return;
+        if (_channels == 2 && Vector128.IsHardwareAccelerated) ProcessStereo(samples);
+        else ProcessScalar(samples);
+    }
 
+    internal void ProcessScalar(Span<float> samples)
+    {
         // At most six bands and two channels; allocated once per invocation on
         // the stack, never once per frame or on the managed heap.
         Span<double> bands = stackalloc double[12];
@@ -93,9 +100,7 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
                 var peak = 0d;
                 if (!silence)
                     for (var ch = 0; ch < _channels; ch++) peak = Math.Max(peak, Math.Abs(bands[band * _channels + ch]));
-                var desired = Math.Sqrt(Math.Max(_minimumGain * _minimumGain, 1 - _noisePowers[band] / Math.Max(peak * peak, 1e-30)));
-                var coefficient = desired > _gains[band] ? _attack : _release;
-                _gains[band] = desired + coefficient * (_gains[band] - desired);
+                UpdateGain(band, peak);
             }
 
             // Recombine only non-silent input, preventing filter state from printing into gaps.
@@ -108,6 +113,43 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
                 samples[frame + ch] = (float)output;
             }
         }
+    }
+
+    // Pair the two channels, never successive frames. Filter state stays in
+    // the same interleaved layout used by reset, silence and live handoff.
+    private void ProcessStereo(Span<float> samples)
+    {
+        var states = MemoryMarshal.Cast<double, Vector128<double>>(_lowpasses.AsSpan());
+        for (var frame = 0; frame < samples.Length; frame += 2)
+        {
+            var input = Vector128.Create((double)samples[frame], samples[frame + 1]);
+            var silence = input == Vector128<double>.Zero;
+            var previous = Vector128<double>.Zero;
+            var output = Vector128<double>.Zero;
+            for (var band = 0; band < _bands; band++)
+            {
+                var low = input;
+                if (band < states.Length)
+                {
+                    low = input + _coefficients[band] * (states[band] - input);
+                    states[band] = low;
+                }
+                var pair = low - previous;
+                previous = low;
+                var peak = silence ? 0 : Math.Max(Math.Abs(pair[0]), Math.Abs(pair[1]));
+                var gain = UpdateGain(band, peak);
+                if (!silence) output += pair * gain;
+            }
+            samples[frame] = (float)output[0];
+            samples[frame + 1] = (float)output[1];
+        }
+    }
+
+    private double UpdateGain(int band, double peak)
+    {
+        var desired = Math.Sqrt(Math.Max(_minimumGain * _minimumGain, 1 - _noisePowers[band] / Math.Max(peak * peak, 1e-30)));
+        var coefficient = desired > _gains[band] ? _attack : _release;
+        return _gains[band] = desired + coefficient * (_gains[band] - desired);
     }
 
     /// <summary>Clear filter memory and start every band's gain at maximum suppression.</summary>

@@ -303,11 +303,11 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
                 PrepareBuffer(clip.Id, clip, mono, clip.Length, [source], spool =>
                 {
                     // Clip gain and mono folding precede its effect chain; pan stays in the live mixer.
-                    var samples = new float[AudioBlock.Frames * 2];
+                    using var samples = new OfflineScratch(AudioBlock.Frames * 2);
                     var reader = source.Source.Offline;
                     for (long at = 0; at < clip.Length; at += AudioBlock.Frames)
                     {
-                        var block = samples.AsSpan(0, (int)Math.Min(AudioBlock.Frames, clip.Length - at) * 2);
+                        var block = samples.Samples[..((int)Math.Min(AudioBlock.Frames, clip.Length - at) * 2)];
                         reader.Read(clip.SourceOffset + at, block, workerToken);
                         AudioBlock.ApplyClipInput(block, mono, clip.Volume);
                         spool.Append(block);
@@ -375,10 +375,10 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
                     for (var i = 0; i < sources.Length; i++) inputs[prepared.Clips[i].AssetId] = sources[i];
                     using var sourcePlan = new RenderPlan(sourceProject, id => inputs[id], limitOutput: false, preparedClips: preparedClips,
                         centerMonoOutput: false, cancellationToken: workerToken);
-                    var scratch = new float[AudioBlock.Frames * 2];
+                    using var scratch = new OfflineScratch(AudioBlock.Frames * 2);
                     for (long at = 0; at < duration; at += AudioBlock.Frames)
                     {
-                        var block = scratch.AsSpan(0, (int)Math.Min(AudioBlock.Frames, duration - at) * 2);
+                        var block = scratch.Samples[..((int)Math.Min(AudioBlock.Frames, duration - at) * 2)];
                         sourcePlan.Render(at, block, workerToken);
                         spool.Append(block);
                     }
@@ -432,8 +432,8 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
         audio.Transform(block =>
         {
             effect.Process(block);
-            foreach (var sample in block)
-                if (!float.IsFinite(sample)) throw new InvalidDataException("Effect chain produced non-finite audio.");
+            if (!AudioBlock.WithinCeiling(block, float.MaxValue))
+                throw new InvalidDataException("Effect chain produced non-finite audio.");
         });
     }
 }

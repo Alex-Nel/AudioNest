@@ -82,7 +82,8 @@ internal sealed class DiskWaveform : IWaveform
     public DiskWaveform(DiskPcm pcm, WaveformTiles tiles, CancellationToken token) : this(pcm, tiles)
     {
         var channels = pcm.Format.Channels;
-        var samples = new float[8192 * channels];
+        using var rental = new OfflineScratch(8192 * channels);
+        var samples = rental.Buffer;
         var peaks = new Peaks[OverviewBins];
         var end = pcm.DataEnd;
 
