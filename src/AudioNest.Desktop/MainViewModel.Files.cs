@@ -44,14 +44,17 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>Import a new clip, sharing an existing original when the bytes match.</summary>
-    public async Task ImportAsync(string path)
+    public Task ImportAsync(string path) => ImportFilesAsync([path]);
+
+    public async Task ImportFilesAsync(IReadOnlyList<string> paths)
     {
-        if (!CanEdit) return;
+        if (!CanEdit || paths.Count == 0) return;
         await RunAsync("Importing audio", async token =>
         {
             _progress = new("Importing audio");
-            await _audioSession.ImportFileAsync(_workspace, path, SelectedTrackId, token, _progress);
-            _status = "Audio imported. Your source file is unchanged.";
+            await _audioSession.ImportFilesAsync(_workspace, paths, SelectedTrackId, token, _progress, _progress);
+            _status = paths.Count == 1 ? "Audio imported. Your source file is unchanged." :
+                $"{paths.Count} clips imported. Your source files are unchanged.";
         });
     }
 

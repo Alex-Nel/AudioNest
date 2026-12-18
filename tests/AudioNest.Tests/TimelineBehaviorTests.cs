@@ -30,6 +30,39 @@ public sealed class TimelineBehaviorTests
     private static void Close(Window window, MainViewModel vm) { vm.New(); window.Close(); Layout(); }
 
     [AvaloniaFact]
+    public void IndexedTimelinePreservesPaintOrderAndEdgeHitsAfterScrolling()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        var session = new ProjectSession();
+        var library = new AudioLibrary(backend);
+        using var vm = new MainViewModel(session, library, new AudioTransport(backend), backend,
+            new JsonProjectStore(), directory.Path);
+        library.Add(TestProjects.AssetId, TestProjects.Buffer(48000));
+        var project = TestProjects.Create(48000);
+        var template = project.Tracks[0].Clips[0];
+        var clips = Enumerable.Range(0, 2000).Reverse().Select(i => template with
+        {
+            Id = Guid.NewGuid(), Start = i * 48000L
+        }).ToArray();
+        var top = template with { Id = Guid.NewGuid(), Start = 1500L * 48000, Length = 24000 };
+        session.Open(project with { Tracks = [project.Tracks[0] with { Clips = [.. clips, top] }] });
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal };
+        window.Show(); Layout();
+        var canvas = window.FindControl<TimelineControl>("TimelineClips")!;
+        var scroll = window.FindControl<ScrollViewer>("TimelineScroll")!;
+        scroll.Offset = new Vector(1500 * vm.PixelsPerSecond, 0);
+        Layout();
+        Click(window, canvas, new Point(22, 60));
+        Assert.Equal(top.Id, vm.SelectedClip!.Id);
+        Click(window, canvas, new Point(46, 60));
+        Assert.Equal(clips[499].Id, vm.SelectedClip!.Id);
+        Click(window, canvas, new Point(91, 60));
+        Assert.Equal(clips[498].Id, vm.SelectedClip!.Id);
+        Close(window, vm);
+    }
+
+    [AvaloniaFact]
     public void MaximumZoomKeepsRulerWaveformAndEditsAlignedBeyondTwoBillionPixels()
     {
         using var directory = new TempDirectory();

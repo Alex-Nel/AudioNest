@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using AudioNest.Audio;
 
 namespace AudioNest.Plugins;
 
@@ -75,7 +76,10 @@ internal static class RNNoiseRenderer
         var toProject = rate == Rate ? null : new RateConverter(Rate, rate);
         var padding = toModel?.Radius ?? 0;
         var scratch = new float[(rate / 100 + 2 * padding + 2) * 2];
-        var input = new float[Samples];
+        // Amortize dispatch over 160 ms of audio. Each channel retains its
+        // own recurrent state and writes only its half of the interleaved PCM.
+        var batch = OfflineWork.CanSplit && audio.FrameCount >= rate / 5 ? 16 : 1;
+        var input = new float[batch * Samples];
         var history = new float[3 * Samples];
 
         // Compute each boundary directly on the project clock. Non-integral
@@ -83,7 +87,7 @@ internal static class RNNoiseRenderer
         long Start(long block) => block / 100 * rate + block % 100 * rate / 100;
         double Fraction(long block) => block % 100 * rate % 100 / 100d;
 
-        for (long block = 0; ; block++)
+        void ReadInput(long block, Span<float> destination)
         {
             token.ThrowIfCancellationRequested();
             var start = Start(block);
@@ -95,18 +99,20 @@ internal static class RNNoiseRenderer
                 var count = (int)Math.Min(audio.FrameCount - first, scratch.Length / 2 - offset);
                 audio.Read(first, scratch.AsSpan(offset * 2, count * 2), token);
             }
-            if (toModel is null) scratch.AsSpan(0, Samples).CopyTo(input);
-            else toModel.Convert(scratch, input, padding + Fraction(block));
+            if (toModel is null) scratch.AsSpan(0, Samples).CopyTo(destination);
+            else toModel.Convert(scratch, destination, padding + Fraction(block));
+        }
 
+        void WriteOutput(long block, ReadOnlySpan<float> processed)
+        {
             // RNNoise's overlap-add output is one frame late. Keep a further
             // frame for the centered interpolation filter. This also ensures
             // no read touches already overwritten input, even at 8 kHz.
             history.AsSpan(Samples).CopyTo(history);
             var newest = history.AsSpan(2 * Samples);
-            left.Process(input, newest, 0);
-            right.Process(input, newest, 1);
+            processed.CopyTo(newest);
             if (block == 0) newest.Clear();
-            if (block < 2) continue;
+            if (block < 2) return;
 
             var at = Start(block - 2);
             var end = Math.Min(audio.FrameCount, Start(block - 1));
@@ -116,7 +122,34 @@ internal static class RNNoiseRenderer
             foreach (var sample in output)
                 if (!float.IsFinite(sample)) throw new InvalidDataException("RNNoise produced non-finite audio.");
             audio.Write(at, output);
-            if (end == audio.FrameCount) return;
+        }
+
+        var count = 0;
+        void ProcessChannel(int channel)
+        {
+            var state = channel == 0 ? left : right;
+            for (var i = 0; i < count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var block = input.AsSpan(i * Samples, Samples);
+                state.Process(block, block, channel);
+            }
+        }
+
+        // Two additional model blocks flush the latency and interpolation tail.
+        var blocks = audio.FrameCount / rate * 100 + (audio.FrameCount % rate * 100 + rate - 1) / rate + 2;
+        for (long first = 0; first < blocks; first += batch)
+        {
+            count = (int)Math.Min(batch, blocks - first);
+            for (var i = 0; i < count; i++) ReadInput(first + i, input.AsSpan(i * Samples, Samples));
+            if (batch == 1)
+            {
+                ProcessChannel(0);
+                ProcessChannel(1);
+            }
+            else OfflineWork.Run(2, ProcessChannel, token);
+
+            for (var i = 0; i < count; i++) WriteOutput(first + i, input.AsSpan(i * Samples, Samples));
         }
     }
 

@@ -14,6 +14,9 @@ public interface IAudioLibrary : IWaveformProvider, IDisposable
     Task<StagedMedia> StageAsync(AudioProject project, int rate,
         bool reuseVariants, CancellationToken cancellationToken = default, IProgress<double>? progress = null);
 
+    Task<StagedMedia> StageImportsAsync(IReadOnlyList<(Guid Id, string Path)> files, PcmFormat format,
+        CancellationToken token, IProgress<double>? progress);
+
     void Add(Guid assetId, AudioBuffer buffer);
 
     /// <summary>Build a private index. The returned control-thread swap must not fail or perform I/O.</summary>
@@ -70,6 +73,56 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
         return Task.Run(() => Decode(path, format, cancellationToken, progress), cancellationToken);
     }
 
+    public async Task<StagedMedia> StageImportsAsync(IReadOnlyList<(Guid Id, string Path)> files, PcmFormat format,
+        CancellationToken token, IProgress<double>? progress)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        token.ThrowIfCancellationRequested();
+        var batch = new StagedMedia([]);
+        try
+        {
+            await DecodeBatchAsync(batch, files, format, token, progress);
+            return batch;
+        }
+        catch { batch.Dispose(); throw; }
+    }
+
+    private Task DecodeBatchAsync(StagedMedia batch, IReadOnlyList<(Guid Id, string Path)> files,
+        PcmFormat format, CancellationToken token, IProgress<double>? progress)
+    {
+        if (files.Count == 0) return Task.CompletedTask;
+        return Task.Run(() =>
+        {
+            // Two streams keep decode and disk I/O overlapped without opening
+            // every selected file. Join both before disposing any staged media.
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var lanes = backend.SupportsParallelDecoding ? Math.Min(2, files.Count) : 1;
+            var next = -1;
+            var done = 0;
+            OfflineWork.Run(lanes, _ =>
+            {
+                try
+                {
+                    while (true)
+                    {
+                        var index = Interlocked.Increment(ref next);
+                        if (index >= files.Count) break;
+                        stop.Token.ThrowIfCancellationRequested();
+                        var file = files[index];
+                        var buffer = Decode(file.Path, format, stop.Token, null);
+                        lock (batch)
+                        {
+                            batch.AddDecoded(file.Id, buffer);
+                            progress?.Report((double)++done / files.Count);
+                        }
+                    }
+                }
+                catch { stop.Cancel(); throw; }
+            }, token);
+            token.ThrowIfCancellationRequested();
+        }, token);
+    }
+
     // Open must not reuse IDs from the old project. Rate conversion may reuse an existing variant.
     public async Task<StagedMedia> StageAsync(AudioProject project, int rate,
         bool reuseVariants, CancellationToken cancellationToken = default, IProgress<double>? progress = null)
@@ -89,21 +142,12 @@ public sealed class AudioLibrary(IAudioDecoder backend, AudioStorage? storage = 
         var staged = new StagedMedia(Reusable());
         try
         {
-            for (var index = 0; index < project.Assets.Length; index++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var asset = project.Assets[index];
-                if (!staged.Buffers.TryGetValue(asset.Id, out var buffer))
-                {
-                    buffer = await DecodeAsync(asset.Path, format, cancellationToken);
-                    staged.AddDecoded(asset.Id, buffer);
-                }
-
-                if (rate == project.SampleRate && buffer.FrameCount != asset.FrameCount)
+            var missing = project.Assets.Where(a => !staged.Buffers.ContainsKey(a.Id)).Select(a => (a.Id, a.Path)).ToArray();
+            await DecodeBatchAsync(staged, missing, format, cancellationToken, progress);
+            if (missing.Length == 0) progress?.Report(1);
+            foreach (var asset in project.Assets)
+                if (rate == project.SampleRate && staged.Buffers[asset.Id].FrameCount != asset.FrameCount)
                     throw new InvalidDataException("Project media length has changed.");
-
-                progress?.Report((index + 1d) / project.Assets.Length);
-            }
 
             cancellationToken.ThrowIfCancellationRequested();
             return staged;

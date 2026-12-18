@@ -101,6 +101,59 @@ public sealed partial class PluginTests
     }
 
     [Fact]
+    public void IndependentNormalizersMatchSerialIncludingPrefixesAndCacheReuse()
+    {
+        const int frames = 18037;
+        var project = Workload(frames, 4, 3, EffectKind.Compressor);
+        var normal = new EffectSpec(EffectKind.Normalizer, .71f);
+        project = project with { Tracks = [.. project.Tracks.Select(t => t with
+        {
+            Effects = t.Effects.Add(normal),
+            Clips = [.. t.Clips.Select(c => c with { Effects = c.Effects.Insert(1, normal).Add(normal) })]
+        })] };
+        using var source = SignalBuffer(frames);
+        using var wrapper = new AudioBuffer(new SerialSource(source.Source), source.Waveform);
+        using var serial = new RenderPlan(project, _ => wrapper);
+        using var parallel = new RenderPlan(project, _ => source);
+        Assert.Equal(28, parallel.NormalizationAnalysisCount);
+        var expected = new float[parallel.Duration * 2];
+        var actual = new float[expected.Length];
+        serial.Render(0, expected);
+        parallel.Render(0, actual);
+        Assert.True(actual.AsSpan().SequenceEqual(expected));
+        using var cached = new RenderPlan(project, _ => source, previous: parallel);
+        Assert.Equal(0, cached.NormalizationAnalysisCount);
+        cached.Render(0, actual);
+        Assert.True(actual.AsSpan().SequenceEqual(expected));
+    }
+
+    [Theory]
+    [InlineData(8000)]
+    [InlineData(22050)]
+    [InlineData(44100)]
+    [InlineData(48000)]
+    [InlineData(192000)]
+    public void StereoRNNoiseMatchesSerialChannelsAtPartialBatchBoundaries(int rate)
+    {
+        var frames = rate / 2 + 11;
+        using var source = new AudioBuffer(new DecodedAudio(new(rate, 2),
+            Enumerable.Range(0, frames * 2).Select(i => .25f * MathF.Cos(i * .13f)).ToArray()));
+        var project = Chain(TestProjects.Create(frames) with { SampleRate = rate }, false,
+            BuiltInEffects.Create(EffectKind.RNNoise));
+        var result = new float[frames * 2];
+        var expected = new float[result.Length];
+        void Render(float[] output)
+        {
+            using var cache = new PluginRenderCache(new GainRenderer());
+            using var plan = cache.Prepare(project, _ => source);
+            plan.Render(0, output);
+        }
+        OfflineWork.Run(2, i => { if (i == 0) Render(expected); }, default);
+        Render(result);
+        Assert.True(expected.AsSpan().SequenceEqual(result));
+    }
+
+    [Fact]
     public void MixedChainsPreserveNativeThreadAndCallOrder()
     {
         var caller = Environment.CurrentManagedThreadId;

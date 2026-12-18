@@ -176,11 +176,18 @@ public partial class MainWindow
         if (path is not null) await _vm.OpenAsync(path);
     }
 
-    /// <summary>Pick a supported audio file for import.</summary>
+    /// <summary>Import selected files end-to-end in picker order.</summary>
     private async Task ImportAudioAsync()
     {
-        var path = await PickOpenAsync(AudioType);
-        if (path is not null) await _vm.ImportAsync(path);
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        { AllowMultiple = true, FileTypeFilter = [AudioType] });
+        var paths = files.Select(file => file.TryGetLocalPath()).OfType<string>().ToArray();
+        if (paths.Length != files.Count)
+        {
+            _vm.ReportError(new IOException("Import requires local files. Download the selected audio and try again."));
+            return;
+        }
+        await _vm.ImportFilesAsync(paths);
     }
 
     /// <summary>Collect format and path before starting the offline export.</summary>

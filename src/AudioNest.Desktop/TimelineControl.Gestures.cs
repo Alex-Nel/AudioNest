@@ -32,12 +32,20 @@ public sealed partial class TimelineControl
             point.Y - _vm.TrackTop(row) >= _vm.TrackHeight(_vm.DisplayProject.Tracks[row].Id) - ClipBottomInset)
             return null;
 
-        var clips = _vm.DisplayProject.Tracks[row].Clips;
+        var clips = Candidates(_vm.DisplayProject.Tracks[row], point.X, point.X);
 
         // Prefer the visible interior so a neighboring clip's resize halo cannot
         // steal clicks just inside an adjoining edge.
-        return clips.LastOrDefault(c => point.X >= X(c.Start) && point.X < Math.Max(X(c.End), X(c.Start) + 2))
-            ?? clips.LastOrDefault(c => point.X >= X(c.Start) - 3 && point.X <= Math.Max(X(c.End), X(c.Start) + 2) + 3);
+        AudioClip? halo = null;
+        for (var i = clips.Length - 1; i >= 0; i--)
+        {
+            var clip = clips[i];
+            var left = X(clip.Start);
+            var right = Math.Max(X(clip.End), left + 2);
+            if (point.X >= left && point.X < right) return clip;
+            if (halo is null && point.X >= left - 3 && point.X <= right + 3) halo = clip;
+        }
+        return halo;
     }
 
     /// <summary>Choose an edge trim near either edge, otherwise move the clip.</summary>

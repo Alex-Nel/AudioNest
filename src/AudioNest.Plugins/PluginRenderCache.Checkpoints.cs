@@ -124,7 +124,7 @@ public sealed partial class PluginRenderCache
             Capture(i + 1);
         }
 
-        var result = spool.Complete(token);
+        var result = spool.CompleteBake(token);
         lock (created) created.Add(result);
         return new(Guid.NewGuid(), result, ticks, points.ToArray());
 
