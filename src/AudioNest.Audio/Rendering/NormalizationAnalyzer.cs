@@ -32,7 +32,8 @@ internal sealed class NormalizationAnalyzer(AudioMixer mixer, long duration, Can
     }
 
     /// <summary>Measure a track's mixed signal and effect tails before its normalizer.</summary>
-    public double AnalyzeTrack(PreparedClip[] clips, ClipSchedule schedule, float volume, IAudioProcessor[] prefix)
+    public double AnalyzeTrack(PreparedClip[] clips, ClipSchedule schedule, float volume, IAudioProcessor[] prefix,
+        out long? completeEnd)
     {
         // Analysis borrows the processors, then restores their fresh state for playback.
         void ClearState()
@@ -68,11 +69,14 @@ internal sealed class NormalizationAnalyzer(AudioMixer mixer, long duration, Can
         {
             // Render zero-input tails before skipping truly empty gaps. Sum
             // bounds for serial delays; never analyze beyond the project end.
+            completeEnd = 0;
+            if (clips.Length == 0) return 0;
             long tail = 0;
             foreach (var effect in prefix) tail += Math.Min(effect.TailFrames, duration - tail);
+            var last = clips.Max(c => c.Clip.End);
+            completeEnd = tail <= duration - last ? last + tail : null;
             long End(PreparedClip clip) => clip.Clip.End + Math.Min(tail, duration - clip.Clip.End);
             var sorted = clips.OrderBy(c => c.Clip.Start).ToArray();
-            if (sorted.Length == 0) return 0;
 
             // Merge overlapping clip-and-tail intervals; gaps need no full render.
             var from = sorted[0].Clip.Start;

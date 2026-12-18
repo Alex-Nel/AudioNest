@@ -49,6 +49,110 @@ public sealed class PluginTests
             Clips = [project.Tracks[0].Clips[0] with { Effects = track ? [] : effects.ToImmutableArray() }]
         }]
     };
+    // A muted clip on another track changes the timeline end without contributing audio.
+    private static AudioProject Extend(AudioProject project, long frames)
+    {
+        var anchor = project.Tracks[0].Clips[0] with { Id = Guid.NewGuid(), Muted = true, Start = frames - 1, Length = 1 };
+        return project with { Tracks = [project.Tracks[0], new AudioTrack { Clips = [anchor] }] };
+    }
+
+    private sealed class Generator : IPluginAudioRenderer
+    {
+        public int Calls;
+        public void Process(PluginSpec specification, IPluginAudioStream audio)
+        {
+            Calls++;
+            // Both early samples and output during silence depend on the render length.
+            audio.Transform(block => block.Fill(audio.FrameCount / 10000f));
+        }
+    }
+
+    [Fact]
+    public void DurationChangesKeepTwoExactPluginRendersAndReleaseDiskLeases()
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        var renderer = new Generator();
+        using (var engine = new AudioEngine(backend, new PluginRenderCache(renderer),
+            new AudioLibrary(backend, new(temp.Path, 0))))
+        {
+            engine.Media.Add(TestProjects.AssetId, TestProjects.Buffer());
+            var project = Chain(TestProjects.Create(), true, Plugin());
+            void Check(int duration, bool reuse, int calls)
+            {
+                var next = Extend(project, duration);
+                Assert.Equal(!reuse, engine.NeedsWorker(next));
+                var plan = engine.Prepare(next);
+                Assert.Equal(duration, plan.Duration);
+                Assert.All(Render(plan, duration), sample => Assert.Equal(duration / 10000f, sample));
+                Assert.Equal(calls, renderer.Calls);
+                engine.Publish(plan, false);
+            }
+
+            Check(1200, false, 1);
+            Check(2501, false, 2);
+            Check(1200, true, 2);
+            Check(2501, true, 2);
+            Check(713, false, 3);
+            Check(1200, false, 4); // Oldest length was evicted.
+            project = project with { Tracks = [project.Tracks[0] with { Volume = .75f }] };
+            Check(713, false, 5);
+            Check(1200, false, 6);
+        }
+        Assert.Empty(Directory.GetFiles(temp.Path));
+    }
+
+    [Theory]
+    [InlineData(22050)]
+    [InlineData(48000)]
+    [InlineData(192000)]
+    public void ShorterRNNoiseTrackMatchesFreshRenderWithoutDiscardingTheLongerVersion(int rate)
+    {
+        var noise = BuiltInEffects.Create(EffectKind.RNNoise);
+        var package = EffectPackages.Apply(new(Guid.NewGuid(), "Voice", "", [noise, new(EffectKind.Echo, 10)]));
+        var project = Chain(TestProjects.Create(7111) with { SampleRate = rate }, true, package);
+        var longer = Extend(project, 12433);
+        var shorter = Extend(project, 7128);
+        using var buffer = TestProjects.Buffer(7111, sampleRate: rate);
+        using var cache = new PluginRenderCache(new GainRenderer());
+        using var fresh = new PluginRenderCache(new GainRenderer());
+        using var first = cache.Prepare(longer, _ => buffer);
+        Assert.True(cache.CanReuse(project.Tracks[0], null, rate, shorter.Duration, _ => buffer));
+        using var trimmed = cache.Prepare(shorter, _ => buffer);
+        using var reference = fresh.Prepare(shorter, _ => buffer);
+        Assert.Equal(shorter.Duration, trimmed.Duration);
+        Assert.Equal(Render(reference, 12433), Render(trimmed, 12433));
+        Assert.True(cache.CanReuse(project.Tracks[0], null, rate, longer.Duration, _ => buffer));
+        Assert.False(cache.CanReuse(project.Tracks[0], null, rate, longer.Duration + 1, _ => buffer));
+
+        foreach (var next in new[] { noise, Plugin(), BuiltInEffects.Create(EffectKind.Normalizer) })
+        {
+            var unsafeChain = Chain(project, true, noise, next);
+            using var baked = cache.Prepare(Extend(unsafeChain, 12433), _ => buffer);
+            Assert.False(cache.CanReuse(unsafeChain.Tracks[0], null, rate, shorter.Duration, _ => buffer));
+        }
+    }
+
+    [Fact]
+    public void TrackNormalizationReusesOnlyCompleteTailsAcrossProjectEnds()
+    {
+        using var backend = new FakeBackend();
+        using var temp = new TempDirectory();
+        using var engine = new AudioEngine(backend, null, new AudioLibrary(backend, new(temp.Path, 0)));
+        engine.Media.Add(TestProjects.AssetId, TestProjects.Buffer());
+        var project = Chain(TestProjects.Create(), true, new(EffectKind.Echo, 10, Mix: 1, Feedback: 0),
+            new(EffectKind.Normalizer, .8f));
+        foreach (var (duration, scans) in new[] { (100, 1), (490, 1), (900, 0), (490, 0), (489, 1) })
+        {
+            var next = Extend(project, duration);
+            Assert.Equal(scans != 0, engine.NeedsWorker(next));
+            var plan = engine.Prepare(next);
+            Assert.Equal(scans, plan.NormalizationAnalysisCount);
+            if (duration >= 490) Assert.Equal(.8f, Render(plan, 490)[^2]);
+            engine.Publish(plan, false);
+        }
+    }
+
     private static float[] Render(RenderPlan plan, int frames, long at = 0)
     {
         var output = new float[frames * 2];

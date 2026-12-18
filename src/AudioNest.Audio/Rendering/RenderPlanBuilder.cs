@@ -17,19 +17,23 @@ internal static class RenderPlanBuilder
         var analyses = new Dictionary<(Guid, bool, int), NormalizationResult>();
         var scans = 0;
 
-        double PeakFor(Guid id, bool track, PreparedClip[] clips, bool mono, float volume, EffectSpec[] prefix, Func<double> scan)
+        double PeakFor(Guid id, PreparedClip[] clips, bool mono, float volume, EffectSpec[] prefix,
+            IAudioProcessor[] processors, ClipSchedule? schedule = null)
         {
+            var track = schedule is not null;
             var key = (id, track, prefix.Length);
             // A custom factory may have hidden state. Neither consume nor publish reusable results for it.
             if (effects is BuiltInEffectFactory && previous is not null &&
                 previous.Analyses.TryGetValue(key, out var old) && old.Matches(clips, mono, volume, prefix, track, duration))
             {
-                analyses[key] = new(clips, mono, volume, prefix, old.Peak, duration);
+                analyses[key] = new(clips, mono, volume, prefix, old.Peak, duration, old.CompleteEnd);
                 return old.Peak;
             }
             scans++;
-            var peak = scan();
-            if (effects is BuiltInEffectFactory) analyses[key] = new(clips, mono, volume, prefix, peak, duration);
+            long? completeEnd = null;
+            var peak = schedule is null ? analyzer.AnalyzeClip(clips[0], processors) :
+                analyzer.AnalyzeTrack(clips, schedule, volume, processors, out completeEnd);
+            if (effects is BuiltInEffectFactory) analyses[key] = new(clips, mono, volume, prefix, peak, duration, completeEnd);
             return peak;
         }
 
@@ -59,8 +63,8 @@ internal static class RenderPlanBuilder
                 mono ? 1 : 1 - Math.Max(0, clip.Pan), mono ? 1 : 1 + Math.Min(0, clip.Pan),
                 mono && preparedClips?.Contains(clip.Id) != true);
             if (clip.Effects.IsEmpty) return input;
-            var chain = Prepare(clip.Effects, (prefix, descriptions) => PeakFor(clip.Id, false,
-                [input], mono, 1, descriptions, () => analyzer.AnalyzeClip(input, prefix)));
+            var chain = Prepare(clip.Effects, (prefix, descriptions) => PeakFor(clip.Id,
+                [input], mono, 1, descriptions, prefix));
             return input with { Effects = chain.Processors, Descriptions = chain.Descriptions };
         }
 
@@ -70,8 +74,8 @@ internal static class RenderPlanBuilder
             var mono = t.Layout == TrackChannelLayout.Mono;
             var clips = t.Clips.Where(c => !c.Muted).Select(c => CompileClip(c, mono)).ToArray();
             var schedule = new ClipSchedule(clips);
-            var chain = Prepare(t.Effects, (prefix, descriptions) => PeakFor(t.Id, true, clips, mono,
-                t.Volume, descriptions, () => analyzer.AnalyzeTrack(clips, schedule, t.Volume, prefix)));
+            var chain = Prepare(t.Effects, (prefix, descriptions) => PeakFor(t.Id, clips, mono,
+                t.Volume, descriptions, prefix, schedule));
             return new PreparedTrack(t.Id, clips, schedule, chain.Processors, chain.Descriptions,
                 mono ? 1 : 1 - Math.Max(0, t.Pan), mono ? 1 : 1 + Math.Min(0, t.Pan), mono, t.Volume);
         }).ToArray();

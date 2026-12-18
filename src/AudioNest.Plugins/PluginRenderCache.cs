@@ -19,7 +19,44 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
     private PluginBakeScheduler? _jobs;
     private PluginBakeScheduler Jobs => LazyInitializer.EnsureInitialized(ref _jobs, static () => new());
 
-    private sealed record Cached(object Description, int Rate, bool Mono, long Duration, AudioBuffer[] Sources, Guid Asset, AudioBuffer Buffer);
+    // One previous length per unchanged track, bounded across the whole index.
+    // These are existing storage-backed buffers, never copies or a chain of history.
+    private const long AlternateFrames = 16 * 1024 * 1024 / ProjectPcm.BytesPerFrame;
+    private sealed record Bake(Guid Asset, AudioBuffer Buffer);
+    private sealed record Cached(object Description, int Rate, bool Mono, AudioBuffer[] Sources, Bake Current, Bake? Alternate)
+    {
+        public Bake? Find(long duration)
+        {
+            if (Current.Buffer.FrameCount == duration) return Current;
+            if (Alternate?.Buffer.FrameCount == duration) return Alternate;
+            return Current.Buffer.FrameCount > duration && Description is AudioTrack track &&
+                CanTrimOutput(track.Effects) ? Current : null;
+        }
+    }
+
+    // The raw track mix ends in zeros. A leading RNNoise already reads zeros
+    // beyond EOF, so a longer run has the same prefix even at fractional rates.
+    // Only causal stages may follow: another RNNoise can see the first one's tail,
+    // a normalizer scans the end, and a VST can depend on its final block size.
+    private static bool CanTrimOutput(ImmutableArray<EffectSpec> effects)
+    {
+        using var chain = EffectPackages.Active(effects).GetEnumerator();
+        if (!chain.MoveNext() || chain.Current.Kind != EffectKind.RNNoise) return false;
+        while (chain.MoveNext())
+            if (chain.Current.Kind is not (EffectKind.Gain or EffectKind.HardLimiter or EffectKind.Compressor
+                or EffectKind.Limiter or EffectKind.NoiseReduction or EffectKind.Amplifier or EffectKind.Reverb
+                or EffectKind.Echo or EffectKind.Distortion)) return false;
+        return true;
+    }
+
+    private static IEnumerable<AudioBuffer> Buffers(IEnumerable<Cached> entries)
+    {
+        foreach (var entry in entries)
+        {
+            yield return entry.Current.Buffer;
+            if (entry.Alternate is { } other) yield return other.Buffer;
+        }
+    }
 
     // Indexes are immutable after publication. Each staged plan replaces its own
     // index, so an export or failed preparation cannot evict playback's bakes.
@@ -30,7 +67,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         _availability = _availability,
         _cache = _cache,
         _storage = storage,
-        _lease = AudioBuffer.Retain(_cache.Values.Select(c => c.Buffer)),
+        _lease = AudioBuffer.Retain(Buffers(_cache.Values)),
         _jobs = Jobs
     };
 
@@ -74,8 +111,8 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
     public bool CanReuse(AudioTrack track, AudioClip? clip, int rate, long duration, Func<Guid, AudioBuffer> resolve)
     {
         if (!_cache.TryGetValue(clip?.Id ?? track.Id, out var entry) ||
-            entry.Rate != rate || entry.Duration != duration || entry.Mono != (track.Layout == TrackChannelLayout.Mono) ||
-            !SameInput(entry.Description, (object?)clip ?? track)) return false;
+            entry.Rate != rate || entry.Mono != (track.Layout == TrackChannelLayout.Mono) ||
+            !SameInput(entry.Description, (object?)clip ?? track) || entry.Find(duration) is null) return false;
         if (clip is not null) return ReferenceEquals(entry.Sources[0], resolve(clip.AssetId));
         for (var i = 0; i < track.Clips.Length; i++)
         {
@@ -85,7 +122,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
             {
                 if (!_cache.TryGetValue(input.Id, out var baked) || !SameInput(baked.Description, input) ||
                     !ReferenceEquals(baked.Sources[0], source) || baked.Mono != entry.Mono) return false;
-                source = baked.Buffer;
+                source = baked.Current.Buffer;
             }
             if (!ReferenceEquals(entry.Sources[i], source)) return false;
         }
@@ -138,18 +175,22 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         var assets = project.Assets.ToBuilder();
         var buffers = new Dictionary<Guid, AudioBuffer>();
         var staged = new Dictionary<Guid, Cached>();
+        var remaining = AlternateFrames;
         var preparedClips = new HashSet<Guid>();
 
         // Synthetic assets exist only in the prepared graph; the serializable project stays untouched.
         AudioBuffer Resolve(Guid id) => buffers.TryGetValue(id, out var buffer) ? buffer : getBuffer(id);
 
         // Reuse unchanged audio or stage a replacement without changing the working cache yet.
-        Cached PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Action<AudioSpool> render)
+        Bake PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Action<AudioSpool> render)
         {
             // Layout/rate/source identity all affect audio, even when effect settings are unchanged.
-            if (!_cache.TryGetValue(id, out var cached) || !SameInput(cached.Description, description) ||
-                cached.Rate != project.SampleRate || cached.Mono != mono || cached.Duration != duration ||
-                !cached.Sources.AsSpan().SequenceEqual(sources))
+            if (_cache.TryGetValue(id, out var cached) && (!SameInput(cached.Description, description) ||
+                cached.Rate != project.SampleRate || cached.Mono != mono ||
+                !cached.Sources.AsSpan().SequenceEqual(sources))) cached = null;
+
+            var current = cached?.Find(duration);
+            if (current is null)
             {
                 var storage = _storage ??= new AudioStorage();
                 var start = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -159,7 +200,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                     render(spool);
                     var audio = spool.Complete(cancellationToken);
                     created.Add(audio);
-                    cached = new(description, project.SampleRate, mono, duration, sources, Guid.NewGuid(), audio);
+                    current = new(Guid.NewGuid(), audio);
                     storage.RecordBake(start, true);
                 }
                 catch (OperationCanceledException) { throw; }
@@ -171,10 +212,20 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
             }
             else _storage?.RecordBakeReuse();
 
-            staged.Add(id, cached);
-            assets.Add(new AudioAsset(cached.Asset, "prepared-plugin-audio", cached.Buffer.FrameCount));
-            buffers.Add(cached.Asset, cached.Buffer);
-            return cached;
+            // A new duration must still process every frame, including silence.
+            // Keep the previous result for undo/redo unless the longer bake covers it.
+            var alternate = current == cached?.Current ? cached.Alternate : cached?.Current;
+            if (alternate is not null)
+            {
+                if (alternate.Buffer.FrameCount > remaining ||
+                    (description is AudioTrack track && CanTrimOutput(track.Effects))) alternate = null;
+                else remaining -= alternate.Buffer.FrameCount;
+            }
+
+            staged.Add(id, new(description, project.SampleRate, mono, sources, current, alternate));
+            assets.Add(new AudioAsset(current.Asset, "prepared-plugin-audio", current.Buffer.FrameCount));
+            buffers.Add(current.Asset, current.Buffer);
+            return current;
         }
 
         var tracks = ImmutableArray.CreateBuilder<AudioTrack>();
@@ -272,7 +323,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var next = AudioBuffer.Retain(buffers.Values);
+            var next = AudioBuffer.Retain(Buffers(staged.Values));
             _lease?.Dispose();
             _lease = next;
             _cache = staged;
