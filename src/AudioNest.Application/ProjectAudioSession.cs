@@ -103,11 +103,20 @@ public sealed partial class ProjectAudioSession : IDisposable
     public bool NeedsWorker(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null) =>
         _engine.NeedsWorker(project, staged);
 
+    /// <summary>Rebuild from decoded media without changing the project, history or cursor.</summary>
+    public async Task ReprocessAsync(CancellationToken token)
+    {
+        var project = _session.Project;
+        using var change = await PrepareChangeAsync(project, _session.Revision, token,
+            live: true, mode: AudioPreparation.Reprocess);
+        change.Publish(project);
+    }
+
     /// <summary>Publish a temporary mix only while its original edit is still current.</summary>
     public async Task<bool> PreviewAsync(AudioProject preview, CancellationToken token)
     {
         var revision = _session.Revision;
-        using var change = await PrepareChangeAsync(preview, revision, token, live: true);
+        using var change = await PrepareChangeAsync(preview, revision, token, live: true, mode: AudioPreparation.Transient);
         if (_disposed || token.IsCancellationRequested || revision != _session.Revision ||
             _engine.State.Recording.Status != RecordingStatus.Idle) return false;
 
@@ -179,10 +188,11 @@ public sealed partial class ProjectAudioSession : IDisposable
     // Validate the revision on both sides of the worker boundary. The pending
     // change owns the graph until ProjectSession invokes its publication hook.
     private async Task<PreparedChange> PrepareChangeAsync(AudioProject project, long revision, CancellationToken token,
-        IReadOnlyDictionary<Guid, AudioBuffer>? media = null, bool live = false, bool replace = false)
+        IReadOnlyDictionary<Guid, AudioBuffer>? media = null, bool live = false, bool replace = false,
+        AudioPreparation mode = AudioPreparation.Edit)
     {
         EnsureCurrent(revision, token);
-        var plan = await _engine.PrepareAsync(project, media, token);
+        var plan = await _engine.PrepareAsync(project, media, token, mode);
         return new PreparedChange(this, plan, revision, token, media, live, replace);
     }
 

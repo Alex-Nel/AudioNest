@@ -159,7 +159,12 @@ public partial class AudioDiagnosticsWindow : Window
             ? $"{m.Exports - b.Exports:N0} exports in {export:N3} s   ·   {(m.ExportAudioSeconds - b.ExportAudioSeconds) / export:N2}× real time\n" +
               $"{export - render:N3} s preparation and scheduling   ·   {render:N3} s rendering and encoding"
             : "No completed exports.";
+        var points = m.Checkpoints;
+        var baseline = b.Checkpoints;
         Preparation.Text = $"{m.Plans - b.Plans:N0} graphs prepared in {m.PlanSeconds - b.PlanSeconds:N3} s\n" +
+            $"{points.Count:N0} effect checkpoints   ·   {MiB(points.RamBytes):N1} MiB RAM   ·   {MiB(points.DiskBytes):N1} MiB disk\n" +
+            $"{points.Hits - baseline.Hits:N0} prefix hits   ·   {points.Misses - baseline.Misses:N0} misses   ·   " +
+            $"{points.Evictions - baseline.Evictions:N0} evictions   ·   ~{points.SkippedSeconds - baseline.SkippedSeconds:N2} s DSP skipped\n" +
             $"{m.Bakes - b.Bakes:N0} plugin bakes in {m.BakeSeconds - b.BakeSeconds:N3} s   ·   {m.Reuses - b.Reuses:N0} reused   ·   {m.BakeFailures - b.BakeFailures:N0} failed\n{exports}";
     }
 }

@@ -18,7 +18,7 @@ using Xunit;
 
 namespace AudioNest.Tests;
 
-public sealed class PluginTests
+public sealed partial class PluginTests
 {
     private static EffectSpec Plugin(float gain = 2) => new(EffectKind.Plugin, 0,
         Plugin: new PluginSpec(PluginTechnology.Vst3, "test-gain", "Test Gain", "Tests", Convert.ToBase64String(BitConverter.GetBytes(gain))));

@@ -16,19 +16,20 @@ internal sealed class PlanPreparation(IAudioLibrary media, IPluginPlanBuilder? p
         PreparationCost.NeedsWorker(project, previous, media.Storage.AssetLimit / ProjectPcm.BytesPerFrame,
             Resolver(project, staged));
 
-    private IPluginPlanBuilder? ForkPlugins(AudioProject project, RenderPlan? previous)
+    private IPluginPlanBuilder? ForkPlugins(AudioProject project, RenderPlan? previous, AudioPreparation mode)
     {
         if (plugins is null || !project.Tracks.Any(t => EffectPackages.RequiresBake(t.Effects) ||
             t.Clips.Any(c => EffectPackages.RequiresBake(c.Effects)))) return null;
 
-        return (previous?.PluginCache ?? plugins).Fork(media.Storage);
+        return (previous?.PluginCache ?? plugins).Fork(media.Storage, mode);
     }
 
     // Interactive edits resolve only the buffers the graph actually uses.
-    public RenderPlan Build(AudioProject project, RenderPlan? previous, IReadOnlyDictionary<Guid, AudioBuffer>? staged)
+    public RenderPlan Build(AudioProject project, RenderPlan? previous, IReadOnlyDictionary<Guid, AudioBuffer>? staged,
+        AudioPreparation mode = AudioPreparation.Edit)
     {
         var resolve = Resolver(project, staged);
-        var cache = ForkPlugins(project, previous);
+        var cache = ForkPlugins(project, previous, mode);
         if (cache is null) return new RenderPlan(project, resolve, previous: previous);
 
         try
@@ -45,7 +46,7 @@ internal sealed class PlanPreparation(IAudioLibrary media, IPluginPlanBuilder? p
     }
 
     public async Task<RenderPlan> BuildAsync(AudioProject project, RenderPlan? previous,
-        IReadOnlyDictionary<Guid, AudioBuffer>? staged, CancellationToken token)
+        IReadOnlyDictionary<Guid, AudioBuffer>? staged, CancellationToken token, AudioPreparation mode)
     {
         // Resolve and pin on the control thread. Neither a worker nor an independent
         // export should consult the mutable library after a project replacement.
@@ -54,7 +55,9 @@ internal sealed class PlanPreparation(IAudioLibrary media, IPluginPlanBuilder? p
         using var lease = AudioBuffer.Retain(sources.Values);
         AudioBuffer Snapshot(Guid id) => sources[id];
 
-        var cache = ForkPlugins(project, previous);
+        // Also bypass the previous graph's built-in normalization measurements.
+        if (mode == AudioPreparation.Reprocess) previous = null;
+        var cache = ForkPlugins(project, previous, mode);
         if (cache is null)
             return await Task.Run(() => new RenderPlan(project, Snapshot, previous: previous, cancellationToken: token), token);
 

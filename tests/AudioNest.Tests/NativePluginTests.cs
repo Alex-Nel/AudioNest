@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using AudioNest.Audio;
 using AudioNest.Domain;
+using AudioNest.Hardware;
 using AudioNest.Plugins;
 using PluginUI.Host;
 using PluginUI.Host.Catalog;
@@ -24,6 +27,52 @@ public sealed class NativePluginTests
     private static string Scanner => Environment.GetEnvironmentVariable("AUDIONEST_PLUGIN_SCANNER") ??
         Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/AudioNest.Desktop/bin/Release/net10.0/AudioNest.Desktop.exe"));
     private static void OnSta(Action action) => ModuleScanProcess.RunOnUserInterfaceThread(action);
+
+    [NativePluginFact]
+    [Trait("Category", "NativePlugins")]
+    public void ChangingThirdVoicePackageMatchesFreshNativeRender()
+    {
+        var output = TestContext.Current.TestOutputHelper;
+        OnSta(() =>
+        {
+            using var temp = new TempDirectory();
+            var registry = new PluginRegistry(temp.Path);
+            foreach (var vst2 in new[] { true, false })
+                registry.Merge(new InProcessModuleScanner().Scan(Module(vst2),
+                    vst2 ? PluginFormat.Vst2 : PluginFormat.Vst3, TimeSpan.FromSeconds(30)));
+
+            var plugins = registry.EnabledEffects.Select(r => new EffectSpec(EffectKind.Plugin, 0, Plugin: r.Specification)).ToArray();
+            Assert.Equal(2, plugins.Length);
+            var noise = BuiltInEffects.Create(EffectKind.RNNoise);
+            EffectSpec Voice(int i) => EffectPackages.Apply(new(Guid.NewGuid(), "Voice", "", [noise, plugins[i], plugins[1 - i]]));
+            const int frames = 48000 * 15;
+            var samples = new float[frames * 2];
+            for (var i = 0; i < samples.Length; i++) samples[i] = .2f * MathF.Sin(i * .017f);
+            using var source = new AudioBuffer(new DecodedAudio(new(48000, 2), samples));
+            var project = TestProjects.Create(frames);
+            var row = project.Tracks[0] with { Effects = [Voice(0), Voice(0), Voice(0)] };
+            var changed = project with { Tracks = [row with { Effects = row.Effects.SetItem(2, Voice(1)) }] };
+            var storage = new AudioStorage(temp.Path);
+            using var root = new PluginRenderCache(new PluginAudioRenderer(registry), registry);
+            using var cache = root.Fork(storage);
+            using (cache.Prepare(project with { Tracks = [row] }, _ => source)) { }
+            Assert.InRange(storage.Checkpoints.Count, 1, 4);
+
+            var watch = Stopwatch.StartNew();
+            using var reused = cache.Prepare(changed, _ => source);
+            var elapsed = watch.Elapsed;
+            Assert.Equal(1, storage.Checkpoints.Hits);
+            using var cold = root.Fork(storage, AudioPreparation.Transient);
+            watch.Restart();
+            using var reference = cold.Prepare(changed, _ => source);
+            output?.WriteLine($"Third package: {elapsed.TotalMilliseconds:F0} ms cached, {watch.Elapsed.TotalMilliseconds:F0} ms fresh.");
+            var actual = new float[samples.Length];
+            var expected = new float[samples.Length];
+            reused.Render(0, actual);
+            reference.Render(0, expected);
+            Assert.True(actual.AsSpan().SequenceEqual(expected));
+        });
+    }
 
     [NativePluginFact]
     [Trait("Category", "NativePlugins")]

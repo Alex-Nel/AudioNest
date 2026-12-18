@@ -61,6 +61,17 @@ public sealed partial class MainViewModel
         }
     }
 
+    public Task ReprocessTimelineAsync()
+    {
+        if (!CanEdit || Project.Duration == 0) return Task.CompletedTask;
+        return RunAsync("Reprocessing timeline audio", async token =>
+        {
+            await _audioSession.ReprocessAsync(token);
+            _previewBase = null;
+            _status = "Timeline audio reprocessed.";
+        }, allowPlaybackStop: true);
+    }
+
     // Allow a cancelled or failed refresh to be retried without changing the registry.
     public void RefreshPlugins()
     {

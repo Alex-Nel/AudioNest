@@ -12,7 +12,7 @@ public readonly record struct AudioMetrics(
     long Plans, double PlanSeconds, long Bakes, long Reuses, long BakeFailures, double BakeSeconds,
     long Exports, double ExportSeconds, double ExportAudioSeconds,
     double ReadSeconds, double ExportRenderSeconds, bool Playing, bool WaitingForAudio, RecordingStatus Capture,
-    bool HasLastTake);
+    bool HasLastTake, CheckpointMetrics Checkpoints);
 
 /// <summary>Read on the control thread. Reset by taking a new baseline, never by clearing live producers.</summary>
 public sealed class AudioDiagnostics
@@ -151,6 +151,7 @@ public sealed class AudioDiagnostics
             Playing: state.IsPlaying,
             WaitingForAudio: state.WaitingForAudio,
             Capture: _recording.State.Status,
-            HasLastTake: _recording.HasLastTake);
+            HasLastTake: _recording.HasLastTake,
+            Checkpoints: _storage.Checkpoints);
     }
 }
