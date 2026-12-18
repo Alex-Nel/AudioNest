@@ -1,5 +1,6 @@
 using AudioNest.Domain;
 using AudioNest.Audio;
+using PluginUI.Host;
 
 namespace AudioNest.Plugins;
 
@@ -13,6 +14,8 @@ public interface IPluginAudioRenderer
 /// <summary>Offline render; native instances never escape preparation into a live graph.</summary>
 public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioRenderer
 {
+    internal PluginRegistry Registry => registry;
+
     /// <summary>Render a private native effect, compensating its latency without extending the input duration.</summary>
     public float[] Render(PluginSpec specification, float[] input, int sampleRate)
     {
@@ -32,14 +35,27 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
 
     private static void Process(PluginRegistration registration, PluginSpec specification, IPluginAudioStream audio)
     {
-        using var session = new PluginSession(registration, specification);
-        var plugin = session.Instance;
+        // Separate draft/session caches can prepare at the same time. Never
+        // overlap an ordinary serial render with a parallel native batch.
+        NativeBakeBatch.EnterRender(audio is SpoolAudioStream spool ? spool.Token : default);
+        try
+        {
+            using var session = new PluginSession(registration, specification);
+            RenderInstance(session.Instance, specification, audio);
+        }
+        finally { NativeBakeBatch.Exit(); }
+    }
+
+    internal static void RenderInstance(PluginInstance plugin, PluginSpec specification, IPluginAudioStream audio,
+        Action? prepared = null)
+    {
         const int block = AudioBlock.Frames;
         var sampleRate = audio.SampleRate;
         plugin.Prepare(sampleRate, block);
         var latency = plugin.LatencySamples;
         if (latency < 0 || latency > sampleRate * 60)
             throw new InvalidDataException($"{specification.Name} reports an unsupported latency ({latency} samples).");
+        prepared?.Invoke();
 
         var inputs = plugin.InputChannelCount;
         var outputs = plugin.OutputBuses.First(b => !b.IsAuxiliary).ChannelCount;
@@ -53,6 +69,8 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
         // The prepared result retains the original timeline length.
         for (long at = 0; at < end; at += block)
         {
+            // Latency drain blocks can have neither a read nor a write.
+            if (audio is SpoolAudioStream spool) spool.Token.ThrowIfCancellationRequested();
             var count = (int)Math.Min(block, end - at);
             var available = (int)Math.Clamp(frames - at, 0, count);
             if (available > 0) audio.Read(at, scratch[..(available * 2)]);

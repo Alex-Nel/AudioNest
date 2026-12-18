@@ -54,7 +54,7 @@ public sealed class SmokeApplication : Avalonia.Application
                         for (var iteration = 0; iteration < cycles * 2; iteration++)
                         {
                             var apply = iteration % 2 == 1;
-                            using var session = new PluginSession(registration, saved);
+                            using var session = PluginSession.OpenForEditing(registration, saved);
                             instances.Add(new WeakReference(session.Instance));
                             using var editor = new PluginEditorWindow(session, 48000);
                             var result = editor.ShowDialog<string?>(shell);
@@ -130,6 +130,20 @@ public sealed class SmokeApplication : Avalonia.Application
                         plan.Render(0, baked);
                         if (!baked.AsSpan().SequenceEqual(output))
                             throw new InvalidOperationException("Disk bake differs from native in-memory processing.");
+                        if (PluginRegistry.ParallelSupported)
+                        {
+                            registry.SetParallelMode(registration, PluginParallelMode.Enabled);
+                            var next = clip with { Id = Guid.NewGuid(), Start = clip.Length };
+                            var pair = project with { Tracks = [new AudioTrack { Clips = [clip, next] }] };
+                            using var parallel = cache.Fork(storage);
+                            using var prepared = await parallel.PrepareAsync(pair, _ => source, null, default);
+                            var actual = new float[output.Length * 2];
+                            prepared.Render(0, actual);
+                            if (!actual.AsSpan(0, output.Length).SequenceEqual(output) || !actual.AsSpan(output.Length).SequenceEqual(output))
+                                throw new InvalidOperationException("Native parallel disk renders differ from serial processing.");
+                            registry.SetParallelMode(registry.Find(saved)!, PluginParallelMode.Automatic);
+                            Console.WriteLine($"{format}: Native AOT parallel disk renders matched serial audio.");
+                        }
                         Console.WriteLine($"{format}: native window, {(format == PluginFormat.Vst2 ? "attached editor" : "generic editor")}, Cancel/Apply, state restore, processing, disposal passed.");
                     }
                     // Verify native-created UI surfaces before running project/package integration checks.

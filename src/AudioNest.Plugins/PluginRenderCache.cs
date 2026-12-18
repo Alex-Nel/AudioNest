@@ -23,6 +23,7 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
     // These are existing storage-backed buffers, never copies or a chain of history.
     private const long AlternateFrames = 16 * 1024 * 1024 / ProjectPcm.BytesPerFrame;
     private sealed record Bake(Guid Asset, AudioBuffer Buffer, long Ticks, Checkpoint[] Points);
+    private enum Hosting { Managed, Serial, Parallel }
     private sealed record Cached(object Description, int Rate, bool Mono, AudioBuffer[] Sources, Bake Current, Bake? Alternate)
     {
         public Bake? Find(long duration)
@@ -200,18 +201,46 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
         // in project order so cache budgets never depend on completion order.
         using var workers = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var workerToken = workers.Token;
-        var pending = new List<(Action Render, Action Publish)>();
+        var pending = new List<Action<IPluginAudioRenderer>>();
+        var publications = new List<Action>();
+        var parallel = renderer is PluginAudioRenderer native && ReferenceEquals(native.Registry, registry) &&
+            registry is { ParallelEnabled: true } && !OperatingSystem.IsMacOS() && OfflineWork.CanSplit;
+        var allowed = new Dictionary<string, PluginRegistration>();
+        var nativePending = false;
+
+        Hosting HostingFor(ImmutableArray<EffectSpec> effects)
+        {
+            var hosting = Hosting.Managed;
+            foreach (var effect in EffectPackages.Active(effects))
+            {
+                if (effect.Kind != EffectKind.Plugin) continue;
+                if (!parallel) return Hosting.Serial;
+                var spec = effect.Plugin!;
+                if (!allowed.ContainsKey(spec.Key))
+                {
+                    if (registry!.Find(spec) is not { AllowsParallel: true } entry) return Hosting.Serial;
+                    allowed.Add(spec.Key, entry);
+                }
+                hosting = Hosting.Parallel;
+            }
+            return hosting;
+        }
+
         void Flush()
         {
             if (pending.Count == 0) return;
-            OfflineWork.Run(pending.Count, i => pending[i].Render(), cancellationToken);
+            if (nativePending && pending.Count > 1)
+            {
+                var batch = new NativeBakeBatch(allowed);
+                batch.Run(pending.Count, i => pending[i](batch), workerToken);
+            }
+            else OfflineWork.Run(pending.Count, i => pending[i](renderer), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (var job in pending) job.Publish();
+            foreach (var publish in publications) publish();
             pending.Clear();
+            publications.Clear();
+            nativePending = false;
         }
-
-        static bool Native(ImmutableArray<EffectSpec> effects) =>
-            EffectPackages.Active(effects).Any(e => e.Kind == EffectKind.Plugin);
 
         void PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Action<AudioSpool> render)
         {
@@ -225,13 +254,13 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             var prior = cached;
             if (cached is not null && !SameEffects(EffectsOf(cached.Description), EffectsOf(description))) cached = null;
             var current = cached?.Find(duration);
-            void Render()
+            void Render(IPluginAudioRenderer host)
             {
                 var storage = _storage!;
                 var start = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
-                    current = RenderChain(storage, format, duration, description, prior, render, created, pressure, workerToken);
+                    current = RenderChain(host, storage, format, duration, description, prior, render, created, pressure, workerToken);
                     storage.RecordBake(start, true);
                 }
                 catch (OperationCanceledException) { throw; }
@@ -249,20 +278,26 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             {
                 _storage?.RecordBakeReuse();
                 if (pending.Count == 0) Publish();
-                else pending.Add((static () => { }, Publish));
+                else publications.Add(Publish);
                 return;
             }
 
             _storage ??= new AudioStorage();
-            // Never move third-party hosts off their owning thread or assume
-            // a caller-supplied reader supports concurrent access.
-            if (Native(EffectsOf(description)) || sources.Any(s => s.Source is not (MemoryAudioSource or DiskPcm)))
+            // A single unverified member serializes the whole active chain.
+            // Caller-supplied readers and renderers retain their original thread.
+            var hosting = HostingFor(EffectsOf(description));
+            if (hosting == Hosting.Serial || sources.Any(s => s.Source is not (MemoryAudioSource or DiskPcm)))
             {
                 Flush();
-                Render();
+                Render(renderer);
                 Publish();
             }
-            else pending.Add((Render, Publish));
+            else
+            {
+                nativePending |= hosting == Hosting.Parallel;
+                pending.Add(Render);
+                publications.Add(Publish);
+            }
         }
 
         void Stage(Guid id, object description, bool mono, AudioBuffer[] sources, Bake current, Cached? cached)
@@ -318,8 +353,9 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             }
 
             tracks.Add(track);
-            // Preserve native call order relative to clips on later tracks.
-            if (!track.Effects.IsEmpty && Native(track.Effects)) FinishTracks();
+            // Serial native tracks retain project order. Eligible tracks can
+            // wait for the clip phase, then render together from immutable PCM.
+            if (!track.Effects.IsEmpty && HostingFor(track.Effects) == Hosting.Serial) FinishTracks();
         }
         FinishTracks();
 
@@ -406,7 +442,8 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
     }
 
     /// <summary>Process active built-in and native effects in their original serial order.</summary>
-    private void Process(SpoolAudioStream audio, EffectSpec spec, PcmFormat format, CancellationToken cancellationToken)
+    private static void Process(IPluginAudioRenderer host, SpoolAudioStream audio, EffectSpec spec, PcmFormat format,
+        CancellationToken cancellationToken)
     {
         if (spec.Kind == EffectKind.RNNoise)
         {
@@ -416,7 +453,7 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
 
         if (spec.Kind == EffectKind.Plugin)
         {
-            renderer.Process(spec.Plugin!, audio);
+            host.Process(spec.Plugin!, audio);
             return;
         }
 

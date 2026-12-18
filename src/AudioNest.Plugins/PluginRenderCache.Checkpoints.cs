@@ -71,7 +71,7 @@ public sealed partial class PluginRenderCache
         return count;
     }
 
-    private Bake RenderChain(AudioStorage storage, PcmFormat format, long duration, object description,
+    private Bake RenderChain(IPluginAudioRenderer host, AudioStorage storage, PcmFormat format, long duration, object description,
         Cached? prior, Action<AudioSpool> renderInput, List<AudioBuffer> created, CheckpointPressure pressure,
         CancellationToken token)
     {
@@ -105,7 +105,7 @@ public sealed partial class PluginRenderCache
             // Abandon a damaged private snapshot. A fresh input must start
             // at frame zero, never after a partially restored prefix.
             spool.Dispose();
-            return RenderChain(storage, format, duration, description, null, renderInput, created, pressure, token);
+            return RenderChain(host, storage, format, duration, description, null, renderInput, created, pressure, token);
         }
         storage.RecordCheckpointLookup(resume?.Ticks);
         if (resume is null) renderInput(spool);
@@ -119,7 +119,7 @@ public sealed partial class PluginRenderCache
         {
             token.ThrowIfCancellationRequested();
             var before = Stopwatch.GetTimestamp();
-            Process(audio, chain[i], format, token);
+            Process(host, audio, chain[i], format, token);
             ticks += Stopwatch.GetTimestamp() - before;
             Capture(i + 1);
         }

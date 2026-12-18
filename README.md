@@ -206,8 +206,29 @@ tracks in parallel. For a single longer RNNoise render it can process the
 left and right channels concurrently.
 Export can also process built-in effects on separate tracks or overlapping
 clips in parallel. Each job uses up to four CPU threads, depending on the
-machine. Effect order and mix order stay fixed. Native VST calls remain
-serialized, and live playback never waits for these workers.
+machine. Effect order and mix order stay fixed. Live playback uses prepared
+audio and never waits for these workers.
+
+### Parallel VST processing
+
+In **Tools → Plugin Manager**, select a VST2 or VST3 effect and choose
+**Test compatibility**. AudioNest tests independent instances in a separate
+process using synthetic stereo audio at 48 kHz and the plugin's default
+settings. It compares the output with a serial render. This test cannot
+guarantee stability for every preset or sample rate. Actual renders run
+inside AudioNest, so an incompatible plugin can crash the application.
+
+- **Automatic** (default): process serially until the test passes. Retest
+  after an update changes the plugin binary's size or modification time.
+- **Enabled**: bypass the test. Use only for plugins you trust to run concurrently.
+- **Disabled**: keep chains containing this effect serial. The effect stays active.
+
+Clear **Parallel VST processing** to run all plugins serially. These choices
+are local and apply the next time audio needs processing. To rebuild cached
+audio now, use **Tools → Reprocess timeline audio**. Independent clips run
+before dependent tracks. Each chain stays in order, and each plugin processes
+its audio from start to finish. macOS keeps native processing on the UI
+thread; systems with fewer than three logical processors also stay serial.
 
 Keep the `.audionest` file and its sibling `.media` folder together. AudioNest
 checks the SHA-256 filenames of portable originals on open and save. If a copy
