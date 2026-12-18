@@ -35,7 +35,7 @@ public sealed partial class AudioStorage
 
     // Private processing buffers are never timeline assets. Avoid building or
     // storing a waveform pyramid for PCM that only the offline reader will see.
-    private sealed class NoWaveform : IWaveform
+    internal sealed class NoWaveform : IWaveform
     {
         public static readonly NoWaveform Instance = new();
         public WavePeak Peak(long from, long to, bool mono) => throw new InvalidOperationException("Private effect audio.");

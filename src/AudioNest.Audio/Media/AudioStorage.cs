@@ -257,7 +257,13 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
         }
     }
 
-    public AudioBuffer Complete(CancellationToken token = default)
+    public AudioBuffer Complete(CancellationToken token = default) => Complete(token, true);
+
+    // Bakes are never displayed or persisted as reusable source assets. Keep
+    // the finite-sample check normally performed by waveform construction.
+    internal AudioBuffer CompleteBake(CancellationToken token) => Complete(token, false);
+
+    private AudioBuffer Complete(CancellationToken token, bool buildWaveform)
     {
         ObjectDisposedException.ThrowIf(_closed, this);
         token.ThrowIfCancellationRequested();
@@ -271,20 +277,45 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
                 Read(0, samples, token);
                 var source = new MemoryAudioSource(new(_format, samples));
                 var storage = _storage;
-                var buffer = new AudioBuffer(source, new WaveformCache(source, token), () => storage.Return(bytes), storage);
+                if (!buildWaveform) ValidateSamples(samples, token);
+                IWaveform peaks = buildWaveform ? new WaveformCache(source, token) : AudioStorage.NoWaveform.Instance;
+                var buffer = new AudioBuffer(source, peaks, () => storage.Return(bytes), storage);
                 Dispose();
                 return buffer;
             }
             catch { _storage.Return(bytes); throw; }
         }
         if (_file is null) Spill();
-        _storage.CheckSpace(bytes / 32);
+        if (buildWaveform) _storage.CheckSpace(bytes / 32);
         var disk = new DiskPcm(_file!, _format, FrameCount, _storage.Io);
-        var waveform = new DiskWaveform(disk, _storage.Tiles, token);
+        IWaveform waveform = AudioStorage.NoWaveform.Instance;
+        if (buildWaveform) waveform = new DiskWaveform(disk, _storage.Tiles, token);
+        else
+        {
+            var scratch = new float[16384];
+            for (long at = 0; at < FrameCount;)
+            {
+                var frames = (int)Math.Min(FrameCount - at, scratch.Length / _format.Channels);
+                var block = scratch.AsSpan(0, frames * _format.Channels);
+                disk.Read(at, block, token);
+                ValidateSamples(block, token);
+                at += frames;
+            }
+        }
         var result = new AudioBuffer(disk, waveform, disk.Close, _storage);
         _file = null;
         _closed = true;
         return result;
+    }
+
+    private static void ValidateSamples(ReadOnlySpan<float> samples, CancellationToken token)
+    {
+        for (var i = 0; i < samples.Length; i += ChunkSamples)
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var sample in samples.Slice(i, Math.Min(ChunkSamples, samples.Length - i)))
+                if (!float.IsFinite(sample)) throw new InvalidDataException("Audio contains non-finite samples.");
+        }
     }
 
     public void Dispose()

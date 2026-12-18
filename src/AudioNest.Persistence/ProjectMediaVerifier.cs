@@ -9,6 +9,7 @@ namespace AudioNest.Persistence;
 internal sealed class ProjectMediaVerifier(CancellationToken token)
 {
     private readonly Dictionary<string, string> _verified = new(StringComparer.Ordinal);
+    private HashSet<(string Extension, long Bytes)>? _sizes;
 
     public async Task VerifyAsync(string path)
     {
@@ -24,16 +25,29 @@ internal sealed class ProjectMediaVerifier(CancellationToken token)
     {
         path = Path.GetFullPath(path);
         await using var source = File.OpenRead(path);
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        var expected = PortableMedia.ExpectedHash(path);
         if (!_verified.TryGetValue(path, out var digest))
         {
+            // No possible existing copy: compute its name while writing the
+            // staging file. Repeated saves still verify existing bytes first,
+            // without requiring enough free space for a second copy.
+            _sizes ??= ExistingSizes(directory);
+            if (!_sizes.Contains((extension, source.Length)))
+            {
+                var copy = await CopyAsync(source, path, directory, extension, expected, null);
+                _sizes.Add((extension, source.Length));
+                return copy;
+            }
+
             digest = await HashAsync(source);
             // A reopened project's only original may itself have been changed.
             // Do not bless the new bytes by silently assigning them a new name.
-            if (PortableMedia.ExpectedHash(path) is { } expected) RequireMatch(path, expected, digest);
+            if (expected is not null) RequireMatch(path, expected, digest);
             _verified.Add(path, digest);
         }
 
-        var destination = Path.Combine(directory, digest + Path.GetExtension(path).ToLowerInvariant());
+        var destination = Path.Combine(directory, digest + extension);
         if (_verified.TryGetValue(destination, out var known) && known == digest) return destination;
 
         var replace = File.Exists(destination);
@@ -47,21 +61,61 @@ internal sealed class ProjectMediaVerifier(CancellationToken token)
             }
         }
 
+        return await CopyAsync(source, path, directory, extension, digest, replace);
+    }
+
+    // Size is only a hint for choosing the I/O path, never proof of identity.
+    private HashSet<(string, long)> ExistingSizes(string directory)
+    {
+        var sizes = new HashSet<(string, long)>();
+        foreach (var file in new DirectoryInfo(directory).EnumerateFiles())
+        {
+            token.ThrowIfCancellationRequested();
+            if (PortableMedia.ExpectedHash(file.FullName) is not null)
+                sizes.Add((file.Extension.ToLowerInvariant(), file.Length));
+        }
+        return sizes;
+    }
+
+    private async Task<string> CopyAsync(FileStream source, string path, string directory, string extension,
+        string? expected, bool? replace)
+    {
         // Repair only from a verified source. Keep the previous entry in place
         // until the entire replacement has been written, checked and flushed.
-        AudioDiskSpace.Require(directory, source.Length, "project media");
-        var temp = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var length = source.Length;
+        var modified = File.GetLastWriteTimeUtc(path);
+        AudioDiskSpace.Require(directory, length, "project media");
+        var temp = Path.Combine(directory, $"{Guid.NewGuid():N}.tmp");
         try
         {
             source.Position = 0;
+            string digest;
             await using (var target = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
             {
-                RequireMatch(path, digest, await HashAsync(source, target));
+                digest = await HashAsync(source, target);
+                if (expected is not null) RequireMatch(path, expected, digest);
+                if (target.Length != length || source.Length != length || File.GetLastWriteTimeUtc(path) != modified)
+                    throw new IOException("The source changed while saving. Please retry.");
                 target.Flush(true);
             }
 
             token.ThrowIfCancellationRequested();
-            File.Move(temp, destination, overwrite: replace);
+            var destination = Path.Combine(directory, digest + extension);
+            // An existing truncated copy may have a different size. Only
+            // replace a file we have confirmed needs repair.
+            if (replace is null && File.Exists(destination))
+            {
+                await using var existing = File.OpenRead(destination);
+                if (existing.Length == length && await HashAsync(existing) == digest)
+                {
+                    _verified[path] = _verified[destination] = digest;
+                    return destination;
+                }
+                replace = true;
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(temp, destination, overwrite: replace ?? false);
+            _verified[path] = digest;
             _verified[destination] = digest;
             return destination;
         }

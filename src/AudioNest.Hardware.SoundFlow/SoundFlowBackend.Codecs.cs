@@ -19,10 +19,14 @@ public sealed partial class SoundFlowBackend
             var expected = extension == "flac" ? FlacStreamInfo.ExpectedFrames(stream, preferredFormat.SampleRate) : 0;
             var io = new CodecFile(stream);
             var ffmpeg = extension is "aac" or "ogg" or "m4a" or "oga";
-            var decoder = ffmpeg
-                ? new FFmpegCodecFactory().CreateDecoder(io, extension == "oga" ? "ogg" : extension, Convert(preferredFormat))
-                    ?? throw new NotSupportedException("Unsupported audio format.")
-                : Engine.CreateDecoder(io, out _, Convert(preferredFormat));
+            // Serialize native factory setup, then read independent decoders
+            // concurrently. Each decoder owns its stream and codec state.
+            ISoundDecoder decoder;
+            lock (_codecGate)
+                decoder = ffmpeg
+                    ? new FFmpegCodecFactory().CreateDecoder(io, extension == "oga" ? "ogg" : extension, Convert(preferredFormat))
+                        ?? throw new NotSupportedException("Unsupported audio format.")
+                    : Engine.CreateDecoder(io, out _, Convert(preferredFormat));
             if (decoder.Channels is < 1 or > 2 || decoder.SampleRate <= 0)
             {
                 decoder.Dispose();

@@ -180,6 +180,11 @@ The job continues independently; **Esc** cancels the job. Choose a separate
 export filename: AudioNest protects project audio, including sources retained
 by undo/redo and the clipboard.
 
+Select multiple files in **Import audio** to place them end-to-end in picker
+order on the selected track, starting at the playhead. Undo removes the whole
+batch. If a file fails to load, the project stays unchanged. AudioNest can
+decode up to two files concurrently when importing or opening a project.
+
 Importing a byte-identical file again, even under a different name, creates
 a new full-length clip sharing the current project's original and decoded audio.
 Each clip has independent placement, trims, volume and effects.
@@ -196,7 +201,9 @@ This rebuilds effects and normalization from the current decoded media, resets
 live effect state and keeps your edits, history and cursor. Press **Esc** to
 cancel and keep the previous audio. It does not reread original files.
 
-AudioNest can prepare independent RNNoise clips and tracks in parallel.
+AudioNest can prepare independent normalization scans, RNNoise clips and
+tracks in parallel. For a single longer RNNoise render it can process the
+left and right channels concurrently.
 Export can also process built-in effects on separate tracks or overlapping
 clips in parallel. Each job uses up to four CPU threads, depending on the
 machine. Effect order and mix order stay fixed. Native VST calls remain

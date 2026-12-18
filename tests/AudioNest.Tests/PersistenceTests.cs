@@ -52,6 +52,10 @@ public sealed class PersistenceTests
         var error = await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadAsync(path));
         Assert.Contains(Path.GetFileName(copy), error.Message);
         await Assert.ThrowsAsync<InvalidDataException>(() => store.SaveAsync(reopened with { Name = "Edited" }, path));
+        var other = Path.Combine(directory.Path, "save-as.audionest");
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.SaveAsync(reopened, other));
+        Assert.False(File.Exists(other));
+        Assert.Empty(Directory.EnumerateFiles(other + ".media"));
         Assert.Equal(savedJson, File.ReadAllBytes(path));
         Assert.Equal(changed, File.ReadAllBytes(copy));
 
