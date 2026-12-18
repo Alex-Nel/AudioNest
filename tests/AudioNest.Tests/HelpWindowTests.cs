@@ -60,7 +60,8 @@ public sealed class HelpWindowTests
         var keys = table.Children.OfType<TextBlock>().Where(t => t.Classes.Contains("shortcutGesture")).ToArray();
         var separators = table.Children.OfType<TextBlock>().Where(t => t.Classes.Contains("shortcutSeparator")).ToArray();
         var actions = table.Children.OfType<TextBlock>().Where(t => t.Classes.Contains("shortcutAction")).ToArray();
-        Assert.Equal(26, keys.Length);
+        Assert.Equal(28, keys.Length);
+        Assert.Contains(keys, k => k.Text == "A"); Assert.Contains(keys, k => k.Text == "H");
         Assert.Equal(keys.Length, keys.Select(Grid.GetRow).Distinct().Count());
         Assert.Equal(keys.Length, separators.Length);
         Assert.Equal(keys.Length, actions.Length);

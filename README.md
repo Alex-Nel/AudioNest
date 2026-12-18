@@ -162,6 +162,12 @@ cancellable with Esc. Distribute the native library alongside the app
 `librnnoise.dylib` on macOS Intel and Apple Silicon). The matching library
 is bundled automatically on those targets. See [RNNoise build notes](third_party/RNNoise/README.md).
 
+Choose a timeline tool from **Tools** or the toolbar. **Selection (V)** moves
+and trims clips. **Track select forward (A)** selects clips starting at or after
+the clicked clip on that track. Drag to move them together. **Razor (C)** splits
+a clip. With **Hand (H)**, left-drag to pan across time and tracks. Right-drag
+right or up to zoom in, left or down to zoom out, anchored at the press point.
+
 **Loop** beside Snap (**Tools → Loop**) is on by default.
 Playback stops at the last clip and **Space** restarts from the beginning.
 Turn it off to keep playing through silence and pause or resume beyond the

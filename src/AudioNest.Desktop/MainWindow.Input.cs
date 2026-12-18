@@ -71,7 +71,9 @@ public partial class MainWindow
         else if (control && e.Key == Key.Y) _vm.Redo();
         else if (e.Key == Key.S && !control) _vm.Split();
         else if (e.Key == Key.V && !control) _vm.SetTool(TimelineTool.Selection);
+        else if (e.Key == Key.A && e.KeyModifiers == KeyModifiers.None) _vm.SetTool(TimelineTool.TrackSelectForward);
         else if (e.Key == Key.C && !control) _vm.SetTool(TimelineTool.Razor);
+        else if (e.Key == Key.H && e.KeyModifiers == KeyModifiers.None) _vm.SetTool(TimelineTool.Hand);
         else if (e.Key is Key.Delete or Key.Back) _vm.Delete();
         else if (e.Key == Key.Home) _vm.Seek(0);
         else if (e.Key == Key.End) _vm.SkipToEnd();

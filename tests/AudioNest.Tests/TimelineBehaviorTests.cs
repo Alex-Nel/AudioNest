@@ -30,6 +30,102 @@ public sealed class TimelineBehaviorTests
     private static void Close(Window window, MainViewModel vm) { vm.New(); window.Close(); Layout(); }
 
     [AvaloniaFact]
+    public async Task ForwardToolSelectsByTimeInOneTrackAndDragsEvenFromAnEdge()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend { DecodedFrames = 48000 };
+        using var vm = Create(backend, directory);
+        await vm.ImportAsync(TestProjects.WriteWave(directory.Path));
+        var track = vm.Project.Tracks[0];
+        var first = track.Clips[0];
+        var anchor = first with { Id = Guid.NewGuid(), Start = 48000 };
+        var later = first with { Id = Guid.NewGuid(), Start = 144000 };
+        var other = new AudioTrack { Clips = [later with { Id = Guid.NewGuid() }] };
+        vm.Edit("Arrange", p => p with { Tracks = [track with { Clips = [later, first, anchor] }, other] });
+        vm.Select(other.Id, other.Clips[0].Id);
+        var before = vm.Project;
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal };
+        window.Show(); Layout();
+        var canvas = window.FindControl<TimelineControl>("TimelineClips")!;
+        var button = window.FindControl<Avalonia.Controls.Primitives.ToggleButton>("TrackSelectForwardToolButton")!;
+        Click(window, button, new Point(20, 20));
+        Assert.True(vm.IsTrackSelectForwardTool);
+        var forwardCursor = canvas.Cursor;
+        Assert.NotNull(forwardCursor);
+        Assert.NotSame(Cursor.Default, forwardCursor);
+        Click(window, canvas, new Point(120, 60));
+        Assert.True(vm.SelectedClipIds.SetEquals([anchor.Id, later.Id]));
+        Assert.Equal(anchor.Id, vm.SelectedClipId);
+        Assert.Same(before, vm.Project);
+        var start = At(canvas, window, new Point(91, 60));
+        window.MouseDown(start, MouseButton.Left);
+        window.MouseMove(start + new Vector(45, 0));
+        window.MouseUp(start + new Vector(45, 0), MouseButton.Left);
+        Layout();
+        Assert.Equal(72000, vm.SelectedClip!.Start);
+        Assert.Equal(48000, vm.SelectedClip.Length);
+        Assert.Equal(168000, vm.Project.Tracks[0].Clips.Single(c => c.Id == later.Id).Start);
+        Assert.Equal(other, vm.Project.Tracks[1]);
+        vm.Undo();
+        Assert.Same(before, vm.Project);
+        Click(window, canvas, new Point(300, 60));
+        Assert.Equal(later.Id, Assert.Single(vm.SelectedClipIds));
+        Assert.Same(forwardCursor, canvas.Cursor);
+        vm.SetTool(TimelineTool.Razor);
+        Assert.NotSame(forwardCursor, canvas.Cursor);
+        vm.SetTool(TimelineTool.Selection);
+        Assert.Same(Cursor.Default, canvas.Cursor);
+        Close(window, vm);
+    }
+
+    [AvaloniaFact]
+    public async Task HandPansBothAxesAndZoomsAroundThePressWithoutEditing()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend { DecodedFrames = 48000 * 20 };
+        using var vm = Create(backend, directory);
+        await vm.ImportAsync(TestProjects.WriteWave(directory.Path));
+        for (var i = 0; i < 9; i++) vm.AddTrack();
+        var project = vm.Project;
+        var track = project.Tracks[0];
+        vm.Select(track.Id, track.Clips[0].Id);
+        vm.Seek(100);
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal };
+        window.Show(); Layout();
+        var canvas = window.FindControl<TimelineControl>("TimelineClips")!;
+        var scroll = window.FindControl<ScrollViewer>("TimelineScroll")!;
+        var vertical = window.FindControl<ScrollViewer>("TracksVerticalScroll")!;
+        var ruler = window.FindControl<ScrollViewer>("RulerScroll")!;
+        window.KeyPressQwerty(PhysicalKey.H, RawInputModifiers.None);
+        Assert.True(vm.IsHandTool);
+        var start = At(canvas, window, new Point(220, 80));
+        window.MouseDown(start, MouseButton.Left);
+        window.MouseMove(start - new Vector(80, 40));
+        window.MouseUp(start - new Vector(80, 40), MouseButton.Left);
+        Layout();
+        Assert.Equal(80, scroll.Offset.X, 1);
+        Assert.Equal(40, vertical.Offset.Y, 1);
+        Assert.Equal(scroll.Offset.X, ruler.Offset.X);
+        var scale = vm.PixelsPerSecond;
+        window.MouseDown(start, MouseButton.Right);
+        window.MouseMove(start + new Vector(120, 0)); Layout();
+        Assert.Equal(scale * 2, vm.PixelsPerSecond, 2);
+        Assert.Equal(380, scroll.Offset.X, 1);
+        window.MouseMove(start); Layout();
+        window.MouseUp(start, MouseButton.Right); Layout();
+        Assert.Equal(scale, vm.PixelsPerSecond, 2);
+        Assert.Equal(80, scroll.Offset.X, 1);
+        Assert.Equal(40, vertical.Offset.Y, 1);
+        Assert.False(canvas.ContextMenu?.IsOpen == true);
+        Assert.Same(project, vm.Project);
+        Assert.Equal(track.Clips[0].Id, vm.SelectedClipId);
+        Assert.Equal(100, vm.Position);
+        window.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+        Assert.True(vm.IsTrackSelectForwardTool);
+        Close(window, vm);
+    }
+
+    [AvaloniaFact]
     public async Task EdgeDragTrimsAndReexpandsWithOneUndoAndRazorSplitsAtMouseNotCursor()
     {
         using var directory = new TempDirectory();
@@ -222,11 +318,17 @@ public sealed class TimelineBehaviorTests
             section => Assert.Contains(section.Items, i => i is Separator));
         var file = menu.Items.OfType<MenuItem>().First();
         Assert.Contains(file.Items.OfType<MenuItem>(), i => (string)i.Header! == "Import audio…");
-        foreach (var name in new[] { "ZoomInButton", "ZoomOutButton", "FitButton", "ImportButton" })
+        var previousRight = At(window.FindControl<Button>("RecordButton")!, window, new Point(42, 0)).X;
+        foreach (var name in new[] { "SelectionToolButton", "TrackSelectForwardToolButton", "RazorToolButton",
+                     "HandToolButton", "ZoomOutButton", "ZoomInButton", "FitButton", "ImportButton", "SnapButton", "LoopButton" })
         {
             var button = window.FindControl<Button>(name)!;
             Assert.Equal(42, button.Bounds.Width);
             Assert.Equal(42, button.Bounds.Height);
+            var left = At(button, window, default).X;
+            var startsGroup = name is "SelectionToolButton" or "ZoomOutButton" or "ImportButton" or "SnapButton";
+            Assert.Equal(startsGroup ? 21 : 4, left - previousRight);
+            previousRight = left + button.Bounds.Width;
         }
         var back = window.FindControl<Button>("SkipBackButton")!;
         var forward = window.FindControl<Button>("SkipForwardButton")!;
@@ -236,10 +338,10 @@ public sealed class TimelineBehaviorTests
         var old = meters.Bounds.Width;
         var point = At(splitter, window, new Point(2, splitter.Bounds.Height / 2));
         window.MouseDown(point, MouseButton.Left);
-        window.MouseMove(point + new Vector(-60, 0));
-        window.MouseUp(point + new Vector(-60, 0), MouseButton.Left);
+        window.MouseMove(point + new Vector(-220, 0));
+        window.MouseUp(point + new Vector(-220, 0), MouseButton.Left);
         Layout();
-        Assert.InRange(meters.Bounds.Width - old, 58, 62);
+        Assert.InRange(meters.Bounds.Width - old, 178, 182);
         window.Close(); Layout();
     }
 }

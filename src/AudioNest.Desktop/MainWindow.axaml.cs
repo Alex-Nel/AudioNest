@@ -107,6 +107,10 @@ public partial class MainWindow : Window
 
         // Ruler and waveform share horizontal time; tracks and headers share vertical scrolling.
         TimelineArea.AddHandler(PointerWheelChangedEvent, OnTimelineWheel, RoutingStrategies.Tunnel);
+        TimelineScroll.AddHandler(PointerPressedEvent, StartHandDrag, RoutingStrategies.Tunnel);
+        TimelineScroll.AddHandler(PointerMovedEvent, MoveHandDrag, RoutingStrategies.Tunnel);
+        TimelineScroll.AddHandler(PointerReleasedEvent, EndHandDrag, RoutingStrategies.Tunnel);
+        TimelineScroll.PointerCaptureLost += (_, _) => _handDrag = null;
         TimelineScroll.ScrollChanged += (_, _) => SynchronizeTimeline();
 
         RulerScroll.ScrollChanged += (_, _) =>
