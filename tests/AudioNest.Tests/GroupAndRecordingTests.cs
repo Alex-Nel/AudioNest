@@ -214,7 +214,9 @@ public sealed class GroupAndRecordingTests
         using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(directoryPath, "recording-live.png"), PngOptions.Default);
         await vm.StopAsync();
         Assert.Null(vm.LiveRecording);
-        Assert.Equal(48000, vm.Project.Tracks[0].Clips.Single().Length);
+        var clip = Assert.Single(vm.Project.Tracks[0].Clips);
+        Assert.Equal(48000, clip.Length);
+        Assert.Matches(@"^Take-[0-9]{8}-[0-9]{6}$", clip.Name);
         vm.Undo();
         Assert.Empty(vm.Project.Tracks[0].Clips);
         Close(window, vm);

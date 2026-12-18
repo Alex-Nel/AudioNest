@@ -201,7 +201,7 @@ public sealed partial class MainViewModel
             _progress = new("Importing recorded audio");
             try
             {
-                await _audioSession.ImportAsync(take.Path, take.TrackId, take.Start, Path.GetFileNameWithoutExtension(take.Path),
+                await _audioSession.ImportAsync(take.Path, take.TrackId, take.Start, take.ClipName,
                     token, _progress);
             }
             catch (Exception error) { throw new IOException($"{error.Message} Original take: {take.Path}", error); }
