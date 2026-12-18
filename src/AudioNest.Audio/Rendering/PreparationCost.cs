@@ -82,7 +82,7 @@ internal static class PreparationCost
                     old.Mono != (track.Layout == TrackChannelLayout.Mono) ||
                     !old.Prefix.AsSpan().SequenceEqual(chain.AsSpan(0, slot))) return false;
                 if (clip is not null) return Matches(old.Clips[0], clip, old.Mono);
-                if (old.Volume != track.Volume || old.Duration != frames) return false;
+                if (old.Volume != track.Volume || !old.Covers(frames)) return false;
                 var index = 0;
                 foreach (var input in track.Clips)
                 {

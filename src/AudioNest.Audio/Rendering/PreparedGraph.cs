@@ -27,12 +27,16 @@ internal sealed record PreparedGraph(PreparedTrack[] Tracks, ClipSchedule Reserv
 }
 
 internal sealed record NormalizationResult(PreparedClip[] Clips, bool Mono, float Volume,
-    EffectSpec[] Prefix, double Peak, long Duration)
+    EffectSpec[] Prefix, double Peak, long Duration, long? CompleteEnd)
 {
+    // A truncated tail is specific to that project end. Once all tails fit,
+    // changing the amount of trailing silence cannot change the peak.
+    public bool Covers(long duration) => Duration == duration || duration >= CompleteEnd;
+
     public bool Matches(PreparedClip[] clips, bool mono, float volume, EffectSpec[] prefix, bool track, long duration)
     {
         if (Mono != mono || Volume != volume || Clips.Length != clips.Length ||
-            (track && Duration != duration) || !Prefix.AsSpan().SequenceEqual(prefix)) return false;
+            (track && !Covers(duration)) || !Prefix.AsSpan().SequenceEqual(prefix)) return false;
         for (var i = 0; i < clips.Length; i++)
         {
             var a = Clips[i];
