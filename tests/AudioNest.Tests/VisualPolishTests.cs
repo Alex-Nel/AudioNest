@@ -63,6 +63,53 @@ public sealed class VisualPolishTests
     }
 
     [AvaloniaFact]
+    public void InspectorHeaderMovesTheResizablePanelAcrossTheTimelineWithoutEditing()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var vm = Create(backend, directory);
+        var before = vm.Project;
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal, Width = 1280 };
+        window.Show(); Layout();
+        var inspector = window.GetVisualDescendants().OfType<ClipInspectorView>().Single();
+        var header = inspector.FindControl<Border>("InspectorHeader")!;
+        var timeline = window.FindControl<Grid>("TimelineArea")!;
+        var splitter = window.FindControl<GridSplitter>("InspectorSplitter")!;
+        double X(Control control) => control.TranslatePoint(default, window)!.Value.X;
+
+        void Move(string direction)
+        {
+            var point = header.TranslatePoint(new Point(10, 15), window)!.Value;
+            window.MouseDown(point, MouseButton.Right); window.MouseUp(point, MouseButton.Right); Layout();
+            Assert.True(header.ContextMenu!.IsOpen);
+            var item = header.ContextMenu.Items.OfType<MenuItem>().Single();
+            Assert.Contains(direction, item.Header!.ToString());
+            header.ContextMenu.Close();
+            item.Command!.Execute(null); Layout();
+        }
+
+        Move("left");
+        Assert.Equal(0, X(inspector));
+        Assert.Equal(inspector.Bounds.Width + 5, X(timeline));
+        var press = splitter.TranslatePoint(new Point(2, 100), window)!.Value;
+        window.MouseDown(press, MouseButton.Left);
+        window.MouseMove(press + new Vector(40, 0));
+        window.MouseUp(press + new Vector(40, 0), MouseButton.Left); Layout();
+        Assert.Equal(350, inspector.Bounds.Width);
+        window.Width = 900; Layout();
+        Assert.Equal(900, timeline.Bounds.Width);
+        window.Width = 1280; Layout();
+        Assert.Equal(0, X(inspector));
+        Move("right");
+        Assert.Equal(0, X(timeline));
+        Assert.Equal(350, inspector.Bounds.Width);
+        Assert.Equal(timeline.Bounds.Width + 5, X(inspector));
+        Assert.Same(before, vm.Project);
+        Assert.False(vm.IsDirty);
+        window.Close(); Layout();
+    }
+
+    [AvaloniaFact]
     public async Task CompactInspectorKeepsEdgeToEdgeDividersAndRightAlignedHeaderButtonsAtEveryWidth()
     {
         using var directory = new TempDirectory();

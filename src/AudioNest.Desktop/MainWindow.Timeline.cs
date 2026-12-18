@@ -13,13 +13,17 @@ public partial class MainWindow
         var showInspector = Bounds.Width >= 1100;
         Inspector.IsVisible = showInspector;
         InspectorSplitter.IsVisible = showInspector;
-        var column = EditorBody.ColumnDefinitions[2];
+        var column = EditorBody.ColumnDefinitions[Grid.GetColumn(Inspector)];
         column.MinWidth = showInspector ? 200 : 0;
         var minimumTimeline = TimelineMetrics.MinimumHeaderWidth + TimelineMetrics.MinimumViewportWidth;
         column.MaxWidth = showInspector ? Math.Min(TimelineMetrics.MaximumInspectorWidth, Math.Max(200, Bounds.Width - minimumTimeline - 5)) : 0;
         column.Width = new GridLength(showInspector ? Math.Clamp(_inspectorWidth, column.MinWidth, column.MaxWidth) : 0);
         EditorBody.ColumnDefinitions[1].Width = new GridLength(showInspector ? 5 : 0);
-        EditorBody.ColumnDefinitions[0].MinWidth = minimumTimeline;
+        // Clear the inspector's fixed-width constraints when the columns trade places.
+        var timeline = EditorBody.ColumnDefinitions[Grid.GetColumn(TimelineArea)];
+        timeline.MaxWidth = double.PositiveInfinity;
+        timeline.MinWidth = minimumTimeline;
+        timeline.Width = GridLength.Star;
         var meters = ToolbarGrid.ColumnDefinitions[4];
         meters.MinWidth = 140;
         meters.MaxWidth = Math.Max(140, Math.Min(360, Bounds.Width - 500));
