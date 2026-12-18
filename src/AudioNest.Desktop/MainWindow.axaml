@@ -33,30 +33,48 @@
         </StackPanel>
         <Border Grid.Column="1" Width="1" Height="34" Margin="10,0" Background="{DynamicResource EditorBorder}" />
         <WrapPanel x:Name="EditingTools" Grid.Column="2" VerticalAlignment="Center" Margin="0,0,6,0">
-          <Button x:Name="ImportButton" Classes="editorControl" Click="ImportClick" IsEnabled="{Binding CanEdit}"
-                  ToolTip.Tip="Import audio (Ctrl/Cmd+I)" a:AutomationProperties.Name="Import audio">
-            <PathIcon Data="{StaticResource IconImport}" />
-          </Button>
-          <ToggleButton x:Name="SelectionToolButton" Classes="editorControl" Margin="10,2,4,2" IsChecked="{Binding IsSelectionTool, Mode=OneWay}" Command="{Binding SelectionTool}"
+          <ToggleButton x:Name="SelectionToolButton" Classes="editorControl" IsChecked="{Binding IsSelectionTool, Mode=OneWay}" Command="{Binding SelectionTool}"
                         ToolTip.Tip="Selection tool (V): move clips and trim edges" a:AutomationProperties.Name="Selection tool">
             <PathIcon Data="{StaticResource IconSelection}" />
+          </ToggleButton>
+          <ToggleButton x:Name="TrackSelectForwardToolButton" Classes="editorControl" IsChecked="{Binding IsTrackSelectForwardTool, Mode=OneWay}" Command="{Binding TrackSelectForwardTool}"
+                        ToolTip.Tip="Track select forward (A): select this clip and later clips on the same track" a:AutomationProperties.Name="Track select forward tool">
+            <PathIcon Data="{StaticResource IconTrackSelectForward}" />
           </ToggleButton>
           <ToggleButton x:Name="RazorToolButton" Classes="editorControl" IsChecked="{Binding IsRazorTool, Mode=OneWay}" Command="{Binding RazorTool}"
                         ToolTip.Tip="Razor tool (C): split at the clicked frame" a:AutomationProperties.Name="Razor tool">
             <PathIcon Data="{StaticResource IconRazor}" />
           </ToggleButton>
-          <ToggleButton x:Name="SnapButton" Classes="editorControl toolbarText" Margin="10,2,4,2" Content="Snap" IsChecked="{Binding IsSnappingEnabled}"
-                        ToolTip.Tip="Snap moving/resized clip edges across tracks · left Shift inverts · Alt bypasses" />
-          <ToggleButton x:Name="LoopButton" Classes="editorControl toolbarText" Content="Loop"
-                        IsChecked="{Binding StopAtProjectEnd}" a:AutomationProperties.Name="Loop"
-                        ToolTip.Tip="Loop: Stop at the last clip. Press Space to restart from the beginning. Turn off to keep playing through silence." />
-          <Button x:Name="ZoomOutButton" Classes="editorControl" Margin="10,2,4,2" Click="ZoomOutClick" ToolTip.Tip="Zoom out around playhead" a:AutomationProperties.Name="Zoom out">
-            <PathIcon Data="{StaticResource IconZoomOut}" />
-          </Button>
-          <Button x:Name="ZoomInButton" Classes="editorControl" Click="ZoomInClick" ToolTip.Tip="Zoom in around playhead" a:AutomationProperties.Name="Zoom in">
-            <PathIcon Data="{StaticResource IconZoomIn}" />
-          </Button>
-          <Button x:Name="FitButton" Classes="editorControl toolbarText" Content="Fit" Click="FitClick" ToolTip.Tip="Fit project to available width" />
+          <ToggleButton x:Name="HandToolButton" Classes="editorControl" IsChecked="{Binding IsHandTool, Mode=OneWay}" Command="{Binding HandTool}"
+                        ToolTip.Tip="Hand tool (H): left-drag to pan · right-drag right or up to zoom in, left or down to zoom out" a:AutomationProperties.Name="Hand tool">
+            <PathIcon Data="{StaticResource IconHand}" />
+          </ToggleButton>
+          <!-- Keep each divider with its group when the toolbar wraps. -->
+          <StackPanel Orientation="Horizontal">
+            <Border Width="1" Height="34" Margin="6,0,10,0" Background="{DynamicResource EditorBorder}" />
+            <Button x:Name="ZoomOutButton" Classes="editorControl" Click="ZoomOutClick" ToolTip.Tip="Zoom out around playhead" a:AutomationProperties.Name="Zoom out">
+              <PathIcon Data="{StaticResource IconZoomOut}" />
+            </Button>
+            <Button x:Name="ZoomInButton" Classes="editorControl" Click="ZoomInClick" ToolTip.Tip="Zoom in around playhead" a:AutomationProperties.Name="Zoom in">
+              <PathIcon Data="{StaticResource IconZoomIn}" />
+            </Button>
+            <Button x:Name="FitButton" Classes="editorControl toolbarText" Content="Fit" Click="FitClick" ToolTip.Tip="Fit project to available width" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal">
+            <Border Width="1" Height="34" Margin="6,0,10,0" Background="{DynamicResource EditorBorder}" />
+            <Button x:Name="ImportButton" Classes="editorControl" Click="ImportClick" IsEnabled="{Binding CanEdit}"
+                    ToolTip.Tip="Import audio (Ctrl/Cmd+I)" a:AutomationProperties.Name="Import audio">
+              <PathIcon Data="{StaticResource IconImport}" />
+            </Button>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal">
+            <Border Width="1" Height="34" Margin="6,0,10,0" Background="{DynamicResource EditorBorder}" />
+            <ToggleButton x:Name="SnapButton" Classes="editorControl toolbarText" Content="Snap" IsChecked="{Binding IsSnappingEnabled}"
+                          ToolTip.Tip="Snap moving/resized clip edges across tracks · left Shift inverts · Alt bypasses" />
+            <ToggleButton x:Name="LoopButton" Classes="editorControl toolbarText" Content="Loop"
+                          IsChecked="{Binding StopAtProjectEnd}" a:AutomationProperties.Name="Loop"
+                          ToolTip.Tip="Loop: Stop at the last clip. Press Space to restart from the beginning. Turn off to keep playing through silence." />
+          </StackPanel>
         </WrapPanel>
         <GridSplitter x:Name="MeterSplitter" Grid.Column="3" Width="5" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                       ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource EditorBorder}"

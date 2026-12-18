@@ -54,7 +54,9 @@ public sealed class KeyboardShortcutsWindow : Window
         Shortcut("Home", "Go to the start");
         Shortcut("End", "Go to the end");
         Shortcut("V", "Selection tool");
+        Shortcut("A", "Track select forward: select a clip and later clips on its track");
         Shortcut("C", "Razor tool");
+        Shortcut("H", "Hand tool: left-drag to pan, right-drag to zoom");
         Shortcut("S", "Split the selected clip at the playhead");
         Shortcut("Delete", "Delete the selected clips");
         Shortcut("Backspace", "Delete the selected clips");

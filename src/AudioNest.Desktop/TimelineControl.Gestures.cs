@@ -3,6 +3,8 @@ using AudioNest.Domain;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
 
 namespace AudioNest.Desktop;
 
@@ -68,7 +70,7 @@ public sealed partial class TimelineControl
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (_vm is null || !_vm.CanEdit || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (_vm is null || _vm.IsHandTool || !_vm.CanEdit || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         Focus();
 
         _press = _pointer = e.GetPosition(this);
@@ -83,7 +85,7 @@ public sealed partial class TimelineControl
             var clip = HitClip(_press);
             if (clip is not null)
             {
-                _gesture = GestureAt(clip, _press.X);
+                _gesture = _vm.IsTrackSelectForwardTool ? Gesture.Move : GestureAt(clip, _press.X);
                 // A Shift-click still toggles selection, but a Shift-drag must
                 // retain the selected anchor/group so snapping can be inverted.
                 _toggleSelectionOnClick = _vm.IsSelectionTool && _vm.IsLeftShiftDown &&
@@ -91,6 +93,7 @@ public sealed partial class TimelineControl
             }
 
             if (clip is null) _vm.ClearSelection(track.Id);
+            else if (_vm.IsTrackSelectForwardTool) _vm.SelectForward(track, clip);
             else _vm.Select(track.Id, clip.Id, _vm.IsSelectionTool && _vm.IsLeftShiftDown && !_toggleSelectionOnClick, preserveGroup: _vm.IsClipSelected(clip.Id), focusTrack: false);
 
             if (_vm.IsRazorTool)
@@ -138,15 +141,8 @@ public sealed partial class TimelineControl
         {
             var point = e.GetPosition(this);
             _hover = point;
-            if (_vm?.IsRazorTool == true)
-            {
-                Cursor = RazorCursor;
-                UpdateRazorGuide();
-                return;
-            }
-            var clip = HitClip(point);
-            Cursor = new Cursor(clip is { Locked: false } && GestureAt(clip, point.X) != Gesture.Move
-                ? StandardCursorType.SizeWestEast : StandardCursorType.Arrow);
+            UpdateToolCursor();
+            UpdateRazorGuide();
             return;
         }
 
@@ -160,6 +156,37 @@ public sealed partial class TimelineControl
     }
 
     private static readonly Cursor RazorCursor = new(StandardCursorType.Cross);
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor TrimCursor = new(StandardCursorType.SizeWestEast);
+    private static Cursor? _forwardCursor;
+
+    private Cursor CreateForwardCursor()
+    {
+        if (this.FindResource("IconTrackSelectForward") is not Geometry icon) return RazorCursor;
+
+        // Outline the toolbar glyph for contrast over waveforms. The leading
+        // bar marks the exact timeline position used for hit testing.
+        using var bitmap = new RenderTargetBitmap(new PixelSize(24, 24));
+        using (var drawing = bitmap.CreateDrawingContext())
+        {
+            drawing.DrawGeometry(null, new Pen(Brushes.White, 2, lineJoin: PenLineJoin.Round), icon);
+            drawing.DrawGeometry(Brushes.Black, null, icon);
+        }
+        return new Cursor(bitmap, new PixelPoint(3, 12));
+    }
+
+    private void UpdateToolCursor()
+    {
+        Cursor = _vm?.Tool switch
+        {
+            TimelineTool.Hand => HandCursor,
+            TimelineTool.TrackSelectForward => _forwardCursor ??= CreateForwardCursor(),
+            TimelineTool.Razor => RazorCursor,
+            TimelineTool.Selection when _hover is { } point && HitClip(point) is { Locked: false } clip &&
+                GestureAt(clip, point.X) != Gesture.Move => TrimCursor,
+            _ => Cursor.Default
+        };
+    }
 
     /// <summary>Commit one trim or group move, or toggle a Shift-click selection.</summary>
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -204,7 +231,7 @@ public sealed partial class TimelineControl
         ContextMenu = null;
         e.Handled = true;
 
-        if (_vm is null || !_vm.CanEdit || !e.TryGetPosition(this, out var point) || point.Y < 0) return;
+        if (_vm is null || _vm.IsHandTool || !_vm.CanEdit || !e.TryGetPosition(this, out var point) || point.Y < 0) return;
         var row = _vm.TrackIndexAt(point.Y);
         if (row < 0)
         {

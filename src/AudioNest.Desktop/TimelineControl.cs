@@ -75,6 +75,7 @@ public sealed partial class TimelineControl : Decorator
 
     private void Refresh()
     {
+        if (_dragClip is null) UpdateToolCursor();
         UpdateRazorGuide();
         InvalidateVisual();
     }

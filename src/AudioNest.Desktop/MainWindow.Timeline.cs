@@ -7,6 +7,55 @@ namespace AudioNest.Desktop;
 // Layout/scrolling converts between screen pixels and the frame-based view model.
 public partial class MainWindow
 {
+    private sealed record HandDrag(IPointer Pointer, MouseButton Button, Point Origin, Vector Offset,
+        double Scale, double AnchorX, double Frame);
+    private HandDrag? _handDrag;
+
+    // Capture the viewport rather than a clip so panning never initiates a clip
+    // edit. Measure motion in stationary coordinates even as both axes scroll.
+    private void StartHandDrag(object? sender, PointerPressedEventArgs e)
+    {
+        if (!_vm.IsHandTool || _handDrag is not null) return;
+        var buttons = e.GetCurrentPoint(TimelineScroll).Properties;
+        if (!buttons.IsLeftButtonPressed && !buttons.IsRightButtonPressed) return;
+        TimelineClips.Focus();
+        var button = buttons.IsRightButtonPressed ? MouseButton.Right : MouseButton.Left;
+        var offset = new Vector(TimelineScroll.Offset.X, TracksVerticalScroll.Offset.Y);
+        var x = e.GetPosition(TimelineScroll).X;
+        var frame = (offset.X + x) / _vm.PixelsPerSecond * _vm.Project.SampleRate;
+        e.Pointer.Capture(TimelineScroll);
+        _handDrag = new(e.Pointer, button, e.GetPosition(TimelineArea), offset, _vm.PixelsPerSecond, x, frame);
+        e.Handled = true;
+    }
+
+    private void MoveHandDrag(object? sender, PointerEventArgs e)
+    {
+        if (_handDrag is not { } drag || drag.Pointer != e.Pointer) return;
+        e.Handled = true;
+        var delta = e.GetPosition(TimelineArea) - drag.Origin;
+        if (drag.Button == MouseButton.Left)
+        {
+            TimelineScroll.Offset = new Vector(drag.Offset.X - delta.X, 0);
+            TracksVerticalScroll.Offset = new Vector(0, drag.Offset.Y - delta.Y);
+            SynchronizeTimeline();
+        }
+        else
+        {
+            // Continuous zoom, doubling every 120 pixels. Always derive the
+            // requested scale from the press so reversing the drag is exact.
+            var scale = drag.Scale * Math.Pow(2, (delta.X - delta.Y) / 120);
+            ZoomAroundFrame(scale / _vm.PixelsPerSecond, drag.Frame, drag.AnchorX);
+        }
+    }
+
+    private void EndHandDrag(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_handDrag is not { } drag || drag.Pointer != e.Pointer || drag.Button != e.InitialPressMouseButton) return;
+        _handDrag = null;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
     /// <summary>Keep inspector, meters, and timeline within usable window widths.</summary>
     private void UpdateResponsiveLayout()
     {
@@ -26,7 +75,7 @@ public partial class MainWindow
         timeline.Width = GridLength.Star;
         var meters = ToolbarGrid.ColumnDefinitions[4];
         meters.MinWidth = 140;
-        meters.MaxWidth = Math.Max(140, Math.Min(360, Bounds.Width - 500));
+        meters.MaxWidth = Math.Max(140, Math.Min(480, Bounds.Width - 500));
         meters.Width = new GridLength(Math.Clamp(_meterWidth, meters.MinWidth, meters.MaxWidth));
         ToolbarGrid.ColumnDefinitions[2].MinWidth = 80;
     }

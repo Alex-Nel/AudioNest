@@ -71,6 +71,16 @@ public sealed partial class MainViewModel
         Notify();
     }
 
+    // Clip storage order determines painting order, not timeline order.
+    internal void SelectForward(AudioTrack track, AudioClip anchor)
+    {
+        if (!CanEdit) return;
+        _selected.Clear();
+        foreach (var clip in track.Clips)
+            if (clip.Start >= anchor.Start) _selected.Add(clip.Id);
+        Select(track.Id, anchor.Id, preserveGroup: true);
+    }
+
     /// <summary>Clear clip focus while remembering an import or paste destination.</summary>
     public void ClearSelection(Guid? destination = null) => Select(destination ?? SelectedTrackId, null, focusTrack: false);
 
@@ -139,7 +149,7 @@ public sealed partial class MainViewModel
             });
     }
 
-    /// <summary>Switch between selection and razor interactions.</summary>
+    /// <summary>Change the active timeline tool without editing the project.</summary>
     public void SetTool(TimelineTool tool)
     {
         if (CanEdit)

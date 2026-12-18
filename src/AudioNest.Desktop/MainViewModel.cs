@@ -75,6 +75,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Inspector = new ClipInspectorViewModel(this);
         SelectionTool = new UiCommand(() => SetTool(TimelineTool.Selection), () => CanEdit);
         RazorTool = new UiCommand(() => SetTool(TimelineTool.Razor), () => CanEdit);
+        TrackSelectForwardTool = new UiCommand(() => SetTool(TimelineTool.TrackSelectForward), () => CanEdit);
+        HandTool = new UiCommand(() => SetTool(TimelineTool.Hand), () => CanEdit);
 
         _audioSession.Changed += OnProjectChanged;
         _session.Open(ProjectEdits.AddTrack(new AudioProject()));
@@ -97,12 +99,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public ClipInspectorViewModel Inspector { get; }
     public UiCommand SelectionTool { get; }
     public UiCommand RazorTool { get; }
+    public UiCommand TrackSelectForwardTool { get; }
+    public UiCommand HandTool { get; }
 
     // Focus is not the same as the remembered import/paste destination.
     public ImmutableArray<EffectSpec> FocusedEffects => IsTrackFocused ? SelectedTrack!.Effects : SelectedClip?.Effects ?? [];
     public TimelineTool Tool => _tool;
     public bool IsSelectionTool => Tool == TimelineTool.Selection;
     public bool IsRazorTool => Tool == TimelineTool.Razor;
+    public bool IsTrackSelectForwardTool => Tool == TimelineTool.TrackSelectForward;
+    public bool IsHandTool => Tool == TimelineTool.Hand;
     public bool CanPaste => CanEdit && _clipboard is not null && _clipboard.SampleRate == Project.SampleRate;
     public AudioProject Project => _session.Project;
     internal AudioProject DisplayProject => _pendingProject ?? Project;
@@ -246,6 +252,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         Inspector.Refresh();
         SelectionTool.Refresh();
         RazorTool.Refresh();
+        TrackSelectForwardTool.Refresh();
+        HandTool.Refresh();
     }
 
     // Session changes arrive after validation. Reconcile selection before refreshing bound editors.

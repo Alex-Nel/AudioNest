@@ -139,7 +139,9 @@ public partial class MainWindow
             () => Editable() && _vm.Project.Duration > 0);
         Separate(tools);
         Item(tools, "Selection tool", () => _vm.SetTool(TimelineTool.Selection), Editable, "V", () => _vm.IsSelectionTool);
+        Item(tools, "Track select forward tool", () => _vm.SetTool(TimelineTool.TrackSelectForward), Editable, "A", () => _vm.IsTrackSelectForwardTool);
         Item(tools, "Razor tool", () => _vm.SetTool(TimelineTool.Razor), Editable, "C", () => _vm.IsRazorTool);
+        Item(tools, "Hand tool", () => _vm.SetTool(TimelineTool.Hand), Editable, "H", () => _vm.IsHandTool);
         Separate(tools);
         Item(tools, "Snap clips", () => _vm.IsSnappingEnabled = !_vm.IsSnappingEnabled, check: () => _vm.IsSnappingEnabled);
         Item(tools, "Loop", () => _vm.StopAtProjectEnd = !_vm.StopAtProjectEnd, check: () => _vm.StopAtProjectEnd);
