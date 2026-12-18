@@ -6,7 +6,11 @@ using AudioNest.Hardware;
 using AudioNest.Hardware.SoundFlow;
 using AudioNest.Persistence;
 using AudioNest.Plugins;
+using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using Xunit;
 
 namespace AudioNest.Tests;
@@ -53,6 +57,48 @@ public sealed class StreamingTests
             Reading.Dispose();
             Continue.Dispose();
         }
+    }
+
+    private sealed class VisiblePeaks : IWaveform
+    {
+        public readonly List<(long From, long To)> Requests = [];
+        public WavePeak Peak(long from, long to, bool mono = false)
+        {
+            Requests.Add((from, to));
+            return new(-.25f, .25f);
+        }
+    }
+
+    [AvaloniaFact]
+    public void MaximumZoomRequestsOnlyVisibleFramesAtTheEndOfALongSource()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var source = new ControlledSource(13L * 3600 * 48000, .25f);
+        var peaks = new VisiblePeaks();
+        var session = new ProjectSession();
+        var library = new AudioLibrary(backend);
+        using var vm = new MainViewModel(session, library, new AudioTransport(backend), backend,
+            new JsonProjectStore(), directory.Path);
+        library.Add(TestProjects.AssetId, new AudioBuffer(source, peaks));
+        session.Open(TestProjects.Create(source.FrameCount));
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal };
+        window.Show();
+        vm.Zoom(1000);
+        window.UpdateLayout();
+        var scroll = window.FindControl<ScrollViewer>("TimelineScroll")!;
+        var first = source.FrameCount - 400;
+        scroll.Offset = new Vector(first, 0);
+        Dispatcher.UIThread.RunJobs();
+        peaks.Requests.Clear();
+        var canvas = window.FindControl<TimelineControl>("TimelineClips")!;
+        using var bitmap = new RenderTargetBitmap(new PixelSize(1024, 180));
+        using (var context = bitmap.CreateDrawingContext()) canvas.Render(context);
+        window.Close();
+        Assert.Equal(400, peaks.Requests.Count);
+        Assert.Equal((first, first + 1), peaks.Requests[0]);
+        Assert.Equal((source.FrameCount - 1, source.FrameCount), peaks.Requests[^1]);
+        Assert.False(source.Reading.IsSet);
     }
 
     [Fact]

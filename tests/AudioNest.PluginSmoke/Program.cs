@@ -157,7 +157,7 @@ public sealed class SmokeApplication : Avalonia.Application
                     var shortcuts = new KeyboardShortcutsWindow();
                     shortcuts.Show(shell);
                     await Task.Delay(150);
-                    if (shortcuts.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Classes.Contains("shortcutSeparator") && t.Text == "-") != 26)
+                    if (shortcuts.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Classes.Contains("shortcutSeparator") && t.Text == "-") != 28)
                         throw new InvalidOperationException("Native shortcuts columns did not render.");
                     shortcuts.Close();
                     var about = new AboutWindow();

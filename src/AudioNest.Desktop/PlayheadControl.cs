@@ -34,7 +34,8 @@ public sealed class PlayheadControl : Control
     {
         base.Render(context);
         if (_vm is null) return;
-        var x = (double)_vm.Position / _vm.Project.SampleRate * _vm.PixelsPerSecond;
+        var x = _vm.Position * (_vm.PixelsPerSecond / _vm.Project.SampleRate) - _vm.TimelineOffset;
+        if (x < -3 || x > Bounds.Width + 3) return;
         var brush = TimelinePalette.For(_vm).Accent;
         var width = IsRulerMarker ? 6 : 1.5;
         context.FillRectangle(brush, new Rect(x - width / 2, 0, width, Bounds.Height));

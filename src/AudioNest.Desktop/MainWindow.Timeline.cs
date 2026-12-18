@@ -23,7 +23,7 @@ public partial class MainWindow
         var offset = new Vector(TimelineScroll.Offset.X, TracksVerticalScroll.Offset.Y);
         var x = e.GetPosition(TimelineScroll).X;
         var frame = (offset.X + x) / _vm.PixelsPerSecond * _vm.Project.SampleRate;
-        e.Pointer.Capture(TimelineScroll);
+        e.Pointer.Capture(ClipViewport);
         _handDrag = new(e.Pointer, button, e.GetPosition(TimelineArea), offset, _vm.PixelsPerSecond, x, frame);
         e.Handled = true;
     }
@@ -160,8 +160,7 @@ public partial class MainWindow
         {
             var width = TimelineScroll.Viewport.Width;
             _vm.SetTimelineViewportWidth(width);
-            RulerScroll.Width = Math.Max(0, width);
-            RulerScroll.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+            RulerViewport.Width = Math.Max(0, width);
             RulerScroll.Offset = new Vector(TimelineScroll.Offset.X, 0);
             TimelineHorizontalBar.Maximum = Math.Max(0, TimelineScroll.Extent.Width - width);
             TimelineHorizontalBar.ViewportSize = width;

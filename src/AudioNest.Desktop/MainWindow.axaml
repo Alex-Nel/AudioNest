@@ -98,13 +98,16 @@
           <Border Background="{DynamicResource EffectHeaderBackground}" BorderBrush="{DynamicResource EditorBorder}" BorderThickness="0,0,1,1">
             <TextBlock Text="TRACKS" Classes="section" HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Border>
-          <ScrollViewer x:Name="RulerScroll" Grid.Column="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
-            <Grid Width="{Binding TimelineWidth}" Height="32">
-              <local:TimelineRulerControl x:Name="TimelineRuler"
-                                          ToolTip.Tip="Drag to seek · left Shift snaps to clip boundaries" />
-              <local:PlayheadControl IsHitTestVisible="False" IsRulerMarker="True" />
-            </Grid>
-          </ScrollViewer>
+          <!-- Only empty spacers span the full timeline. Drawing and pointer
+               surfaces stay viewport-sized to preserve pixel precision. -->
+          <Grid x:Name="RulerViewport" Grid.Column="1" HorizontalAlignment="Left" ClipToBounds="True">
+            <ScrollViewer x:Name="RulerScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+              <Border Width="{Binding TimelineWidth}" Height="32" />
+            </ScrollViewer>
+            <local:TimelineRulerControl x:Name="TimelineRuler"
+                                        ToolTip.Tip="Drag to seek · left Shift snaps to clip boundaries" />
+            <local:PlayheadControl IsHitTestVisible="False" IsRulerMarker="True" />
+          </Grid>
         </Grid>
         <ScrollViewer x:Name="TracksVerticalScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <Grid x:Name="TimelineTracksRow" ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
@@ -117,13 +120,14 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </Border>
-            <ScrollViewer x:Name="TimelineScroll" Grid.Column="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
-              <Grid Width="{Binding TimelineWidth}" Height="{Binding TimelineHeight}">
-                <local:TimelineControl x:Name="TimelineClips" />
-                <!-- Clock ticks invalidate only the overlay, not cached clip/waveform drawing. -->
-                <local:PlayheadControl IsHitTestVisible="False" />
-              </Grid>
-            </ScrollViewer>
+            <Grid x:Name="ClipViewport" Grid.Column="1" Height="{Binding TimelineHeight}" ClipToBounds="True">
+              <ScrollViewer x:Name="TimelineScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                <Border Width="{Binding TimelineWidth}" />
+              </ScrollViewer>
+              <local:TimelineControl x:Name="TimelineClips" />
+              <!-- Clock ticks invalidate only the overlay, not cached clip/waveform drawing. -->
+              <local:PlayheadControl IsHitTestVisible="False" />
+            </Grid>
           </Grid>
         </ScrollViewer>
         <Grid x:Name="TimelineScrollbarRow" Grid.Row="2" ColumnDefinitions="228,*" Background="{DynamicResource EditorPanel}">
