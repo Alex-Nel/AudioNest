@@ -21,7 +21,7 @@ public sealed partial class PluginRenderCache
         public void Miss(bool disk, long ticks, long frames)
         {
             ref var value = ref (disk ? ref _disk : ref _ram);
-            value = Math.Max(value, (double)ticks / frames);
+            lock (this) value = Math.Max(value, (double)ticks / frames);
         }
 
         public void Trim(Dictionary<Guid, Cached> staged, AudioStorage storage)
@@ -125,7 +125,7 @@ public sealed partial class PluginRenderCache
         }
 
         var result = spool.Complete(token);
-        created.Add(result);
+        lock (created) created.Add(result);
         return new(Guid.NewGuid(), result, ticks, points.ToArray());
 
         void Capture(int length)
@@ -150,7 +150,7 @@ public sealed partial class PluginRenderCache
             var snapshot = storage.TryCheckpoint(spool, token, out var full);
             if (full) pressure.Miss(duration > storage.AssetLimit / ProjectPcm.BytesPerFrame, ticks, duration);
             if (snapshot is null) return;
-            created.Add(snapshot);
+            lock (created) created.Add(snapshot);
             points.Add(new(length, snapshot, ticks, Stopwatch.GetTimestamp()));
         }
     }

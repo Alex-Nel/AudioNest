@@ -196,8 +196,24 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
         // Synthetic assets exist only in the prepared graph; the serializable project stays untouched.
         AudioBuffer Resolve(Guid id) => buffers.TryGetValue(id, out var buffer) ? buffer : getBuffer(id);
 
-        // Reuse unchanged audio or stage a replacement without changing the working cache yet.
-        Bake PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Action<AudioSpool> render)
+        // Workers only read the previous index and write private spools. Publish
+        // in project order so cache budgets never depend on completion order.
+        using var workers = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var workerToken = workers.Token;
+        var pending = new List<(Action Render, Action Publish)>();
+        void Flush()
+        {
+            if (pending.Count == 0) return;
+            OfflineWork.Run(pending.Count, i => pending[i].Render(), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var job in pending) job.Publish();
+            pending.Clear();
+        }
+
+        static bool Native(ImmutableArray<EffectSpec> effects) =>
+            EffectPackages.Active(effects).Any(e => e.Kind == EffectKind.Plugin);
+
+        void PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Action<AudioSpool> render)
         {
             // Layout/rate/source identity all affect audio, even when effect settings are unchanged.
             if (_cache.TryGetValue(id, out var cached) && (!SameInput(cached.Description, description, compareChain: false) ||
@@ -209,24 +225,48 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             var prior = cached;
             if (cached is not null && !SameEffects(EffectsOf(cached.Description), EffectsOf(description))) cached = null;
             var current = cached?.Find(duration);
-            if (current is null)
+            void Render()
             {
-                var storage = _storage ??= new AudioStorage();
+                var storage = _storage!;
                 var start = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
-                    current = RenderChain(storage, format, duration, description, prior, render, created, pressure, cancellationToken);
+                    current = RenderChain(storage, format, duration, description, prior, render, created, pressure, workerToken);
                     storage.RecordBake(start, true);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch
                 {
                     storage.RecordBake(start, false);
+                    // Stop long sibling renders before unwinding the shared leases.
+                    workers.Cancel();
                     throw;
                 }
             }
-            else _storage?.RecordBakeReuse();
 
+            void Publish() => Stage(id, description, mono, sources, current!, cached);
+            if (current is not null)
+            {
+                _storage?.RecordBakeReuse();
+                if (pending.Count == 0) Publish();
+                else pending.Add((static () => { }, Publish));
+                return;
+            }
+
+            _storage ??= new AudioStorage();
+            // Never move third-party hosts off their owning thread or assume
+            // a caller-supplied reader supports concurrent access.
+            if (Native(EffectsOf(description)) || sources.Any(s => s.Source is not (MemoryAudioSource or DiskPcm)))
+            {
+                Flush();
+                Render();
+                Publish();
+            }
+            else pending.Add((Render, Publish));
+        }
+
+        void Stage(Guid id, object description, bool mono, AudioBuffer[] sources, Bake current, Cached? cached)
+        {
             // A new duration must still process every frame, including silence.
             // Keep the previous result for undo/redo unless the longer bake covers it.
             var alternate = ReferenceEquals(current, cached?.Current) ? cached.Alternate : cached?.Current;
@@ -244,27 +284,23 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             staged.Add(id, new(description, project.SampleRate, mono, sources, current, alternate));
             assets.Add(new AudioAsset(current.Asset, "prepared-plugin-audio", current.Buffer.FrameCount));
             buffers.Add(current.Asset, current.Buffer);
-            return current;
         }
 
         var tracks = ImmutableArray.CreateBuilder<AudioTrack>();
+        var firstTrack = 0;
         foreach (var track in project.Tracks)
         {
             var mono = track.Layout == TrackChannelLayout.Mono;
-            var clips = ImmutableArray.CreateBuilder<AudioClip>();
 
             foreach (var clip in track.Clips)
             {
                 if (!EffectPackages.RequiresBake(clip.Effects) || clip.Muted)
-                {
-                    clips.Add(clip);
                     continue;
-                }
 
                 var source = getBuffer(clip.AssetId);
                 if (source.Format != format) throw new InvalidDataException("Plugin source format differs from project.");
 
-                var cached = PrepareBuffer(clip.Id, clip, mono, clip.Length, [source], spool =>
+                PrepareBuffer(clip.Id, clip, mono, clip.Length, [source], spool =>
                 {
                     // Clip gain and mono folding precede its effect chain; pan stays in the live mixer.
                     var samples = new float[AudioBlock.Frames * 2];
@@ -272,21 +308,48 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
                     for (long at = 0; at < clip.Length; at += AudioBlock.Frames)
                     {
                         var block = samples.AsSpan(0, (int)Math.Min(AudioBlock.Frames, clip.Length - at) * 2);
-                        reader.Read(clip.SourceOffset + at, block, cancellationToken);
+                        reader.Read(clip.SourceOffset + at, block, workerToken);
                         AudioBlock.ApplyClipInput(block, mono, clip.Volume);
                         spool.Append(block);
                     }
                 });
 
-                // The baked source already includes clip effects and gain, so remove
-                // those from the prepared record to avoid applying them a second time.
-                clips.Add(clip with { AssetId = cached.Asset, SourceOffset = 0, Volume = 1, Effects = [] });
-
-                // Remember folding was already done; downstream mixing must not average it again.
                 preparedClips.Add(clip.Id);
             }
 
-            var prepared = track with { Clips = clips.ToImmutable() };
+            tracks.Add(track);
+            // Preserve native call order relative to clips on later tracks.
+            if (!track.Effects.IsEmpty && Native(track.Effects)) FinishTracks();
+        }
+        FinishTracks();
+
+        void FinishTracks()
+        {
+            Flush();
+            var inputs = assets.ToImmutable();
+            for (var i = firstTrack; i < tracks.Count; i++) PrepareTrack(i, inputs);
+            Flush();
+            for (; firstTrack < tracks.Count; firstTrack++)
+            {
+                var track = tracks[firstTrack];
+                if (!staged.TryGetValue(track.Id, out var entry) || entry.Description is not AudioTrack) continue;
+                // Track pan and final mono centering still belong to the live mixer.
+                tracks[firstTrack] = track with
+                {
+                    Volume = 1, Effects = [],
+                    Clips = [new AudioClip { AssetId = entry.Current.Asset, Length = projectDuration, Name = track.Name }]
+                };
+            }
+        }
+
+        void PrepareTrack(int index, ImmutableArray<AudioAsset> inputAssets)
+        {
+            var track = tracks[index];
+            var mono = track.Layout == TrackChannelLayout.Mono;
+            // Clip gain and folding were already applied by the clip worker.
+            var prepared = track with { Clips = track.Clips.Select(clip => preparedClips.Contains(clip.Id)
+                ? clip with { AssetId = staged[clip.Id].Current.Asset, SourceOffset = 0, Volume = 1, Effects = [] }
+                : clip).ToImmutableArray() };
 
             // Effects can be inserted on an empty track before any media exists.
             // Keep their descriptions in the domain, but no native/built-in chain
@@ -298,37 +361,30 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             if (bakeTrack && projectDuration > 0)
             {
                 var duration = projectDuration;
-                var cached = PrepareBuffer(track.Id, track, mono, duration, prepared.Clips.Select(c => Resolve(c.AssetId)).ToArray(), spool =>
+                var sources = prepared.Clips.Select(c => Resolve(c.AssetId)).ToArray();
+                PrepareBuffer(track.Id, track, mono, duration, sources, spool =>
                 {
                     // Raw track mix: final output ceiling belongs after all track processing.
                     var sourceProject = project with
                     {
-                        Assets = assets.ToImmutable(),
+                        Assets = inputAssets,
                         Tracks = [prepared with { Muted = false, Solo = false, Pan = 0, Effects = [] }]
                     };
 
-                    using var sourcePlan = new RenderPlan(sourceProject, Resolve, limitOutput: false, preparedClips: preparedClips,
-                        centerMonoOutput: false, cancellationToken: cancellationToken);
+                    var inputs = new Dictionary<Guid, AudioBuffer>();
+                    for (var i = 0; i < sources.Length; i++) inputs[prepared.Clips[i].AssetId] = sources[i];
+                    using var sourcePlan = new RenderPlan(sourceProject, id => inputs[id], limitOutput: false, preparedClips: preparedClips,
+                        centerMonoOutput: false, cancellationToken: workerToken);
                     var scratch = new float[AudioBlock.Frames * 2];
                     for (long at = 0; at < duration; at += AudioBlock.Frames)
                     {
                         var block = scratch.AsSpan(0, (int)Math.Min(AudioBlock.Frames, duration - at) * 2);
-                        sourcePlan.Render(at, block, cancellationToken);
+                        sourcePlan.Render(at, block, workerToken);
                         spool.Append(block);
                     }
                 });
-
-                // Replace the baked track mix with one synthetic full-duration clip.
-                // Track pan and final mono centering still belong to the live render plan.
-                prepared = prepared with
-                {
-                    Volume = 1,
-                    Effects = [],
-                    Clips = [new AudioClip { Id = Guid.NewGuid(), AssetId = cached.Asset, Length = duration, Name = track.Name }]
-                };
             }
-
-            tracks.Add(prepared);
+            tracks[index] = prepared;
         }
 
         var plan = new RenderPlan(project with { Assets = assets.ToImmutable(), Tracks = tracks.ToImmutable() }, Resolve,
