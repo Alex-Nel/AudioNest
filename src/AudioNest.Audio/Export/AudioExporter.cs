@@ -31,12 +31,14 @@ public static class AudioExporter
     {
         var channels = plan.Format.Channels;
         var buffer = new float[BlockFrames * channels];
+        var mixer = plan.CreateExportMixer();
         for (long frame = 0; frame < plan.Duration;)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var frames = (int)Math.Min(BlockFrames, plan.Duration - frame);
             var block = buffer.AsSpan(0, frames * channels);
-            plan.Render(frame, block, cancellationToken);
+            if (mixer is null) plan.Render(frame, block, cancellationToken);
+            else plan.RenderExport(mixer, frame, block, cancellationToken);
             write(block);
             frame += frames;
             progress?.Report((double)frame / plan.Duration);

@@ -22,14 +22,24 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
             if (active.IsEmpty && track.Effects.Length == 0) continue;
             samples.Clear();
             if (!MixActive(track.Schedule, active, start, samples, realtime, cancellationToken)) return false;
-            AudioBlock.Scale(samples, track.Volume);
-            Process(samples, track.Effects);
-            if (track.Mono && centerMonoOutput) AudioBlock.FoldMono(samples);
+            FinishTrack(track, samples);
             Add(samples, block, track.Left, track.Right);
         }
+        FinishOutput(block, start, duration);
+        return true;
+    }
+
+    internal void FinishTrack(PreparedTrack track, Span<float> samples)
+    {
+        AudioBlock.Scale(samples, track.Volume);
+        Process(samples, track.Effects);
+        if (track.Mono && centerMonoOutput) AudioBlock.FoldMono(samples);
+    }
+
+    internal void FinishOutput(Span<float> block, long start, long duration)
+    {
         for (var i = 0; i < block.Length; i++)
             block[i] = start + i / 2 >= duration ? 0 : limitOutput ? Math.Clamp(block[i], -1f, 1f) : block[i];
-        return true;
     }
 
     internal bool MixClips(ClipSchedule clips, long start, Span<float> samples, bool realtime,
@@ -69,7 +79,7 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
         return true;
     }
 
-    private static void Add(ReadOnlySpan<float> source, Span<float> destination, float left, float right)
+    internal static void Add(ReadOnlySpan<float> source, Span<float> destination, float left, float right)
     {
         if (Vector.IsHardwareAccelerated && source.Length >= Vector<float>.Count)
         {
