@@ -166,14 +166,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Open a plugin editor and apply captured state only to its original effect.</summary>
-    private void OnPluginEditorRequested(PluginEffectEditorViewModel editor) => RunMenuAsync(async () =>
-    {
-        if (!editor.CanOpen || _vm.Plugins.Find(editor.Plugin) is not { } registration) return;
-        var expected = editor.Description;
-        using var session = new AudioNest.Plugins.PluginSession(registration, editor.Plugin);
-        using var dialog = new PluginEditorWindow(session, _vm.Project.SampleRate);
-        if (await dialog.ShowDialog<string?>(this) is { } state) editor.ApplyState(expected, state);
-    });
+    private void OnPluginEditorRequested(PluginEffectEditorViewModel editor) =>
+        RunMenuAsync(() => PackageDialogs.OpenPluginAsync(this, _vm, editor));
 
     /// <summary>Refresh global theme and menus on a full view-model notification.</summary>
     private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

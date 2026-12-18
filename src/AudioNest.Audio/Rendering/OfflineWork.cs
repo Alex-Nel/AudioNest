@@ -10,6 +10,16 @@ internal static class OfflineWork
     [ThreadStatic] private static bool _insideBatch;
     internal static bool CanSplit => Width > 1 && !_insideBatch;
 
+    // Dedicated native host threads participate in the same nesting rule
+    // as thread-pool workers running the built-in processors.
+    internal static void RunWorker(Action<int> work, int index)
+    {
+        var previous = _insideBatch;
+        _insideBatch = true;
+        try { work(index); }
+        finally { _insideBatch = previous; }
+    }
+
     internal static void Run(int count, Action<int> work, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -25,14 +35,7 @@ internal static class OfflineWork
             TaskScheduler = TaskScheduler.Default };
         try
         {
-            Parallel.For(0, count, options, i =>
-            {
-                // Prefer the outermost batch: do not multiply track workers
-                // by stereo channels or by nested normalization scans.
-                _insideBatch = true;
-                try { work(i); }
-                finally { _insideBatch = false; }
-            });
+            Parallel.For(0, count, options, i => RunWorker(work, i));
         }
         catch (AggregateException error)
         {

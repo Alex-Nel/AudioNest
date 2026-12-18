@@ -1,4 +1,5 @@
 using Avalonia;
+using AudioNest.Plugins;
 using PluginUI.Host.Catalog;
 using PluginUI.Host.Vst2;
 
@@ -10,6 +11,9 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is [PluginRegistry.CompatibilityCommand, var directory, var key, var stamp])
+            return PluginRegistry.RunCompatibilityTest(directory, key, stamp);
+
         // The scanner launches this executable in helper mode; do not start UI or audio devices there.
         if (args.FirstOrDefault() == ModuleScanProcess.CommandName)
         {

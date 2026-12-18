@@ -42,6 +42,7 @@ internal sealed class PluginAudioStream(float[] samples, int sampleRate, Cancell
 
 internal sealed class SpoolAudioStream(AudioSpool spool, int rate, CancellationToken job) : IPluginAudioStream
 {
+    internal CancellationToken Token => job;
     public long FrameCount => spool.FrameCount;
     public int SampleRate => rate;
 
