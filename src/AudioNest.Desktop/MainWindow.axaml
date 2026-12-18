@@ -131,7 +131,12 @@
     </Grid>
     <Border Grid.Row="3" Padding="10,2" Background="{DynamicResource EditorPanel}" BorderBrush="{DynamicResource EditorBorder}" BorderThickness="0,1,0,0">
       <Grid ColumnDefinitions="*,Auto,Auto">
-        <TextBlock Text="{Binding StatusBarText}" TextTrimming="CharacterEllipsis" FontSize="11" VerticalAlignment="Center" ToolTip.Tip="{Binding Status}" />
+        <DockPanel>
+          <ProgressBar x:Name="JobProgressBar" DockPanel.Dock="Left" IsVisible="{Binding ShowJobProgress}"
+                       IsIndeterminate="{Binding IsJobIndeterminate}" Value="{Binding JobPercent, Mode=OneWay}"
+                       Width="72" Height="4" Margin="0,0,10,0" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding StatusBarText}" TextTrimming="CharacterEllipsis" FontSize="11" VerticalAlignment="Center" ToolTip.Tip="{Binding Status}" />
+        </DockPanel>
         <TextBlock Grid.Column="1" Text="{Binding PositionText}" FontFamily="monospace" FontSize="12" Margin="16,0" VerticalAlignment="Center" />
         <TextBlock Grid.Column="2" Text="{Binding PositionFramesText}" FontSize="11" Foreground="{DynamicResource EditorMuted}" VerticalAlignment="Center" />
       </Grid>

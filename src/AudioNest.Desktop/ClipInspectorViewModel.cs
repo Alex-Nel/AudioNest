@@ -24,7 +24,7 @@ public sealed class ClipInspectorViewModel : INotifyPropertyChanged
     public string SelectionText => _owner.IsTrackFocused && _owner.SelectedTrack is { } track
         ? $"{track.Clips.Length} {(track.Clips.Length == 1 ? "clip" : "clips")} · {track.Layout}"
         : _owner.SelectedClip is { } clip
-        ? $"Length: {(double)clip.Length / _owner.Project.SampleRate:0.000} s\nSource in: {(double)clip.SourceOffset / _owner.Project.SampleRate:0.000} s"
+        ? $"Length: {(double)clip.Length / _owner.DisplayProject.SampleRate:0.000} s\nSource in: {(double)clip.SourceOffset / _owner.DisplayProject.SampleRate:0.000} s"
         : "Select a clip or track to inspect its properties and effects.";
     public bool HasClip => _owner.HasSelectedClip;
     public ObservableCollection<ClipEffectEditorViewModel> Effects { get; } = [];

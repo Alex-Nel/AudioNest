@@ -20,11 +20,11 @@ public sealed partial class MainViewModel
             _preview?.Cancel();
             var target = redo ? _session.RedoProject : _session.UndoProject;
             if (target is not null && _audioSession.NeedsWorker(target))
-                _ = RunAsync(async token =>
+                _ = RunAsync(redo ? "Preparing audio for redo" : "Preparing audio for undo", async token =>
                 {
                     await _audioSession.RestoreHistoryAsync(redo, token);
                     _status = redo ? "Redo" : "Undo";
-                });
+                }, pending: target);
             else _audioSession.RestoreHistory(redo);
         }
         catch (Exception ex) { ReportError(ex); }
@@ -34,10 +34,10 @@ public sealed partial class MainViewModel
     public async Task ChangeSampleRateAsync(int rate)
     {
         if (!CanEdit || rate == Project.SampleRate) return;
-        await RunAsync(async token =>
+        await RunAsync($"Converting audio to {rate:N0} Hz", async token =>
         {
             _outputPeak = 0;
-            _progress = new("Converting media");
+            _progress = new($"Converting audio to {rate:N0} Hz");
             await _audioSession.ChangeSampleRateAsync(rate, token, _progress);
             _status = $"Project sample rate changed to {rate:N0} Hz. Playback is paused.";
         });
@@ -47,9 +47,9 @@ public sealed partial class MainViewModel
     public async Task ImportAsync(string path)
     {
         if (!CanEdit) return;
-        await RunAsync(async token =>
+        await RunAsync("Importing audio", async token =>
         {
-            _progress = new("Importing");
+            _progress = new("Importing audio");
             await _audioSession.ImportFileAsync(_workspace, path, SelectedTrackId, token, _progress);
             _status = "Audio imported. Your source file is unchanged.";
         });
@@ -75,7 +75,7 @@ public sealed partial class MainViewModel
     public async Task OpenAsync(string path)
     {
         if (!CanEdit) return;
-        await RunAsync(async token =>
+        await RunAsync("Opening project", async token =>
         {
             _progress = new("Loading media");
             await _audioSession.OpenFileAsync(_store, path, token, _progress);
@@ -91,7 +91,7 @@ public sealed partial class MainViewModel
         if (!CanEdit) return;
         path ??= _projectPath;
         if (path is null) return;
-        await RunAsync(async token =>
+        await RunAsync("Saving project and media", async token =>
         {
             await _audioSession.SaveAsync(_store, path, token);
             _projectPath = path;
@@ -101,7 +101,7 @@ public sealed partial class MainViewModel
 
     /// <summary>Render an independent offline graph so exporting does not change playback state.</summary>
     public Task ExportAsync(string path, AudioFileFormat fileFormat = AudioFileFormat.Wav)
-        => ExportProjectAsync(Project, path, fileFormat);
+        => ExportProjectAsync(Project, path, fileFormat, "Exporting project");
 
     public bool CanExportClip(Guid clipId) => CanEdit && _timeline.Clip(clipId) is not null;
 
@@ -115,17 +115,17 @@ public sealed partial class MainViewModel
     public async Task ExportClipAsync(Guid clipId, string path, AudioFileFormat fileFormat = AudioFileFormat.Wav)
     {
         if (!CanExportClip(clipId)) return;
-        await ExportProjectAsync(ClipExport.Create(Project, clipId), path, fileFormat);
+        await ExportProjectAsync(ClipExport.Create(Project, clipId), path, fileFormat, "Exporting clip");
     }
 
     internal Task CheckExportAsync(string path) => _audioSession.CheckExportAsync(path, _clipboard);
 
-    private async Task ExportProjectAsync(AudioProject project, string path, AudioFileFormat fileFormat)
+    private async Task ExportProjectAsync(AudioProject project, string path, AudioFileFormat fileFormat, string operation)
     {
         if (!CanEdit) return;
-        await RunAsync(async token =>
+        await RunAsync(operation, async token =>
         {
-            _progress = new("Exporting");
+            _progress = new(operation);
             path = Path.GetFullPath(path);
             await _audioSession.CheckExportAsync(path, _clipboard, token);
             await _engine.Export.ExportAsync(project, path, fileFormat, token, _progress);

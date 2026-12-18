@@ -105,12 +105,17 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool IsRazorTool => Tool == TimelineTool.Razor;
     public bool CanPaste => CanEdit && _clipboard is not null && _clipboard.SampleRate == Project.SampleRate;
     public AudioProject Project => _session.Project;
+    internal AudioProject DisplayProject => _pendingProject ?? Project;
     public AudioClip? SelectedClip => _timeline.Clip(SelectedClipId);
     public AudioTrack? SelectedTrack => _timeline.Track(SelectedTrackId);
     public Guid? SelectedClipId { get; private set; }
     public IReadOnlySet<Guid> SelectedClipIds => _selected;
     public bool IsClipSelected(Guid id) => _selected.Contains(id);
-    public Guid? SelectedTrackId { get; private set; }
+    public Guid? SelectedTrackId
+    {
+        get => _pendingProject is not null && SelectedClip is { } clip ? _timeline.Parent(clip.Id).Id : field;
+        private set;
+    }
     public bool IsTrackFocused => _trackFocused && SelectedTrack is not null && SelectedClip is null;
     public EffectTarget? FocusedTarget => SelectedClip is { } clip ? new(clip.Id) :
         IsTrackFocused && SelectedTrack is { } track ? new(track.Id, true) : null;
@@ -155,11 +160,12 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     public string Title => $"{Project.Name}{(IsDirty ? " •" : "")} — AudioNest";
-    public string Status => _progress?.Text ?? (_waitingForAudio && _engine.Transport.IsPlaying ? "Waiting for audio…" : _status);
+    public string Status => _job?.IsCancellationRequested == true ? "Cancelling…" :
+        _progress?.Text ?? (!IsBusy && _waitingForAudio && _engine.Transport.IsPlaying ? "Waiting for audio…" : _status);
     public string SelectionStatus => SelectedClip is { } clip
         ? $"{(_selected.Count > 1 ? $"{_selected.Count} clips selected — " : "")}{_timeline.Parent(clip.Id).Name}  ·  {clip.Name}" : "";
-    public string StatusBarText => SelectedClip is null ? Status :
-        IsBusy || IsRecording || _waitingForAudio || Status.StartsWith("Error:", StringComparison.Ordinal)
+    public string StatusBarText => IsBusy || SelectedClip is null ? Status :
+        IsRecording || _waitingForAudio || Status == "Cancelled." || Status.StartsWith("Error:", StringComparison.Ordinal)
             ? $"{SelectionStatus} — {Status}" : SelectionStatus;
 
     public bool IsLeftAltDown { get; set; }
@@ -203,14 +209,14 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     public RecordingSnapshot? LiveRecording { get; private set; }
     public Guid RecordingTrackId => _engine.Recording.State.Take?.TrackId ?? Guid.Empty;
     public long RecordingStart => _engine.Recording.State.Take?.Start ?? 0;
-    public double TimelineWidth => Math.Max(_timelineViewportWidth, ((double)Math.Max(Math.Max(Project.Duration, Position),
-        LiveRecording is null ? 0 : RecordingStart + LiveRecording.Frames) / Project.SampleRate + 5) * PixelsPerSecond);
+    public double TimelineWidth => Math.Max(_timelineViewportWidth, (Math.Max((double)DisplayProject.Duration / DisplayProject.SampleRate,
+        (double)Math.Max(Position, LiveRecording is null ? 0 : RecordingStart + LiveRecording.Frames) / Project.SampleRate) + 5) * PixelsPerSecond);
     public double TrackContentHeight
     {
         get
         {
             double height = 0;
-            foreach (var track in Project.Tracks) height += TrackHeight(track.Id);
+            foreach (var track in DisplayProject.Tracks) height += TrackHeight(track.Id);
             return height;
         }
     }
@@ -220,7 +226,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public AudioBuffer Buffer(Guid asset) => _engine.Media[asset, Format];
 
-    public IWaveform Waveform(Guid asset) => _engine.Waveforms.GetWaveform(asset, Format);
+    public IWaveform Waveform(Guid asset) => _engine.Waveforms.GetWaveform(asset, DisplayProject.MixFormat());
 
     internal void DiscardPendingColumns() => _engine.Waveforms.DiscardPendingColumns();
 
@@ -245,6 +251,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
     // Session changes arrive after validation. Reconcile selection before refreshing bound editors.
     private void OnProjectChanged(bool rateChanged)
     {
+        _pendingProject = null;
         _timeline.Update(Project.Tracks);
         if (!ReferenceEquals(Project, _previewBase)) _previewBase = null;
         if (SelectedTrack is null)
@@ -274,6 +281,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
             if (next == Project && _previewBase is not null) RestoreMixPreview();
             if (next != Project && _audioSession.NeedsWorker(next))
             {
+                // The preview must be safe to index and render before the session
+                // performs its independent validation at commit.
+                next.Validate();
                 _ = CommitAsync();
                 return;
             }
@@ -285,11 +295,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
 
             async Task CommitAsync()
             {
-                await RunAsync(async token =>
+                await RunAsync($"{name}: preparing audio", async token =>
                 {
                     await _audioSession.EditAsync(name, next, keepPlaying, token);
                     _status = name;
-                }, allowPlaybackStop: keepPlaying);
+                }, allowPlaybackStop: keepPlaying, pending: next);
                 if (ReferenceEquals(Project, next)) afterCommit?.Invoke();
                 else if (_previewBase is not null) RestoreMixPreview();
             }
@@ -318,9 +328,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IDisposable
         for (var i = TrackHeaders.Count - 1; i >= 0; i--)
             if (_timeline.Row(TrackHeaders[i].Id) < 0) TrackHeaders.RemoveAt(i);
 
-        for (var i = 0; i < Project.Tracks.Length; i++)
+        var tracks = DisplayProject.Tracks;
+        for (var i = 0; i < tracks.Length; i++)
         {
-            var track = Project.Tracks[i];
+            var track = tracks[i];
             if (i < TrackHeaders.Count && TrackHeaders[i].Id == track.Id) continue;
 
             // The prefix already matches. Appending a large project needs no search.

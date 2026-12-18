@@ -91,7 +91,7 @@ public sealed partial class TimelineControl : Decorator
                 var row = vm.TrackIndexAt(point.Y);
                 _guidePosition.X = X(frame) - _razorGuide.Width / 2;
                 _guidePosition.Y = vm.TrackTop(row) + ClipTopInset;
-                _razorGuide.Height = vm.TrackHeight(vm.Project.Tracks[row].Id) - ClipTopInset - ClipBottomInset;
+                _razorGuide.Height = vm.TrackHeight(vm.DisplayProject.Tracks[row].Id) - ClipTopInset - ClipBottomInset;
                 _razorGuide.Background = TimelinePalette.For(vm).Text;
                 _razorGuide.IsVisible = true;
                 return;
@@ -99,7 +99,7 @@ public sealed partial class TimelineControl : Decorator
         }
         _razorGuide.IsVisible = false;
     }
-    private double X(long frame) => (double)frame / _vm!.Project.SampleRate * _vm.PixelsPerSecond;
+    private double X(long frame) => (double)frame / _vm!.DisplayProject.SampleRate * _vm.PixelsPerSecond;
     private long Frame(double x) => Math.Max(0, (long)Math.Round(x / _vm!.PixelsPerSecond * _vm.Project.SampleRate));
     private long FrameDelta(double pixels) => (long)Math.Round(pixels / _vm!.PixelsPerSecond * _vm.Project.SampleRate);
 
@@ -112,20 +112,21 @@ public sealed partial class TimelineControl : Decorator
         var trim = _dragging && _dragClip is not null && _gesture != Gesture.Move ? TrimPosition() : (ClipTrimSnap?)null;
         var palette = TimelinePalette.For(vm);
         var visible = _viewport.Width > 0 ? _viewport : new Rect(Bounds.Size);
-        if (visible != _lastViewport || _lastZoom != vm.PixelsPerSecond || !ReferenceEquals(vm.Project, _lastProject))
+        var project = vm.DisplayProject;
+        if (visible != _lastViewport || _lastZoom != vm.PixelsPerSecond || !ReferenceEquals(project, _lastProject))
         {
             vm.DiscardPendingColumns();
             _lastViewport = visible;
             _lastZoom = vm.PixelsPerSecond;
-            _lastProject = vm.Project;
+            _lastProject = project;
         }
 
         // Paint only visible rows/grid columns; the canvas can be much larger than the viewport.
         context.FillRectangle(palette.Surface, new Rect(Bounds.Size));
-        for (var i = 1; i < vm.Project.Tracks.Length; i += 2)
+        for (var i = 1; i < project.Tracks.Length; i += 2)
         {
             var top = vm.TrackTop(i);
-            var height = vm.TrackHeight(vm.Project.Tracks[i].Id);
+            var height = vm.TrackHeight(project.Tracks[i].Id);
             if (top + height >= visible.Top && top <= visible.Bottom)
                 context.FillRectangle(palette.Alternate, new Rect(0, top, Bounds.Width, height));
         }
@@ -140,9 +141,9 @@ public sealed partial class TimelineControl : Decorator
             context.DrawLine(gridPen, new Point(x, 0), new Point(x, Bounds.Height));
         }
 
-        for (var i = 0; i < vm.Project.Tracks.Length; i++)
+        for (var i = 0; i < project.Tracks.Length; i++)
         {
-            var track = vm.Project.Tracks[i];
+            var track = project.Tracks[i];
             var top = vm.TrackTop(i);
             var height = vm.TrackHeight(track.Id);
             if (top + height < visible.Top || top > visible.Bottom) continue;
@@ -203,12 +204,12 @@ public sealed partial class TimelineControl : Decorator
         if (trim?.Target is { } trimTarget)
             context.DrawLine(new Pen(palette.Accent, 1), new Point(X(trimTarget), 0), new Point(X(trimTarget), Bounds.Height));
 
-        if (vm.Project.Duration == 0 && !vm.IsRecording)
+        if (project.Duration == 0 && !vm.IsRecording)
         {
             var hint = new FormattedText("Import audio or record a take to begin.", CultureInfo.CurrentCulture,
                 FlowDirection.LeftToRight, new Typeface("Segoe UI, sans-serif"), 13, palette.Muted);
-            var trackHeight = vm.Project.Tracks.Length > 0
-                ? vm.TrackHeight(vm.Project.Tracks[0].Id) : TimelineMetrics.TrackHeight;
+            var trackHeight = project.Tracks.Length > 0
+                ? vm.TrackHeight(project.Tracks[0].Id) : TimelineMetrics.TrackHeight;
 
             // Center the measured text in the first track, including after a row resize.
             context.DrawText(hint, new Point(visible.Left + 24, (trackHeight - hint.Height) / 2));

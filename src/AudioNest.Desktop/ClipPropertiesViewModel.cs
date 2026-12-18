@@ -114,7 +114,7 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
     }
     public double Pan
     {
-        get => CanPan ? _previewPan ?? _track?.Pan ?? _clip?.Pan ?? 0 : 0;
+        get => owner.SelectedTrack?.Layout == TrackChannelLayout.Stereo ? _previewPan ?? _track?.Pan ?? _clip?.Pan ?? 0 : 0;
         set
         {
             if (!CanPan || !double.IsFinite(value)) return;
@@ -146,7 +146,7 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
         else if (_clip is { } clip) owner.PreviewClipMix(clip.Id, _previewVolume, _previewPan);
     }
 
-    public string BalanceText => !CanEdit ? "C" : owner.SelectedTrack?.Layout == TrackChannelLayout.Mono ? "Mono" :
+    public string BalanceText => Target is null ? "C" : owner.SelectedTrack?.Layout == TrackChannelLayout.Mono ? "Mono" :
         Math.Abs(Pan) < 0.001 ? "C" : $"{(Pan < 0 ? "L" : "R")} {Math.Abs(Pan):P0}";
 
     private static double Step(double value, double minimum, double maximum) =>
@@ -227,7 +227,7 @@ public sealed class ClipPropertiesViewModel(MainViewModel owner) : INotifyProper
         // Keep invalid local text/caret intact on unrelated refreshes; replace it when the target changes.
         if (selectionChanged || (track?.Name ?? clip?.Name) != (_track?.Name ?? _clip?.Name)) _name = track?.Name ?? clip?.Name ?? "";
         if (selectionChanged || clip?.Start != _clip?.Start && !_writingStart)
-            _startText = clip is null ? "" : ((decimal)clip.Start / owner.Project.SampleRate).ToString("0.######", CultureInfo.CurrentCulture);
+            _startText = clip is null ? "" : ((decimal)clip.Start / owner.DisplayProject.SampleRate).ToString("0.######", CultureInfo.CurrentCulture);
 
         _clip = clip;
         _track = track;
