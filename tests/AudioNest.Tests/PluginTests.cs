@@ -110,6 +110,98 @@ public sealed class PluginTests
     }
 
     [AvaloniaTheory]
+    [InlineData("cancel")]
+    [InlineData("failure")]
+    [InlineData("commit")]
+    public async Task PendingTrackEditShowsNewClipPositionBeforePublication(string outcome)
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        var renderer = new GainRenderer();
+        var session = new ProjectSession();
+        var library = new AudioLibrary(backend, new(temp.Path, 8));
+        using var vm = new MainViewModel(session, library, new AudioTransport(backend), backend,
+            new JsonProjectStore(), temp.Path, pluginRenderer: renderer);
+        library.Add(TestProjects.AssetId, TestProjects.Buffer());
+        var original = Chain(TestProjects.Create(), true, Plugin());
+        session.Open(original);
+        var track = original.Tracks[0];
+        var clip = track.Clips[0];
+        vm.Select(track.Id, clip.Id);
+        var inspected = false;
+        renderer.Fail = outcome == "failure";
+        renderer.BeforeProcessing = () => Dispatcher.UIThread.Invoke(() =>
+        {
+            Assert.True(vm.IsBusy);
+            Assert.False(vm.CanEdit);
+            Assert.Same(original, vm.Project);
+            Assert.False(session.CanUndo);
+            Assert.False(vm.IsDirty);
+            Assert.Equal(48000, vm.SelectedClip!.Start);
+            Assert.Equal("1", vm.Inspector.Properties.StartText);
+            Assert.Contains("Move clips", vm.StatusBarText);
+            Assert.Contains("Esc to cancel", vm.StatusBarText);
+            vm.Delete();
+            if (outcome == "cancel") vm.CancelOperation();
+            inspected = true;
+        });
+        vm.Move(clip.Id, track.Id, 48000);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (vm.IsBusy) await Task.Delay(5, timeout.Token);
+        Assert.True(inspected, vm.Status);
+        Assert.True(vm.CanEdit);
+        Assert.False(vm.ShowJobProgress);
+        Assert.Equal(outcome == "commit", session.CanUndo);
+        Assert.Equal(outcome == "commit" ? 48000 : 0, vm.SelectedClip!.Start);
+        Assert.Same(vm.Project.Tracks[0].Clips[0], vm.SelectedClip);
+        if (outcome == "failure") Assert.Contains("Test plugin failed", vm.StatusBarText);
+        if (outcome == "cancel") Assert.Contains("Cancelled", vm.StatusBarText);
+    }
+
+    [AvaloniaFact]
+    public async Task PendingEffectOrderFollowsUndoRedoAndRollsBackOnCancellation()
+    {
+        using var temp = new TempDirectory();
+        using var backend = new FakeBackend();
+        var renderer = new GainRenderer();
+        var session = new ProjectSession();
+        var library = new AudioLibrary(backend, new(temp.Path, 8));
+        using var vm = new MainViewModel(session, library, new AudioTransport(backend), backend,
+            new JsonProjectStore(), temp.Path, pluginRenderer: renderer);
+        library.Add(TestProjects.AssetId, TestProjects.Buffer());
+        var original = Chain(TestProjects.Create(), true, Plugin(), BuiltInEffects.Create(EffectKind.Gain));
+        session.Open(original);
+        vm.Select(original.Tracks[0].Id, null);
+        var plugin = vm.Inspector.Effects[0];
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        async Task Check(Action action, int index, string message, bool cancel = false)
+        {
+            var before = vm.Project;
+            var inspected = false;
+            renderer.BeforeProcessing = () => Dispatcher.UIThread.Invoke(() =>
+            {
+                Assert.Same(before, vm.Project);
+                Assert.Same(plugin, vm.Inspector.Effects[index]);
+                Assert.Contains(message, vm.StatusBarText);
+                if (cancel) vm.CancelOperation();
+                inspected = true;
+            });
+            action();
+            while (vm.IsBusy) await Task.Delay(5, timeout.Token);
+            Assert.True(inspected, vm.Status);
+            Assert.Same(plugin, vm.Inspector.Effects[cancel ? 1 - index : index]);
+        }
+
+        await Check(() => plugin.MoveTo(1), 1, "Reorder effects", cancel: true);
+        Assert.False(vm.CanUndo);
+        await Check(() => plugin.MoveTo(1), 1, "Reorder effects");
+        await Check(vm.Undo, 0, "undo");
+        Assert.Same(original, vm.Project);
+        await Check(vm.Redo, 1, "redo");
+    }
+
+    [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task RegistryChangesCoalesceUnlessTheUserCancelsRefresh(bool cancel)

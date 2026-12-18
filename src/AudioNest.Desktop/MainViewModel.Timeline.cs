@@ -15,7 +15,7 @@ public sealed partial class MainViewModel
     public double TrackHeight(Guid id) => _trackHeights.GetValueOrDefault(id, TimelineMetrics.TrackHeight);
 
     /// <summary>Sum the heights of all tracks preceding an index.</summary>
-    public double TrackTop(int index) => Project.Tracks.Take(index).Sum(t => TrackHeight(t.Id));
+    public double TrackTop(int index) => DisplayProject.Tracks.Take(index).Sum(t => TrackHeight(t.Id));
 
     /// <summary>Find a track's current index, or -1 if it has been removed.</summary>
     public int TrackIndex(Guid id) => _timeline.Row(id);
@@ -24,9 +24,9 @@ public sealed partial class MainViewModel
     public int TrackIndexAt(double y)
     {
         if (y < 0) return -1;
-        for (var i = 0; i < Project.Tracks.Length; i++)
+        for (var i = 0; i < DisplayProject.Tracks.Length; i++)
         {
-            y -= TrackHeight(Project.Tracks[i].Id);
+            y -= TrackHeight(DisplayProject.Tracks[i].Id);
             if (y < 0) return i;
         }
         return -1;
@@ -198,7 +198,7 @@ public sealed partial class MainViewModel
 
         if (baseIndex < 0) baseIndex = Project.Tracks.Length;
 
-        _ = RunAsync(async token =>
+        _ = RunAsync("Preparing pasted clips", async token =>
         {
             var inserted = await _audioSession.PasteAsync(_clipboard!, baseIndex, frame, token);
             _selected.Clear();

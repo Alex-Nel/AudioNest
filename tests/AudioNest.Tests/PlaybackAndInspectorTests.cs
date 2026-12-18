@@ -154,6 +154,12 @@ public sealed class PlaybackAndInspectorTests
         var output = Path.Combine(directory.Path, "mix.wav");
         var exporting = vm.ExportAsync(output);
         await source.Reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Contains("Exporting project", vm.StatusBarText);
+        await Task.Delay(210);
+        vm.Tick();
+        Layout();
+        var progress = window.FindControl<ProgressBar>("JobProgressBar")!;
+        Assert.True(progress.IsVisible);
         Assert.True(vm.IsBusy);
         Assert.False(vm.CanEdit);
         Assert.True(window.FindControl<Button>("PauseButton")!.IsEnabled);
@@ -174,6 +180,7 @@ public sealed class PlaybackAndInspectorTests
         Assert.True(vm.IsBusy);
         release.Set();
         await exporting;
+        Assert.False(progress.IsVisible);
         Assert.Equal("WAV exported.", vm.Status);
         Assert.Equal(44 + 48000 * 4, new FileInfo(output).Length);
         Assert.Equal(0, vm.Position);

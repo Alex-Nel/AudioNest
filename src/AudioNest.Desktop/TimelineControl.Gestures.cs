@@ -24,10 +24,10 @@ public sealed partial class TimelineControl
         var row = _vm.TrackIndexAt(point.Y);
 
         if (row < 0 || point.Y - _vm.TrackTop(row) < ClipTopInset ||
-            point.Y - _vm.TrackTop(row) >= _vm.TrackHeight(_vm.Project.Tracks[row].Id) - ClipBottomInset)
+            point.Y - _vm.TrackTop(row) >= _vm.TrackHeight(_vm.DisplayProject.Tracks[row].Id) - ClipBottomInset)
             return null;
 
-        var clips = _vm.Project.Tracks[row].Clips;
+        var clips = _vm.DisplayProject.Tracks[row].Clips;
 
         // Prefer the visible interior so a neighboring clip's resize halo cannot
         // steal clicks just inside an adjoining edge.

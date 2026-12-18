@@ -99,7 +99,7 @@ public sealed partial class MainViewModel
         }
 
         RefreshTransport(transport);
-        if (_progress?.Refresh() == true) NotifyStatus();
+        RefreshJobProgress();
 
         if (IsRecording)
         {
@@ -184,7 +184,7 @@ public sealed partial class MainViewModel
             return;
         }
 
-        await RunAsync(async token =>
+        await RunAsync("Finalizing recording", async token =>
         {
             var path = _engine.Recording.State.Take?.Path;
             var automatic = _engine.Recording.ShouldStop;
@@ -196,7 +196,9 @@ public sealed partial class MainViewModel
                 _inputPeak = 0;
                 LiveRecording = null;
             }
-            _progress = new("Importing take");
+            _status = "Importing recorded audio… (Esc to cancel)";
+            NotifyStatus();
+            _progress = new("Importing recorded audio");
             try
             {
                 await _audioSession.ImportAsync(take.Path, take.TrackId, take.Start, Path.GetFileNameWithoutExtension(take.Path),

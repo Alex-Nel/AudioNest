@@ -83,7 +83,7 @@ public sealed partial class MainViewModel
             _refreshPending = false;
             if (_audioSession.NeedsWorker(Project))
             {
-                _ = RunAsync(async token =>
+                _ = RunAsync("Refreshing plugin audio", async token =>
                 {
                     _refreshingPlugins = true;
                     try

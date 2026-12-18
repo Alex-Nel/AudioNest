@@ -427,6 +427,7 @@ public sealed class ClipExportTests
         await f.Vm.StopAsync();
         var export = f.Vm.ExportClipAsync(clip.Id, f.Output);
         Assert.True(f.Vm.IsBusy);
+        Assert.Contains("Exporting clip", f.Vm.StatusBarText);
         Assert.False(command.CanExecute(null));
         command.Execute(null);
         var other = Path.Combine(f.Directory.Path, "other.wav");
