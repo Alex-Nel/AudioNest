@@ -3,7 +3,7 @@ using AudioNest.Hardware;
 namespace AudioNest.Audio;
 
 public enum RecordingStatus { Idle, Recording, Finalizing }
-public sealed record RecordingTake(string Path, Guid TrackId, long Start, PcmFormat Format);
+public sealed record RecordingTake(string Path, Guid TrackId, long Start, PcmFormat Format, string ClipName);
 public readonly record struct RecordingState(RecordingStatus Status, RecordingTake? Take);
 
 public interface IRecordingService
@@ -38,8 +38,10 @@ internal sealed class RecordingService(IAudioCaptureFactory capture, IAudioTrans
         format.Validate();
         transport.Pause();
         Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, $"Take-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.wav");
-        var take = new RecordingTake(path, trackId, transport.Position, format);
+        // Takes started in the same second need unique files even when their clip names match.
+        var clipName = FormattableString.Invariant($"Take-{DateTime.Now:yyyyMMdd-HHmmss}");
+        var path = Path.Combine(directory, $"{clipName}-{Guid.NewGuid():N}.wav");
+        var take = new RecordingTake(path, trackId, transport.Position, format, clipName);
         _recording = capture.StartRecording(format, path, deviceId);
         lifetime.Recording = new(RecordingStatus.Recording, take);
     }
