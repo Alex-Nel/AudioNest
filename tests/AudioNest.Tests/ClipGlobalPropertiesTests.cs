@@ -307,7 +307,7 @@ public sealed class ClipGlobalPropertiesTests
         {
             vm.IsDarkMode = dark; Layout();
             using var frame = window.CaptureRenderedFrame();
-            frame!.Save(Path.Combine(artifactDirectory, dark ? "inspector-global-dark.png" : "inspector-global-light.png"));
+        frame!.Save(Path.Combine(artifactDirectory, dark ? "inspector-global-dark.png" : "inspector-global-light.png"), PngOptions.Default);
         }
         Close(window, vm);
     }

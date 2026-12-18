@@ -217,7 +217,7 @@ public sealed class DialogThemeAndPluginManagerTests
         Assert.Equal("Enabled", RowStatus(Rows(manager)[0]));
         Assert.Equal(vm.Plugins.Entries.Single(e => e.Description.ClassId == "enabled").Description.Path, details.Text);
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts"); Directory.CreateDirectory(artifacts);
-        using (var image = manager.CaptureRenderedFrame()) image!.Save(Path.Combine(artifacts, $"plugin-manager-refined-{dark}-{width}.png"));
+        using (var image = manager.CaptureRenderedFrame()) image!.Save(Path.Combine(artifacts, $"plugin-manager-refined-{dark}-{width}.png"), PngOptions.Default);
         foreach (var index in new[] { 1, 2 })
         {
             list.SelectedIndex = index; Layout();
@@ -227,7 +227,7 @@ public sealed class DialogThemeAndPluginManagerTests
         Assert.Contains(vm.Plugins.Entries.Single(e => e.Description.ClassId == "failed").Description.Path, details.Text);
         Assert.Contains("Scanner detail:", details.Text);
         Assert.Contains("Scan failed", RowStatus(Rows(manager)[4]));
-        using (var image = manager.CaptureRenderedFrame()) image!.Save(Path.Combine(artifacts, $"plugin-manager-diagnostics-{dark}-{width}.png"));
+        using (var image = manager.CaptureRenderedFrame()) image!.Save(Path.Combine(artifacts, $"plugin-manager-diagnostics-{dark}-{width}.png"), PngOptions.Default);
         list.SelectedIndex = 0; Layout();
         Click(manager, "Remove");
         Assert.Equal(4, list.Items.Count);

@@ -42,7 +42,7 @@ public sealed class EmptyTimelineVisualTests
 
                 using var frame = window.CaptureRenderedFrame();
                 using var stream = new MemoryStream();
-                frame!.Save(stream);
+        frame!.Save(stream, PngOptions.Default);
                 stream.Position = 0;
                 using var pixels = SKBitmap.Decode(stream);
                 var origin = canvas.TranslatePoint(default, window)!.Value;

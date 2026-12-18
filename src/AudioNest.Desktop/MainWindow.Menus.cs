@@ -55,7 +55,7 @@ public partial class MainWindow
             if (check is not null)
             {
                 item.ToggleType = MenuItemToggleType.CheckBox;
-                nativeItem.ToggleType = NativeMenuItemToggleType.CheckBox;
+                nativeItem.ToggleType = MenuItemToggleType.CheckBox;
                 _menuChecks.Add((item, nativeItem, check));
             }
 

@@ -9,3 +9,7 @@ indent_size = 4
 
 [*.{json,yml,axaml,csproj,props}]
 indent_size = 2
+
+[tests/AudioNest.Tests/*.cs]
+# Keep runner cancellation suggestions visible without changing the tokens under test.
+dotnet_diagnostic.xUnit1051.severity = suggestion

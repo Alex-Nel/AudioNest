@@ -306,7 +306,7 @@ public sealed class InspectorPrecisionTests
             t.Contains("Boosts or attenuates") || t.Contains("Algorithmic room") || t.Contains("Repeating delay") || t.Contains("Soft saturation"));
         Assert.All(container.GetVisualDescendants().OfType<EffectParameterValue>(), field => Assert.Equal(26, field.Bounds.Height));
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts"); Directory.CreateDirectory(artifacts);
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"inspector-precision-{dark}-{width}.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"inspector-precision-{dark}-{width}.png"), PngOptions.Default);
         Close(vm, window);
     }
 

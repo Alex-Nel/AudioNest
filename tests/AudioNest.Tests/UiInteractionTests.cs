@@ -202,10 +202,10 @@ public sealed class UiInteractionTests
         Layout();
         var frameDirectory = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(frameDirectory);
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(frameDirectory, "editor-light.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(frameDirectory, "editor-light.png"), PngOptions.Default);
         vm.IsDarkMode = true;
         Layout();
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(frameDirectory, "editor-dark.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(frameDirectory, "editor-dark.png"), PngOptions.Default);
         vm.IsDarkMode = false;
 
         vm.Zoom(2);

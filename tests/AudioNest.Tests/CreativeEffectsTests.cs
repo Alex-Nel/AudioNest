@@ -507,7 +507,7 @@ public sealed class CreativeEffectsTests
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(artifacts);
         using (var frame = window.CaptureRenderedFrame())
-            frame!.Save(Path.Combine(artifacts, $"{kind}-{(track ? "track" : "clip")}.png"));
+        frame!.Save(Path.Combine(artifacts, $"{kind}-{(track ? "track" : "clip")}.png"), PngOptions.Default);
         vm.Inspector.Effects[0].Remove.Execute(null);
         Assert.Empty(vm.Inspector.Effects);
         vm.Undo();

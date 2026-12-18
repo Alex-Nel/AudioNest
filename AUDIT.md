@@ -1,5 +1,17 @@
 # AudioNest implementation audit
 
+## 2026-12-17 — Avalonia 12
+
+- Upgraded desktop, Fluent and headless packages from 11.3.23 to 12.2.2.
+  Kept the existing Fluent styling and updated focus events, clipboard text,
+  native menu toggles and text box placeholders.
+- Migrated the test host to xUnit v3 with the Visual Studio adapter. Screenshot
+  tests select PNG explicitly. Runner cancellation guidance (xUnit1051) stays
+  at suggestion level so the migration preserves existing test token behavior.
+- Compared 93 Windows headless captures against the earlier release. All
+  retained their dimensions. Exercised Open Project and Import Audio twice each
+  in the Windows Native AOT app; continue monitoring for intermittent hangs.
+
 ## 2026-12-17 — Inspector placement
 
 Right-click the **Clip Inspector** or **Track Inspector** header to move the

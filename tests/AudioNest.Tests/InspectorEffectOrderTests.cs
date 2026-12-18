@@ -52,7 +52,7 @@ public sealed class InspectorEffectOrderTests
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(artifacts);
         using var frame = window.CaptureRenderedFrame();
-        frame!.Save(Path.Combine(artifacts, name + ".png"));
+        frame!.Save(Path.Combine(artifacts, name + ".png"), PngOptions.Default);
     }
     private static void Close(Window window, MainViewModel vm) { vm.New(); window.Close(); Layout(); }
 

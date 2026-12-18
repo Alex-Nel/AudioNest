@@ -70,7 +70,7 @@ public sealed class EffectParameterValue : TextBox
         SelectAll();
     }
 
-    protected override void OnGotFocus(GotFocusEventArgs e)
+    protected override void OnGotFocus(FocusChangedEventArgs e)
     {
         base.OnGotFocus(e);
         Begin();
@@ -101,7 +101,7 @@ public sealed class EffectParameterValue : TextBox
         base.OnKeyDown(e);
     }
 
-    protected override void OnLostFocus(Avalonia.Interactivity.RoutedEventArgs e)
+    protected override void OnLostFocus(FocusChangedEventArgs e)
     {
         Commit();
         Cancel();

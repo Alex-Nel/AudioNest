@@ -1,9 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Using Include="Avalonia.Media.Imaging.PngBitmapEncoderOptions" Alias="PngOptions" />
     <!-- Copy original artwork so hash tests work with RID-specific and custom output directories. -->
     <None Include="../../icons/AudioNest Icon.ico;../../icons/AudioNest Icon.png"
           Link="test-assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -13,7 +15,7 @@
     <ProjectReference Include="../../src/AudioNest.Hardware.SoundFlow/AudioNest.Hardware.SoundFlow.csproj" />
     <ProjectReference Include="../../src/AudioNest.Desktop/AudioNest.Desktop.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
-    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.v3" />
     <PackageReference Include="Avalonia.Headless.XUnit" />
     <PackageReference Include="xunit.runner.visualstudio">
       <PrivateAssets>all</PrivateAssets>
