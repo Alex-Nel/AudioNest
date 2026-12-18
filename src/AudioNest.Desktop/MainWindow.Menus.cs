@@ -135,6 +135,8 @@ public partial class MainWindow
         var tools = Section("Tools");
         AsyncItem(tools, "Plugin Manager", () => new PluginManagerWindow(_vm.Plugins).ShowDialog(this), Editable);
         Item(tools, "Refresh plugins", _vm.RefreshPlugins, Editable);
+        AsyncItem(tools, "Reprocess timeline audio", _vm.ReprocessTimelineAsync,
+            () => Editable() && _vm.Project.Duration > 0);
         Separate(tools);
         Item(tools, "Selection tool", () => _vm.SetTool(TimelineTool.Selection), Editable, "V", () => _vm.IsSelectionTool);
         Item(tools, "Razor tool", () => _vm.SetTool(TimelineTool.Razor), Editable, "C", () => _vm.IsRazorTool);

@@ -11,7 +11,7 @@ namespace AudioNest.Plugins;
 /// Latency is removed per plugin before mixing. Native lifetimes end here.
 /// Playback, seek, live graph replacement and export use immutable RAM or disk sources.
 /// </summary>
-public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegistry? registry = null) : IPluginPlanBuilder
+public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegistry? registry = null) : IPluginPlanBuilder
 {
     private string? _availability;
     private AudioStorage? _storage;
@@ -22,7 +22,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
     // One previous length per unchanged track, bounded across the whole index.
     // These are existing storage-backed buffers, never copies or a chain of history.
     private const long AlternateFrames = 16 * 1024 * 1024 / ProjectPcm.BytesPerFrame;
-    private sealed record Bake(Guid Asset, AudioBuffer Buffer);
+    private sealed record Bake(Guid Asset, AudioBuffer Buffer, long Ticks, Checkpoint[] Points);
     private sealed record Cached(object Description, int Rate, bool Mono, AudioBuffer[] Sources, Bake Current, Bake? Alternate)
     {
         public Bake? Find(long duration)
@@ -54,6 +54,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         foreach (var entry in entries)
         {
             yield return entry.Current.Buffer;
+            foreach (var point in entry.Current.Points) yield return point.Buffer;
             if (entry.Alternate is { } other) yield return other.Buffer;
         }
     }
@@ -62,14 +63,22 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
     // index, so an export or failed preparation cannot evict playback's bakes.
     private IReadOnlyDictionary<Guid, Cached> _cache = ImmutableDictionary<Guid, Cached>.Empty;
 
-    public IPluginPlanBuilder Fork(AudioStorage storage) => new PluginRenderCache(renderer, registry)
+    private bool _capture = true;
+
+    public IPluginPlanBuilder Fork(AudioStorage storage, AudioPreparation mode = AudioPreparation.Edit)
     {
-        _availability = _availability,
-        _cache = _cache,
-        _storage = storage,
-        _lease = AudioBuffer.Retain(Buffers(_cache.Values)),
-        _jobs = Jobs
-    };
+        var fork = new PluginRenderCache(renderer, registry)
+        {
+            _storage = storage,
+            _capture = mode != AudioPreparation.Transient,
+            _jobs = Jobs
+        };
+        if (mode == AudioPreparation.Reprocess) return fork;
+        fork._availability = _availability;
+        fork._cache = _cache;
+        fork._lease = AudioBuffer.Retain(Buffers(_cache.Values));
+        return fork;
+    }
 
     /// <summary>Invalidate prepared audio when plugin availability or registry state changes.</summary>
     public void Clear()
@@ -88,22 +97,27 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
 
     // Clip placement and balance are applied after its bake. A track bake,
     // however, includes the timing, order and balance of all its inputs.
-    private static bool SameInput(object previous, object next)
+    private static bool SameEffects(ImmutableArray<EffectSpec> left, ImmutableArray<EffectSpec> right) =>
+        left == right || EffectPackages.Active(left).SequenceEqual(EffectPackages.Active(right));
+
+    private static bool SameInput(object previous, object next, bool compareChain = true)
     {
         static bool SameClip(AudioClip a, AudioClip b) =>
             a.AssetId == b.AssetId && a.SourceOffset == b.SourceOffset && a.Length == b.Length &&
-            a.Volume == b.Volume && a.Effects == b.Effects;
+            a.Volume == b.Volume;
         if (ReferenceEquals(previous, next)) return true;
-        if (previous is AudioClip a && next is AudioClip b) return SameClip(a, b);
+        if (previous is AudioClip a && next is AudioClip b)
+            return SameClip(a, b) && (!compareChain || SameEffects(a.Effects, b.Effects));
         if (previous is not AudioTrack x || next is not AudioTrack y ||
-            x.Volume != y.Volume || x.Effects != y.Effects || x.Clips.Length != y.Clips.Length) return false;
+            x.Volume != y.Volume || x.Clips.Length != y.Clips.Length ||
+            (compareChain && !SameEffects(x.Effects, y.Effects))) return false;
         if (x.Clips == y.Clips) return true;
         for (var i = 0; i < x.Clips.Length; i++)
         {
             var left = x.Clips[i];
             var right = y.Clips[i];
             if (left.Start != right.Start || left.Pan != right.Pan || left.Muted != right.Muted ||
-                !SameClip(left, right)) return false;
+                !SameClip(left, right) || !SameEffects(left.Effects, right.Effects)) return false;
         }
         return true;
     }
@@ -175,6 +189,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         var assets = project.Assets.ToBuilder();
         var buffers = new Dictionary<Guid, AudioBuffer>();
         var staged = new Dictionary<Guid, Cached>();
+        var pressure = new CheckpointPressure();
         var remaining = AlternateFrames;
         var preparedClips = new HashSet<Guid>();
 
@@ -185,10 +200,14 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         Bake PrepareBuffer(Guid id, object description, bool mono, long duration, AudioBuffer[] sources, Action<AudioSpool> render)
         {
             // Layout/rate/source identity all affect audio, even when effect settings are unchanged.
-            if (_cache.TryGetValue(id, out var cached) && (!SameInput(cached.Description, description) ||
+            if (_cache.TryGetValue(id, out var cached) && (!SameInput(cached.Description, description, compareChain: false) ||
                 cached.Rate != project.SampleRate || cached.Mono != mono ||
                 !cached.Sources.AsSpan().SequenceEqual(sources))) cached = null;
 
+            // Only the outer chain may differ. Clip effects within a raw track
+            // mix are part of its input and must already have matched above.
+            var prior = cached;
+            if (cached is not null && !SameEffects(EffectsOf(cached.Description), EffectsOf(description))) cached = null;
             var current = cached?.Find(duration);
             if (current is null)
             {
@@ -196,11 +215,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                 var start = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
-                    using var spool = storage.Create(format, duration);
-                    render(spool);
-                    var audio = spool.Complete(cancellationToken);
-                    created.Add(audio);
-                    current = new(Guid.NewGuid(), audio);
+                    current = RenderChain(storage, format, duration, description, prior, render, created, pressure, cancellationToken);
                     storage.RecordBake(start, true);
                 }
                 catch (OperationCanceledException) { throw; }
@@ -214,12 +229,16 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
 
             // A new duration must still process every frame, including silence.
             // Keep the previous result for undo/redo unless the longer bake covers it.
-            var alternate = current == cached?.Current ? cached.Alternate : cached?.Current;
+            var alternate = ReferenceEquals(current, cached?.Current) ? cached.Alternate : cached?.Current;
             if (alternate is not null)
             {
                 if (alternate.Buffer.FrameCount > remaining ||
                     (description is AudioTrack track && CanTrimOutput(track.Effects))) alternate = null;
-                else remaining -= alternate.Buffer.FrameCount;
+                else
+                {
+                    remaining -= alternate.Buffer.FrameCount;
+                    if (alternate.Points.Length != 0) alternate = alternate with { Points = [] };
+                }
             }
 
             staged.Add(id, new(description, project.SampleRate, mono, sources, current, alternate));
@@ -257,8 +276,6 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                         AudioBlock.ApplyClipInput(block, mono, clip.Volume);
                         spool.Append(block);
                     }
-
-                    Process(spool, clip.Effects, format, cancellationToken);
                 });
 
                 // The baked source already includes clip effects and gain, so remove
@@ -299,7 +316,6 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
                         sourcePlan.Render(at, block, cancellationToken);
                         spool.Append(block);
                     }
-                    Process(spool, track.Effects, format, cancellationToken);
                 });
 
                 // Replace the baked track mix with one synthetic full-duration clip.
@@ -323,6 +339,7 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (_capture && _storage is not null) pressure.Trim(staged, _storage);
             var next = AudioBuffer.Retain(Buffers(staged.Values));
             _lease?.Dispose();
             _lease = next;
@@ -333,43 +350,34 @@ public sealed class PluginRenderCache(IPluginAudioRenderer renderer, PluginRegis
     }
 
     /// <summary>Process active built-in and native effects in their original serial order.</summary>
-    private void Process(AudioSpool spool, ImmutableArray<EffectSpec> chain, PcmFormat format, CancellationToken cancellationToken)
+    private void Process(SpoolAudioStream audio, EffectSpec spec, PcmFormat format, CancellationToken cancellationToken)
     {
-        // Preserve serial order across built-in/native boundaries, including normalizer input scans.
-        var audio = new SpoolAudioStream(spool, format.SampleRate, cancellationToken);
-        foreach (var spec in EffectPackages.Active(chain))
+        if (spec.Kind == EffectKind.RNNoise)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (spec.Bypassed) continue;
-
-            if (spec.Kind == EffectKind.RNNoise)
-            {
-                RNNoiseRenderer.Process(audio, cancellationToken);
-                continue;
-            }
-
-            if (spec.Kind == EffectKind.Plugin)
-            {
-                renderer.Process(spec.Plugin!, audio);
-                continue;
-            }
-
-            var effect = BuiltInEffectFactory.Shared.Create(spec, format);
-            if (effect is IPeakNormalizer normalizer)
-            {
-                // The working store contains the actual output of every preceding effect,
-                // including plugins, so normalization measures the correct input.
-                double peak = 0;
-                audio.Scan(block => peak = AudioBlock.Peak(block, peak));
-                normalizer.SetInputPeak(peak);
-            }
-
-            audio.Transform(block =>
-            {
-                effect.Process(block);
-                foreach (var sample in block)
-                    if (!float.IsFinite(sample)) throw new InvalidDataException("Effect chain produced non-finite audio.");
-            });
+            RNNoiseRenderer.Process(audio, cancellationToken);
+            return;
         }
+
+        if (spec.Kind == EffectKind.Plugin)
+        {
+            renderer.Process(spec.Plugin!, audio);
+            return;
+        }
+
+        var effect = BuiltInEffectFactory.Shared.Create(spec, format);
+        if (effect is IPeakNormalizer normalizer)
+        {
+            // Always scan the actual upstream output, including restored PCM.
+            double peak = 0;
+            audio.Scan(block => peak = AudioBlock.Peak(block, peak));
+            normalizer.SetInputPeak(peak);
+        }
+
+        audio.Transform(block =>
+        {
+            effect.Process(block);
+            foreach (var sample in block)
+                if (!float.IsFinite(sample)) throw new InvalidDataException("Effect chain produced non-finite audio.");
+        });
     }
 }

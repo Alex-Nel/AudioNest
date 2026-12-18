@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace AudioNest.Audio;
 
 /// <summary>One editor's budget, shared by imports, clock variants and plugin bakes.</summary>
-public sealed class AudioStorage
+public sealed partial class AudioStorage
 {
     private const int MiB = 1024 * 1024;
     public static string DefaultRoot => Path.Combine(
@@ -88,6 +88,11 @@ public sealed class AudioStorage
     internal SafeFileHandle CreateFile(long expectedBytes, AudioCache.Candidate? candidate)
     {
         CheckSpace(expectedBytes);
+        return CreateFile(candidate);
+    }
+
+    private SafeFileHandle CreateFile(AudioCache.Candidate? candidate)
+    {
         SafeFileHandle? file = null;
         try { file = candidate?.Create(); }
         catch (Exception e) when (AudioCache.Unavailable(e)) { }
@@ -127,6 +132,7 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
     private long _reserved;
     private bool _closed;
 
+    internal PcmFormat Format => _format;
     public long FrameCount => _samples / _format.Channels;
 
     internal AudioSpool(AudioStorage storage, PcmFormat format, long expectedFrames, AudioCache.Candidate? candidate = null)

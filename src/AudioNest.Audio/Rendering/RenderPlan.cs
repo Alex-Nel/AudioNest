@@ -50,6 +50,7 @@ public sealed class RenderPlan : IDisposable
     // Share the immutable descriptions so direct offline exports can protect their inputs.
     internal ImmutableArray<AudioAsset> Assets { get; }
     public int NormalizationAnalysisCount => _graph.NormalizationAnalysisCount;
+    internal bool ResetOnHandoff { get; set; }
     internal IReadOnlyDictionary<(Guid Id, bool Track, int Slot), NormalizationResult> Analyses => _graph.Analyses;
 
     public RenderPlan(AudioProject project, Func<Guid, AudioBuffer> getBuffer, IAudioEffectFactory? effects = null,
@@ -150,6 +151,9 @@ public sealed class RenderPlan : IDisposable
     /// <summary>Only the audio thread transfers matching envelopes and delays during a live handoff.</summary>
     public void AdoptStateFrom(RenderPlan previous)
     {
+        // Explicit reprocessing also discards potentially stale live envelopes and delays.
+        if (ResetOnHandoff) return;
+
         static void Transfer(IAudioProcessor[] next, EffectSpec[] descriptions, IAudioProcessor[] old, EffectSpec[] oldDescriptions)
         {
             for (var i = 0; i < next.Length; i++)

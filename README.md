@@ -183,6 +183,10 @@ create a portable copy containing only the media still in use.
 
 Cancelling a background plugin refresh keeps the previous audio playing.
 Use **Tools → Refresh plugins** to retry with the current plugin catalog.
+If processed audio sounds stale, choose **Tools → Reprocess timeline audio**.
+This rebuilds effects and normalization from the current decoded media, resets
+live effect state and keeps your edits, history and cursor. Press **Esc** to
+cancel and keep the previous audio. It does not reread original files.
 
 Keep the `.audionest` file and its sibling `.media` folder together. AudioNest
 checks the SHA-256 filenames of portable originals on open and save. If a copy
@@ -218,6 +222,13 @@ from that session to repair the copy. Otherwise restore the file from backup.
   active clips remain playable and release space when closed. Temporary
   processing files and open audio can use additional space. Always keep
   the original media: projects never depend on the cache.
+- AudioNest can reuse up to four intermediate results per clip or track when
+  you edit later effects in a chain. These temporary checkpoints share a
+  24 MiB allowance within the PCM memory budget and up to 512 MiB on disk
+  across windows. Disk writes are also limited by free space and 10% of the
+  configured decode cache limit. Oversized results are skipped. **Audio
+  Diagnostics** reports usage and estimated processing skipped before copy
+  costs. Plugins that generate random audio may sound different after a rebuild.
 - The final mix is still safety-clamped, not loudness-normalized. Unchanged dynamics retain envelopes across live mix edits.
 - Newly edited/bypassed effects and seeks restart their envelopes without pre-roll or parameter crossfades.
 - Monitoring, overdub playback, and recording-time effects are unavailable.

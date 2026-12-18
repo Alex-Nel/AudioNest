@@ -912,7 +912,8 @@ public sealed class StreamingTests
         };
         library.Add(TestProjects.AssetId, TestProjects.Buffer(17413, 0.1f));
         engine.Publish(await engine.PrepareAsync(project), false);
-        Assert.Equal(2, Directory.GetFiles(temp.Path).Length);
+        Assert.Equal(1, library.Storage.Checkpoints.Count);
+        Assert.Equal(3, Directory.GetFiles(temp.Path).Length); // Clip, track and pre-normalization PCM.
         using var copy = await engine.PrepareAsync(project);
         Assert.Equal(2, renderer.Calls);
         var metrics = engine.Diagnostics.Snapshot();
@@ -923,6 +924,7 @@ public sealed class StreamingTests
         copy.Render(17412, tail);
         Assert.Equal(0.75f, tail[0], 5);
         copy.Dispose();
+        Assert.Equal(0, library.Storage.Checkpoints.Count);
         Assert.Empty(Directory.GetFiles(temp.Path));
     }
 }

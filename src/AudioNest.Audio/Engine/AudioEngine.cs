@@ -3,6 +3,9 @@ using AudioNest.Hardware;
 
 namespace AudioNest.Audio;
 
+/// <summary>Previews and exports consume existing checkpoints. Reprocessing starts from decoded media.</summary>
+public enum AudioPreparation { Edit, Transient, Reprocess }
+
 public readonly record struct AudioEngineState(TransportState Transport, RecordingState Recording, Exception? PreparationError)
 {
     public bool CanPlay => !Transport.IsPlaying && Transport.Duration > 0 &&
@@ -47,7 +50,7 @@ public interface IAudioEngine : IDisposable
     bool NeedsWorker(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null);
     RenderPlan Prepare(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null);
     Task<RenderPlan> PrepareAsync(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default, AudioPreparation mode = AudioPreparation.Edit);
     /// <summary>Publish a fresh plan. Only stopped replacements can set the cursor.
     /// On failure the prior plan and cursor remain installed.</summary>
     void Publish(RenderPlan plan, bool live, long? position = null);
@@ -78,7 +81,8 @@ public sealed class AudioEngine : IAudioEngine
         _preparation = new PlanPreparation(Media, plugins);
         Devices = new AudioDeviceService(backend, _transport);
         Diagnostics = new(_transport, _recording, Media.Storage);
-        Export = new AudioExportService(backend, (project, token) => PrepareAsync(project, cancellationToken: token), Diagnostics);
+        Export = new AudioExportService(backend, (project, token) =>
+            PrepareAsync(project, cancellationToken: token, mode: AudioPreparation.Transient), Diagnostics);
     }
 
     public AudioDiagnostics Diagnostics { get; }
@@ -98,22 +102,26 @@ public sealed class AudioEngine : IAudioEngine
 
     // Interactive edits need immediate success/failure before the UI commits their metadata.
     public RenderPlan Prepare(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null)
+        => Build(project, staged, AudioPreparation.Edit);
+
+    private RenderPlan Build(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged, AudioPreparation mode)
     {
         _lifetime.EnsureIdle();
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
-        var plan = _preparation.Build(project, _transport.CurrentPlan, staged);
+        var plan = _preparation.Build(project, _transport.CurrentPlan, staged, mode);
         Diagnostics.PlanBuilt(start);
         return plan;
     }
 
     /// <summary>Build a detached plan without changing playback or the library index.</summary>
     public async Task<RenderPlan> PrepareAsync(AudioProject project, IReadOnlyDictionary<Guid, AudioBuffer>? staged = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, AudioPreparation mode = AudioPreparation.Edit)
     {
         cancellationToken.ThrowIfCancellationRequested();
         _lifetime.EnsureIdle();
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
-        var plan = await _preparation.BuildAsync(project, _transport.CurrentPlan, staged, cancellationToken);
+        var plan = await _preparation.BuildAsync(project, _transport.CurrentPlan, staged, cancellationToken, mode);
+        plan.ResetOnHandoff = mode == AudioPreparation.Reprocess;
         Diagnostics.PlanBuilt(start);
         return plan;
     }
@@ -127,9 +135,10 @@ public sealed class AudioEngine : IAudioEngine
         _lifetime.PreparationError = null;
     }
 
-    public void Preview(AudioProject project)
+    public void Preview(AudioProject project) => ReplaceLive(Build(project, null, AudioPreparation.Transient));
+
+    private void ReplaceLive(RenderPlan plan)
     {
-        var plan = Prepare(project);
         try { Publish(plan, live: true); }
         catch { plan.Dispose(); throw; }
     }
@@ -137,7 +146,7 @@ public sealed class AudioEngine : IAudioEngine
     public void RefreshPlugins(AudioProject project)
     {
         _lifetime.EnsureIdle();
-        try { Preview(project); }
+        try { ReplaceLive(Prepare(project)); }
         catch (Exception error)
         {
             _lifetime.PreparationError = error;
