@@ -45,7 +45,8 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
         var outputs = plugin.OutputBuses.First(b => !b.IsAuxiliary).ChannelCount;
         var mainInputs = plugin.InputBuses.First(b => !b.IsAuxiliary).ChannelCount;
         var frames = audio.FrameCount;
-        var scratch = new float[block * 2];
+        using var rental = new OfflineScratch(block * 2);
+        var scratch = rental.Samples;
         var end = checked(frames + latency);
 
         // Render extra zero-input frames, then discard the reported latency from the front.
@@ -54,7 +55,7 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
         {
             var count = (int)Math.Min(block, end - at);
             var available = (int)Math.Clamp(frames - at, 0, count);
-            if (available > 0) audio.Read(at, scratch.AsSpan(0, available * 2));
+            if (available > 0) audio.Read(at, scratch[..(available * 2)]);
 
             // Native buses are planar. Feed main inputs from interleaved stereo,
             // averaging for mono and leaving auxiliary inputs and drain frames silent.
@@ -88,7 +89,7 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
                 scratch[(i - skip) * 2 + 1] = right[i];
             }
             // Nonnegative latency means output only overwrites frames already read.
-            if (skip < count) audio.Write(at + skip - latency, scratch.AsSpan(0, (count - skip) * 2));
+            if (skip < count) audio.Write(at + skip - latency, scratch[..((count - skip) * 2)]);
         }
     }
 }

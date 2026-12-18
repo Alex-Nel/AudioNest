@@ -8,6 +8,31 @@ namespace AudioNest.Tests;
 
 public sealed partial class PluginTests
 {
+    [Fact]
+    [Trait("Category", "AudioAllocation")]
+    public void RamBakeAllocatesOnlyOneFullSizePcmArray()
+    {
+        const int frames = 48000 * 5;
+        var project = Chain(TestProjects.Create(frames), false, Plugin(1),
+            new(EffectKind.Gain, .65f), new(EffectKind.Normalizer, .9f));
+        using var source = SignalBuffer(frames);
+        using var root = new PluginRenderCache(new GainRenderer());
+        var storage = new AudioStorage();
+        void Bake()
+        {
+            using var cache = root.Fork(storage, AudioPreparation.Transient);
+            using var plan = cache.Prepare(project, _ => source);
+        }
+
+        Bake();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Bake();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var pcm = frames * ProjectPcm.BytesPerFrame;
+        Assert.InRange(allocated, pcm, pcm + 128 * 1024);
+        Assert.Equal(0, storage.ResidentBytes);
+    }
+
     // Unknown readers must remain serial. Wrap the same PCM to exercise that
     // fallback as a reference without a production setting for worker count.
     private sealed class SerialSource(IAudioSource source) : IAudioSource
@@ -98,6 +123,35 @@ public sealed partial class PluginTests
             offset += block.Length;
         }, null);
         Assert.Equal(expected.Length, offset);
+    }
+
+    [Fact]
+    public void ExportAcrossSparseClipBoundariesMatchesSerialSamples()
+    {
+        const int frames = 20011;
+        using var source = SignalBuffer(frames);
+        var project = Workload(frames, 1, 1, EffectKind.NoiseReduction);
+        var track = project.Tracks[0];
+        var input = track.Clips[0];
+        AudioClip Clip(long start, long length) => input with { Id = Guid.NewGuid(), Start = start, Length = length };
+        project = project with { Tracks = [track with
+        {
+            Clips = [Clip(4095, 3), Clip(133, 3900), Clip(0, 2011), Clip(8193, 58),
+                Clip(17500, 500), Clip(16901, 910), Clip(16901, 912)]
+        }] };
+        using var plan = new RenderPlan(project, _ => source);
+        var expected = new float[plan.Duration * 2];
+        plan.Render(0, expected);
+        for (var repeat = 0; repeat < 2; repeat++)
+        {
+            var at = 0;
+            AudioExporter.RenderBlocks(plan, default, block =>
+            {
+                Assert.True(block.SequenceEqual(expected.AsSpan(at, block.Length)));
+                at += block.Length;
+            }, null);
+            Assert.Equal(expected.Length, at);
+        }
     }
 
     [Fact]

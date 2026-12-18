@@ -8,8 +8,8 @@ internal sealed class ExportMixer
 {
     private readonly PreparedTrack[] _tracks;
     private readonly AudioMixer _mixer;
-    private readonly AudioMixer[] _lanes;
-    private readonly float[][] _blocks;
+    private const int BlockSamples = AudioExporter.BlockFrames * 2;
+    private readonly int _width;
     private readonly bool _parallelTracks;
     private readonly PreparedTrack[] _active;
 
@@ -19,13 +19,7 @@ internal sealed class ExportMixer
         _mixer = mixer;
         _parallelTracks = parallelTracks;
         _active = parallelTracks ? new PreparedTrack[tracks.Length] : [];
-        _lanes = new AudioMixer[OfflineWork.Width];
-        _blocks = new float[OfflineWork.Width][];
-        for (var i = 0; i < _lanes.Length; i++)
-        {
-            _lanes[i] = new(false, false);
-            _blocks[i] = new float[AudioExporter.BlockFrames * 2];
-        }
+        _width = Math.Min(OfflineWork.Width, parallelTracks ? tracks.Length : tracks.Max(t => t.Clips.Length));
     }
 
     internal static ExportMixer? Create(PreparedTrack[] tracks, AudioMixer mixer)
@@ -51,6 +45,10 @@ internal sealed class ExportMixer
     {
         output.Clear();
         var length = output.Length;
+        // Workers only borrow disjoint regions until Run joins them. No
+        // per-lane mixer or scratch array survives this export block.
+        using var rental = new OfflineScratch(_width * BlockSamples);
+        var blocks = rental.Buffer;
         if (_parallelTracks)
         {
             // Do not dispatch silent tracks in sparse projects. A track chain
@@ -59,19 +57,24 @@ internal sealed class ExportMixer
             foreach (var track in _tracks)
                 if (track.Effects.Length != 0 || !track.Schedule.Overlapping(start, start + length / 2).IsEmpty)
                     _active[active++] = track;
-            for (var at = 0; at < active; at += _lanes.Length)
+            using var scratch = new OfflineScratch(_width * AudioBlock.Frames * 2);
+            var clipBuffers = scratch.Buffer;
+            for (var at = 0; at < active; at += _width)
             {
-                var count = Math.Min(_lanes.Length, active - at);
+                var count = Math.Min(_width, active - at);
                 OfflineWork.Run(count, lane =>
                 {
                     var track = _active[at + lane];
-                    var block = _blocks[lane].AsSpan(0, length);
+                    var block = blocks.AsSpan(lane * BlockSamples, length);
+                    var clipScratch = clipBuffers.AsSpan(lane * AudioBlock.Frames * 2, AudioBlock.Frames * 2);
                     block.Clear();
                     for (var i = 0; i < length; i += AudioBlock.Frames * 2)
                     {
                         token.ThrowIfCancellationRequested();
                         var slice = block.Slice(i, Math.Min(AudioBlock.Frames * 2, length - i));
-                        _lanes[lane].MixClips(track.Schedule, start + i / 2, slice, false, token);
+                        var from = start + i / 2;
+                        var matches = track.Schedule.Overlapping(from, from + slice.Length / 2);
+                        AudioMixer.MixActive(track.Schedule, matches, from, slice, clipScratch, false, token);
                         _mixer.FinishTrack(track, slice);
                     }
                 }, token);
@@ -80,57 +83,67 @@ internal sealed class ExportMixer
                 for (var lane = 0; lane < count; lane++)
                 {
                     var track = _active[at + lane];
-                    AudioMixer.Add(_blocks[lane].AsSpan(0, length), output, track.Left, track.Right);
+                    AudioMixer.Add(blocks.AsSpan(lane * BlockSamples, length), output, track.Left, track.Right);
                 }
             }
         }
         else
         {
+            using var mix = new OfflineScratch(BlockSamples);
             foreach (var track in _tracks)
-            {
-                for (var i = 0; i < length; i += AudioBlock.Frames * 2)
-                    MixClips(track, start + i / 2, output.Slice(i, Math.Min(AudioBlock.Frames * 2, length - i)), token);
-            }
+                MixClips(track, start, output, mix.Samples[..length], blocks, token);
         }
         _mixer.FinishOutput(output, start, duration);
     }
 
-    private void MixClips(PreparedTrack track, long start, Span<float> output, CancellationToken token)
+    private void MixClips(PreparedTrack track, long start, Span<float> output, Span<float> mix,
+        float[] blocks, CancellationToken token)
     {
         var end = start + output.Length / 2;
         var schedule = track.Schedule;
         var active = schedule.Overlapping(start, end).Length;
         if (active == 0 && track.Effects.Length == 0) return;
-        var mix = _mixer.TrackScratch.AsSpan(0, output.Length);
         mix.Clear();
-        if (active == 1)
-            _mixer.MixClips(schedule, start, mix, false, token);
-        else if (active > 1)
-            MixOverlaps(schedule, active, start, end, mix, token);
-        _mixer.FinishTrack(track, mix);
+        if (active > 1) MixOverlaps(schedule, active, start, end, mix, blocks, token);
+        for (var i = 0; i < mix.Length; i += AudioBlock.Frames * 2)
+        {
+            var slice = mix.Slice(i, Math.Min(AudioBlock.Frames * 2, mix.Length - i));
+            if (active == 1) _mixer.MixClips(schedule, start + i / 2, slice, false, token);
+            _mixer.FinishTrack(track, slice);
+        }
         AudioMixer.Add(mix, output, track.Left, track.Right);
     }
 
-    private void MixOverlaps(ClipSchedule schedule, int active, long start, long end, Span<float> mix, CancellationToken token)
+    private void MixOverlaps(ClipSchedule schedule, int active, long start, long end, Span<float> mix,
+        float[] blocks, CancellationToken token)
     {
-        for (var at = 0; at < active; at += _lanes.Length)
+        // Dispatch once per export block, preserving the original quantum
+        // boundaries even for a clip beginning partway through a quantum.
+        for (var at = 0; at < active; at += _width)
         {
-            var count = Math.Min(_lanes.Length, active - at);
+            var count = Math.Min(_width, active - at);
             OfflineWork.Run(count, lane =>
             {
                 var clip = schedule.Match(at + lane);
                 var from = Math.Max(start, clip.Clip.Start);
                 var to = Math.Min(end, clip.Clip.End);
-                var samples = _blocks[lane].AsSpan(0, (int)(to - from) * 2);
-                AudioMixer.FillClip(clip, from - clip.Clip.Start, samples, false, token);
-                AudioMixer.Process(samples, clip.Effects);
+                for (var frame = from; frame < to;)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var remaining = AudioBlock.Frames - (frame - start) % AudioBlock.Frames;
+                    var frames = (int)Math.Min(remaining, to - frame);
+                    var samples = blocks.AsSpan(lane * BlockSamples + (int)(frame - from) * 2, frames * 2);
+                    AudioMixer.FillClip(clip, frame - clip.Clip.Start, samples, false, token);
+                    AudioMixer.Process(samples, clip.Effects);
+                    frame += frames;
+                }
             }, token);
             for (var lane = 0; lane < count; lane++)
             {
                 var clip = schedule.Match(at + lane);
                 var from = Math.Max(start, clip.Clip.Start);
                 var to = Math.Min(end, clip.Clip.End);
-                AudioMixer.Add(_blocks[lane].AsSpan(0, (int)(to - from) * 2),
+                AudioMixer.Add(blocks.AsSpan(lane * BlockSamples, (int)(to - from) * 2),
                     mix[((int)(from - start) * 2)..], clip.Left, clip.Right);
             }
         }
