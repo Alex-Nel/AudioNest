@@ -504,7 +504,7 @@ public sealed class PlaybackAndInspectorTests
         Assert.Equal(2, window.GetVisualDescendants().OfType<EffectParameterSlider>().Count(s => s.DataContext is GainEffectEditorViewModel));
         var artifactDirectory = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(artifactDirectory);
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifactDirectory, "inspector-sections.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifactDirectory, "inspector-sections.png"), PngOptions.Default);
         Close(window, vm);
     }
 

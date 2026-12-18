@@ -7,7 +7,7 @@
   <Grid Margin="20" RowDefinitions="Auto,Auto,Auto,*,Auto">
     <TextBlock Text="Export audio" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16" />
     <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
-      <TextBox x:Name="OutputPathBox" Text="{Binding Path}" Watermark="Output file location" />
+      <TextBox x:Name="OutputPathBox" Text="{Binding Path}" PlaceholderText="Output file location" />
       <Button Grid.Column="1" Content="Browse…" Click="BrowseClick" Margin="8,0,0,0" />
     </Grid>
     <Grid Grid.Row="2" ColumnDefinitions="80,*">

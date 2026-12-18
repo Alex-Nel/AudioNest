@@ -211,7 +211,7 @@ public sealed class GroupAndRecordingTests
         Assert.Empty(vm.Project.Tracks[0].Clips);
         var directoryPath = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(directoryPath);
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(directoryPath, "recording-live.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(directoryPath, "recording-live.png"), PngOptions.Default);
         await vm.StopAsync();
         Assert.Null(vm.LiveRecording);
         Assert.Equal(48000, vm.Project.Tracks[0].Clips.Single().Length);
@@ -278,7 +278,7 @@ public sealed class GroupAndRecordingTests
         Assert.True(window.FindControl<Button>("ExportButton")!.IsEnabled);
         var artifactDirectory = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(artifactDirectory);
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifactDirectory, "export-options.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifactDirectory, "export-options.png"), PngOptions.Default);
         Click(window, window.FindControl<Button>("ExportButton")!, new Point(20, 12));
         Assert.False(window.IsVisible);
     }

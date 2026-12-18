@@ -504,7 +504,7 @@ public sealed class EffectPackageTests
         Directory.CreateDirectory(artifacts);
         header.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "⋯")).ContextMenu!.Close();
         Layout();
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"effect-package-{track}.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"effect-package-{track}.png"), PngOptions.Default);
         vm.New(); window.Close(); Layout();
     }
 
@@ -641,7 +641,7 @@ public sealed class EffectPackageTests
         Assert.Same(before, vm.Project);
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(artifacts);
-        using (var frame = manager.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, "effect-package-manager.png"));
+        using (var frame = manager.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, "effect-package-manager.png"), PngOptions.Default);
         manager.Close(); owner.Close(); Layout();
     }
 

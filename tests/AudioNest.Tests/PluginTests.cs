@@ -517,13 +517,13 @@ public sealed class PluginTests
         Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "Open plugin interface…"));
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(artifacts);
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, "plugin-inspector.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, "plugin-inspector.png"), PngOptions.Default);
         var manager = new PluginManagerWindow(registry);
         manager.Show(window); Layout();
         Assert.Equal(new[] { "Add files…", "Add folder / bundle…", "Scan standard folders", "Rescan registered" },
             manager.GetVisualDescendants().OfType<WrapPanel>().Single().Children.OfType<Button>().Select(b => b.Content?.ToString()).ToArray());
         manager.GetVisualDescendants().OfType<ListBox>().Single().SelectedIndex = 0; Layout();
-        using (var frame = manager.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, "plugin-manager.png"));
+        using (var frame = manager.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, "plugin-manager.png"), PngOptions.Default);
         manager.Close(); Layout();
         vm.ClearSelection();
         Assert.False(add.Command.CanExecute(null));

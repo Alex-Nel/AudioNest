@@ -9,7 +9,9 @@ namespace AudioNest.Tests;
 
 public sealed class PhysicalDeviceFactAttribute : FactAttribute
 {
-    public PhysicalDeviceFactAttribute()
+    public PhysicalDeviceFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null,
+        [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (Environment.GetEnvironmentVariable("AUDIONEST_PHYSICAL_DEVICE") is not ("Playback" or "Capture"))
             Skip = "Use scripts/Test-AudioDevice.ps1 to select a physical device run.";

@@ -297,7 +297,7 @@ public sealed class PackageInspectorRefinementTests
         Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "↑") ||
             Equals(b.Content, "↓") || Equals(b.Content, "Add effect to package…"));
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts"); Directory.CreateDirectory(artifacts);
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"package-box-{dark}-{width}.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"package-box-{dark}-{width}.png"), PngOptions.Default);
         Close(vm, window);
     }
 

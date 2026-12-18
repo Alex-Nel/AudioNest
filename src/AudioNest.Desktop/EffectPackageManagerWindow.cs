@@ -16,7 +16,7 @@ public sealed partial class EffectPackageManagerWindow : Window
 {
     private readonly MainViewModel _main;
     private readonly ListBox _list = new() { Name = "PackageList" };
-    private readonly TextBox _search = new() { Name = "PackageSearch", Watermark = "Search packages…" };
+    private readonly TextBox _search = new() { Name = "PackageSearch", PlaceholderText = "Search packages…" };
     private readonly TextBlock _description = new() { Name = "PackageDetailDescription", TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _effects = new() { Name = "PackageDetailEffects", TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = new() { Name = "PackageStatus", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.IndianRed, IsVisible = false };

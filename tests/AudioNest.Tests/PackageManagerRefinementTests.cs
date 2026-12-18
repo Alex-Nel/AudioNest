@@ -163,7 +163,7 @@ public sealed class PackageManagerRefinementTests
         Assert.Equal("", sections[1].Text);
         search.Text = ""; Layout();
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts"); Directory.CreateDirectory(artifacts);
-        using (var frame = manager.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"package-manager-{dark}-{width}.png"));
+        using (var frame = manager.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"package-manager-{dark}-{width}.png"), PngOptions.Default);
         manager.Close(); owner.Close(); Layout();
     }
 

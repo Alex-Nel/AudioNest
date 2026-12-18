@@ -32,7 +32,7 @@ public sealed class TrackInspectorTests
         var directory = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(directory);
         using var frame = window.CaptureRenderedFrame();
-        frame!.Save(Path.Combine(directory, name + ".png"));
+        frame!.Save(Path.Combine(directory, name + ".png"), PngOptions.Default);
     }
     private static void Close(Window window, MainViewModel vm) { vm.New(); window.Close(); Layout(); }
 

@@ -460,7 +460,7 @@ public sealed class NoiseAndAmplifierTests
         Assert.Empty(track ? vm.SelectedTrack!.Clips[0].Effects : vm.SelectedTrack!.Effects);
         var artifactDirectory = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         Directory.CreateDirectory(artifactDirectory);
-        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifactDirectory, track ? "new-track-effects.png" : "new-clip-effects.png"));
+        using (var frame = window.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifactDirectory, track ? "new-track-effects.png" : "new-clip-effects.png"), PngOptions.Default);
         vm.Inspector.Effects[0].Remove.Execute(null);
         Assert.Single(vm.Inspector.Effects);
         vm.Undo();

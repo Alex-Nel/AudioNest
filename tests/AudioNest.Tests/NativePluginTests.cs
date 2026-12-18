@@ -8,7 +8,9 @@ namespace AudioNest.Tests;
 
 public sealed class NativePluginFactAttribute : FactAttribute
 {
-    public NativePluginFactAttribute()
+    public NativePluginFactAttribute([System.Runtime.CompilerServices.CallerFilePath] string? sourceFilePath = null,
+        [System.Runtime.CompilerServices.CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AUDIONEST_VST_FIXTURES")))
             Skip = "Run scripts/Test-NativePlugins.ps1 to build and test native VST 2 / VST 3 fixtures.";

@@ -42,7 +42,7 @@ public sealed class ClipHeaderVisualTests
         var canvas = window.FindControl<TimelineControl>("TimelineClips")!;
         using var frame = window.CaptureRenderedFrame();
         using var stream = new MemoryStream();
-        frame!.Save(stream); stream.Position = 0;
+        frame!.Save(stream, PngOptions.Default); stream.Position = 0;
         using var pixels = SKBitmap.Decode(stream);
         SKColor Pixel(double x, double y)
         {
@@ -65,7 +65,7 @@ public sealed class ClipHeaderVisualTests
         });
         Assert.Same(project, vm.Project);
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts"); Directory.CreateDirectory(artifacts);
-        frame.Save(Path.Combine(artifacts, $"clip-header-{dark}-{selected}-{height}.png"));
+        frame.Save(Path.Combine(artifacts, $"clip-header-{dark}-{selected}-{height}.png"), PngOptions.Default);
         // Clicking the title strip still selects; dragging it still moves a clip.
         var press = canvas.TranslatePoint(new Point(80, 18), window)!.Value;
         window.MouseDown(press, MouseButton.Left); window.MouseUp(press, MouseButton.Left); Layout();
@@ -118,7 +118,7 @@ public sealed class ClipHeaderVisualTests
         var canvas = window.FindControl<TimelineControl>("TimelineClips")!;
         using var frame = window.CaptureRenderedFrame();
         using var stream = new MemoryStream();
-        frame!.Save(stream); stream.Position = 0;
+        frame!.Save(stream, PngOptions.Default); stream.Position = 0;
         using var pixels = SKBitmap.Decode(stream);
         SKColor Pixel(int x, int y)
         {
@@ -141,7 +141,7 @@ public sealed class ClipHeaderVisualTests
         Assert.Equal(outline, Pixel(280, height - 9));
         Assert.Same(project, vm.Project);
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts"); Directory.CreateDirectory(artifacts);
-        frame.Save(Path.Combine(artifacts, $"waveform-contained-{dark}-{selected}-{height}-{recording}.png"));
+        frame.Save(Path.Combine(artifacts, $"waveform-contained-{dark}-{selected}-{height}-{recording}.png"), PngOptions.Default);
         if (recording) await vm.StopAsync();
         vm.New(); window.Close(); Layout();
     }
@@ -178,7 +178,7 @@ public sealed class ClipHeaderVisualTests
         var canvas = window.FindControl<TimelineControl>("TimelineClips")!;
         using var frame = window.CaptureRenderedFrame();
         using var stream = new MemoryStream();
-        frame!.Save(stream); stream.Position = 0;
+        frame!.Save(stream, PngOptions.Default); stream.Position = 0;
         using var pixels = SKBitmap.Decode(stream);
         SKColor Pixel(int y)
         {
@@ -198,7 +198,7 @@ public sealed class ClipHeaderVisualTests
         }
         Assert.Same(before, vm.Project);
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts"); Directory.CreateDirectory(artifacts);
-        frame.Save(Path.Combine(artifacts, $"clip-gaps-{dark}-{selected}.png"));
+        frame.Save(Path.Combine(artifacts, $"clip-gaps-{dark}-{selected}.png"), PngOptions.Default);
         // The newly exposed top edge and bottom gap agree with hit testing.
         var first = vm.Project.Tracks[0];
         var pointAtTop = canvas.TranslatePoint(new Point(80, 6.5), window)!.Value;

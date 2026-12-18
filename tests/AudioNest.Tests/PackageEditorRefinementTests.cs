@@ -91,7 +91,7 @@ public sealed class PackageEditorRefinementTests
         Assert.Equal(ColorOf(Named<Border>(owner, "Inspector").Background), ColorOf(editor.Background));
         vm.IsDarkMode = dark; Layout();
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts"); Directory.CreateDirectory(artifacts);
-        using (var frame = editor.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"package-editor-{dark}-{width}.png"));
+        using (var frame = editor.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"package-editor-{dark}-{width}.png"), PngOptions.Default);
         editor.Close(); owner.Close(); Layout();
     }
 

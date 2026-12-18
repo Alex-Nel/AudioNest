@@ -520,7 +520,7 @@ public sealed class AudioDeviceSettingsTests
         Assert.Null(f.Backend.Recording);
         var artifacts = Path.Combine(AppContext.BaseDirectory, "ui-artifacts");
         System.IO.Directory.CreateDirectory(artifacts);
-        using (var frame = dialog.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"audio-devices-{dark}.png"));
+        using (var frame = dialog.CaptureRenderedFrame()) frame!.Save(Path.Combine(artifacts, $"audio-devices-{dark}.png"), PngOptions.Default);
         Click(dialog, dialog.FindControl<Button>("CancelDevicesButton")!);
         Assert.Equal(new(), f.Settings.Current);
         Assert.False(File.Exists(f.SettingsPath));
