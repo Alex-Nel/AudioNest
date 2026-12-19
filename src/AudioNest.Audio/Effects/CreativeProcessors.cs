@@ -23,19 +23,18 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
     }
 
     public long TailFrames { get; }
+    public bool CanSkipSilence => _empty;
 
     /// <summary>Mix dry and wet frames until the delay tail expires.</summary>
     public void Process(Span<float> samples)
     {
-        if (_spec.Mix == 0)
-            return;
+        if (_spec.Mix == 0 || (_empty && AudioBlock.IsSilent(samples))) return;
 
         for (var frame = 0; frame < samples.Length; frame += Channels)
         {
             var silent = true;
             for (var ch = 0; ch < Channels; ch++)
-                if (samples[frame + ch] != 0) silent
-                 = false;
+                if (samples[frame + ch] != 0) silent = false;
             if (!silent)
             {
                 _silentFrames = 0;
@@ -243,6 +242,8 @@ internal sealed class ReverbProcessor : DelayEffectProcessor
 /// affect the dry signal. No oversampling: high drive can alias.</summary>
 internal sealed class DistortionProcessor : IAudioProcessor
 {
+    public bool CanSkipSilence => true;
+
     private readonly double _drive;
     private readonly double _output;
     private readonly float _mix;
@@ -258,7 +259,7 @@ internal sealed class DistortionProcessor : IAudioProcessor
     /// <summary>Blend the untouched dry signal with memoryless tanh saturation.</summary>
     public void Process(Span<float> samples)
     {
-        if (_mix == 0) return;
+        if (_mix == 0 || AudioBlock.IsSilent(samples)) return;
         for (var i = 0; i < samples.Length; i++)
             samples[i] = (float)(samples[i] * (1 - _mix) + Math.Tanh(samples[i] * _drive) * _output * _mix);
     }

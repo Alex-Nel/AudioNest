@@ -15,6 +15,7 @@ internal sealed class PeakNormalizerProcessor(float target) : IPeakNormalizer
 {
     // Preparation measures the entire upstream signal once; Process only applies its fixed gain.
     private double _gain = 1;
+    public bool CanSkipSilence => true;
     public void SetInputPeak(double peak) => _gain = peak > 0 ? target / peak : 1;
 
     /// <summary>Scale samples by the gain computed from the prepared input peak.</summary>
@@ -32,6 +33,9 @@ internal sealed class CompressorProcessor : IAudioProcessor
     private readonly double _attack;
     private readonly double _release;
     private double _reductionDb;
+
+    public bool CanSkipSilence => _reductionDb == 0 ||
+        (double.IsFinite(_reductionDb) && _release * _reductionDb == _reductionDb);
     
     /// <summary>Precompute attack and release smoothing at the output sample rate.</summary>
     public CompressorProcessor(EffectSpec spec, PcmFormat format)
@@ -45,6 +49,14 @@ internal sealed class CompressorProcessor : IAudioProcessor
     /// <summary>Apply a shared, smoothed gain reduction to each frame's channels.</summary>
     public void Process(Span<float> samples)
     {
+        // Silence always targets zero reduction. The gain need not be
+        // converted back to amplitude until there is a sample to scale.
+        if (double.IsFinite(_reductionDb) && AudioBlock.IsSilent(samples))
+        {
+            AudioBlock.AdvanceEnvelope(ref _reductionDb, -0d, _release, samples.Length / _channels);
+            return;
+        }
+
         for (var frame = 0; frame < samples.Length; frame += _channels)
         {
             var peak = 0d;
@@ -80,6 +92,9 @@ internal sealed class LimiterProcessor : IAudioProcessor
     private readonly int _channels;
     private readonly double _release;
     private double _gain = 1;
+
+    public bool CanSkipSilence => _gain == 1 || 1 + _release * (_gain - 1) == _gain;
+
     /// <summary>Prepare the ceiling and recovery rate for frame-by-frame limiting.</summary>
     public LimiterProcessor(EffectSpec spec, PcmFormat format)
     {
@@ -93,7 +108,15 @@ internal sealed class LimiterProcessor : IAudioProcessor
     {
         // At unity an entire in-range block leaves the envelope unchanged.
         // During release every frame must still advance the original recurrence.
-        if (_gain == 1 && AudioBlock.WithinCeiling(samples, _ceiling)) return;
+        if (_gain == 1)
+        {
+            if (AudioBlock.WithinCeiling(samples, _ceiling)) return;
+        }
+        else if (AudioBlock.IsSilent(samples))
+        {
+            AudioBlock.AdvanceEnvelope(ref _gain, 1, _release, samples.Length / _channels);
+            return;
+        }
 
         for (var frame = 0; frame < samples.Length; frame += _channels)
         {

@@ -209,6 +209,11 @@ clips in parallel. Each job uses up to four CPU threads, depending on the
 machine. Effect order and mix order stay fixed. Live playback uses prepared
 audio and never waits for these workers.
 
+During playback and export, AudioNest skips gaps on a track once all its
+effects have settled. Echo and reverb tails continue to play, and dynamics
+and Multiband noise reduction keep updating until their state stops changing.
+There is no loudness threshold for skipping quiet audio.
+
 When the normalizer is the first active effect on a clip, AudioNest can
 reuse exact waveform peaks, accounting for trims, clip volume and mono
 mixing. Track normalization and normalization after other effects still

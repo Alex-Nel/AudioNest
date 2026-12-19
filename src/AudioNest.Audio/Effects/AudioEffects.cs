@@ -13,6 +13,9 @@ public interface IAudioProcessor
     void Process(Span<float> interleavedSamples);
     /// <summary>Clear any envelope, delay, or filter state before a new render.</summary>
     void Reset();
+    /// <summary>True when a cleared block stays silent and leaves the processor state unchanged.</summary>
+    // Unknown processors may generate audio even before their first input.
+    bool CanSkipSilence => false;
     // Maximum zero-input drain before the processor guarantees empty state.
     long TailFrames => 0;
     // Only skip unobserved silence: analyzers must first render audible tails.
@@ -51,6 +54,8 @@ public sealed class BuiltInEffectFactory : IAudioEffectFactory
 
     private sealed class GainProcessor(float gain) : IAudioProcessor
     {
+        public bool CanSkipSilence => true;
+
         /// <summary>Apply a constant linear gain to each sample.</summary>
         public void Process(Span<float> samples) => AudioBlock.Scale(samples, gain);
         public void Reset() { }
@@ -58,6 +63,8 @@ public sealed class BuiltInEffectFactory : IAudioEffectFactory
 
     private sealed class HardLimiterProcessor(float ceiling) : IAudioProcessor
     {
+        public bool CanSkipSilence => true;
+
         /// <summary>Clip each sample independently to a fixed amplitude ceiling.</summary>
         public void Process(Span<float> samples) => AudioBlock.Clip(samples, ceiling);
         public void Reset() { }

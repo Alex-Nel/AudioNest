@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace AudioNest.Audio;
@@ -7,6 +8,32 @@ namespace AudioNest.Audio;
 public static class AudioBlock
 {
     public const int Frames = 1024;
+
+    // Only accept the bits produced by a cleared buffer. Negative zero,
+    // subnormals and non-finite samples retain the ordinary processing path.
+    internal static bool IsSilent(ReadOnlySpan<float> samples) =>
+        !MemoryMarshal.Cast<float, int>(samples).ContainsAnyExcept(0);
+
+    // Repeat the processor's original rounding at each frame. Once the next
+    // value is identical, every remaining step has exactly the same inputs.
+    // This also stops repeated arithmetic on stationary subnormal values.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool AdvanceEnvelope(ref double state, double target, double coefficient, int frames)
+    {
+        var value = state;
+        for (var i = 0; i < frames; i++)
+        {
+            var next = target + coefficient * (value - target);
+            if (next == value)
+            {
+                state = next;
+                return true;
+            }
+            value = next;
+        }
+        state = value;
+        return false;
+    }
 
     public static void ApplyClipInput(Span<float> stereo, bool mono, float volume)
     {
