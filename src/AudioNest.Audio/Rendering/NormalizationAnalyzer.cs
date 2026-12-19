@@ -1,14 +1,35 @@
 using static AudioNest.Audio.AudioMixer;
 using AudioNest.Audio.Effects;
+using AudioNest.Domain;
 
 namespace AudioNest.Audio;
 
 /// <summary>Preparation-only scans reuse the graph's scratch before the audio thread owns it.</summary>
 internal sealed class NormalizationAnalyzer(AudioMixer mixer, long duration, CancellationToken cancellationToken)
 {
-    /// <summary>Scan a clip through the effects preceding its normalizer, then restore their state.</summary>
-    public double AnalyzeClip(PreparedClip input, IAudioProcessor[] prefix)
+    // Only a leading clip normalizer sees the original source after optional
+    // mono folding and clip volume. Balance is applied later in the mixer.
+    internal static double? ClipInputPeak(AudioBuffer buffer, AudioClip clip, bool foldInput, CancellationToken token)
     {
+        if (buffer.Waveform is not IExactWaveform waveform || !ReferenceEquals(waveform.Source, buffer.Source))
+            return null;
+
+        var peak = waveform.MeasureExact(clip.SourceOffset, clip.SourceOffset + clip.Length, foldInput, token);
+
+        // A constant gain preserves the extrema. Round each product to float
+        // before measuring in double, and reject overflow just like a PCM scan.
+        Span<float> extrema = stackalloc float[] { peak.Minimum, peak.Maximum };
+        AudioBlock.Scale(extrema, clip.Volume);
+        return AudioBlock.Peak(extrema, 0);
+    }
+
+    /// <summary>Scan a clip through the effects preceding its normalizer, then restore their state.</summary>
+    public double AnalyzeClip(PreparedClip input, IAudioProcessor[] prefix, AudioBuffer? source)
+    {
+        if (prefix.Length == 0 && source is not null &&
+            ClipInputPeak(source, input.Clip, input.FoldInput, cancellationToken) is { } cached)
+            return cached;
+
         Reset(prefix);
         var peak = 0d;
         try

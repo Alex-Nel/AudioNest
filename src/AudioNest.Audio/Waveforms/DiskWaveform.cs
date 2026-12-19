@@ -4,7 +4,7 @@ namespace AudioNest.Audio;
 
 // The overview stays resident. The file stores 256-frame extrema followed by
 // successive 16:1 reductions. Only a worker reads PCM for partial edge windows.
-internal sealed class DiskWaveform : IWaveform
+internal sealed class DiskWaveform : IExactWaveform
 {
     private const int Base = WaveformBin.Frames;
     private const int Fanout = 16;
@@ -17,6 +17,7 @@ internal sealed class DiskWaveform : IWaveform
     private readonly WaveformBin[] _overview;
     private readonly long _width;
     private readonly long _end;
+    public IAudioSource Source => _pcm;
 
     internal static DiskWaveform Open(DiskPcm pcm, WaveformTiles tiles, long end)
     {
@@ -106,9 +107,9 @@ internal sealed class DiskWaveform : IWaveform
 
     private void LoadOverview() => Read(_levels[^1].Offset, 0, _overview);
 
-    private void Read(long offset, long index, Span<WaveformBin> peaks)
+    private void Read(long offset, long index, Span<WaveformBin> peaks, CancellationToken token = default)
     {
-        _pcm.Io.Yield();
+        _pcm.Io.Yield(token);
         DiskPcm.ReadExactly(_pcm.File, checked(offset + index * BytesPerBin), MemoryMarshal.AsBytes(peaks));
     }
 
@@ -119,9 +120,15 @@ internal sealed class DiskWaveform : IWaveform
         if (from == to) return default;
         if ((from % _width != 0 || (to != _pcm.FrameCount && to % _width != 0)) &&
             _tiles.TryGet(_identity, from, to, mono, out var exact)) return exact;
+        var sum = Overview(from, to);
+        return mono ? sum.Mono : sum.Stereo;
+    }
+
+    private WaveformBin Overview(long from, long to)
+    {
         var sum = default(WaveformBin);
         for (var i = from / _width; i <= (to - 1) / _width; i++) sum = sum.Add(_overview[i]);
-        return mono ? sum.Mono : sum.Stereo;
+        return sum;
     }
 
     // At sample zoom, an aligned page replaces up to 256 independent queue
@@ -163,16 +170,35 @@ internal sealed class DiskWaveform : IWaveform
         if (to - from <= Base * 8)
             return WaveformBin.Measure(window.Read(_identity, _pcm, from, to), _pcm.Format.Channels, mono);
 
+        return MeasureExact(from, to, mono, default);
+    }
+
+    // Preparation workers must never consume the UI's approximate overview
+    // or share its mutable read window. Read PCM only at partial bin edges.
+    public WavePeak MeasureExact(long from, long to, bool mono, CancellationToken token)
+    {
         Span<float> samples = stackalloc float[Base * 2];
         Span<WaveformBin> peaks = stackalloc WaveformBin[Fanout];
         var sum = default(WaveformBin);
         while (from < to)
         {
+            token.ThrowIfCancellationRequested();
+
+            // Whole overview bins are already resident, including the final
+            // short bin when the clip runs to the end of its source.
+            if (from % _width == 0 && (to - from >= _width || to == _pcm.FrameCount))
+            {
+                var end = to == _pcm.FrameCount ? to : to - to % _width;
+                sum = sum.Add(Overview(from, end));
+                from = end;
+                continue;
+            }
+
             if (from % Base != 0 || to - from < Base)
             {
                 var n = (int)Math.Min(to - from, Base - from % Base);
                 var block = samples[..(n * _pcm.Format.Channels)];
-                _pcm.Read(from, block);
+                _pcm.Read(from, block, token);
                 sum = sum.Add(WaveformBin.Scan(block, _pcm.Format.Channels));
                 from += n;
                 continue;
@@ -182,7 +208,7 @@ internal sealed class DiskWaveform : IWaveform
             var (offset, width) = _levels[level];
             var index = from / width;
             var count = (int)Math.Min((to - from) / width, Fanout - index % Fanout);
-            Read(offset, index, peaks[..count]);
+            Read(offset, index, peaks[..count], token);
             for (var i = 0; i < count; i++) sum = sum.Add(peaks[i]);
             from += count * width;
         }

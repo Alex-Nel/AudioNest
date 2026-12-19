@@ -42,7 +42,7 @@ internal static class RenderPlanBuilder
         }
 
         (IAudioProcessor[] Processors, EffectSpec[] Descriptions) Prepare(IEnumerable<EffectSpec> chain,
-            Guid id, PreparedClip[] clips, bool mono, float volume, ClipSchedule? schedule = null)
+            Guid id, PreparedClip[] clips, bool mono, float volume, ClipSchedule? schedule = null, AudioBuffer? source = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var descriptions = EffectPackages.Active(chain).ToArray();
@@ -69,7 +69,7 @@ internal static class RenderPlanBuilder
                 void Scan(NormalizationAnalyzer worker)
                 {
                     long? completeEnd = null;
-                    var peak = schedule is null ? worker.AnalyzeClip(clips[0], upstream) :
+                    var peak = schedule is null ? worker.AnalyzeClip(clips[0], upstream, source) :
                         worker.AnalyzeTrack(clips, schedule, volume, upstream, out completeEnd);
                     normalizer.SetInputPeak(peak);
                     if (effects is BuiltInEffectFactory)
@@ -95,7 +95,11 @@ internal static class RenderPlanBuilder
                 mono ? 1 : 1 - Math.Max(0, clip.Pan), mono ? 1 : 1 + Math.Min(0, clip.Pan),
                 mono && preparedClips?.Contains(clip.Id) != true);
             if (clip.Effects.IsEmpty) return input;
-            var chain = Prepare(clip.Effects, clip.Id, [input], mono, 1);
+
+            // Capture the resolved buffer only for preparation. No waveform
+            // references or additional library lookups enter the live graph.
+            var chain = Prepare(clip.Effects, clip.Id, [input], mono, 1,
+                source: effects is BuiltInEffectFactory ? buffer : null);
             return input with { Effects = chain.Processors, Descriptions = chain.Descriptions };
         }
 
