@@ -165,8 +165,8 @@ internal static class RenderPlanBuilder
             return new(clips, mono);
         }
 
-        var anySolo = project.Tracks.Any(t => t.Solo);
-        var tracks = project.Tracks.Where(t => !t.Muted && (!anySolo || t.Solo)).Select(t =>
+        var selection = new TrackSelection(project);
+        var tracks = project.Tracks.Where(t => selection.Includes(t)).Select(t =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             var mono = t.Layout == TrackChannelLayout.Mono;

@@ -81,6 +81,54 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
         return fork;
     }
 
+    // A mix with no active bakes bypasses the plugin scheduler entirely. Keep
+    // a private lease on unchanged results so a solo toggle need not rebake.
+    public IPluginPlanBuilder? ForkDeferred(AudioProject project)
+    {
+        // Keep the original catalog stamp. HasCurrentBakes and Build will
+        // check it before reuse, without probing plugin files while muted.
+        if (_cache.Count == 0) return null;
+        var retained = new Dictionary<Guid, Cached>();
+        var selection = new TrackSelection(project);
+        foreach (var track in project.Tracks)
+        {
+            if (!selection.Includes(track))
+            {
+                KeepTrack(retained, project.SampleRate, track);
+                continue;
+            }
+            foreach (var clip in track.Clips)
+                if (clip.Muted) KeepDeferred(retained, project.SampleRate, track, clip);
+        }
+        if (retained.Count == 0) return null;
+        return new PluginRenderCache(renderer, registry)
+        {
+            _jobs = Jobs, _availability = _availability, _cache = retained,
+            _lease = AudioBuffer.Retain(Buffers(retained.Values))
+        };
+    }
+
+    private void KeepTrack(Dictionary<Guid, Cached> staged, int rate, AudioTrack track)
+    {
+        if (_cache.Count == 0) return;
+        KeepDeferred(staged, rate, track, null);
+        foreach (var clip in track.Clips) KeepDeferred(staged, rate, track, clip);
+    }
+
+    // No media lookups while excluded. Only carry the current render for
+    // unchanged inputs. Recheck actual sources and duration when audible.
+    private void KeepDeferred(Dictionary<Guid, Cached> staged, int rate, AudioTrack track, AudioClip? clip)
+    {
+        var id = clip?.Id ?? track.Id;
+        var effects = clip?.Effects ?? track.Effects;
+        if (effects.IsEmpty || !_cache.TryGetValue(id, out var entry) || entry.Rate != rate ||
+            entry.Mono != (track.Layout == TrackChannelLayout.Mono) ||
+            EffectsOf(entry.Description) != effects ||
+            !SameInput(entry.Description, (object?)clip ?? track, compareChain: false)) return;
+
+        staged.Add(id, entry.Alternate is null ? entry : entry with { Alternate = null });
+    }
+
     /// <summary>Invalidate prepared audio when plugin availability or registry state changes.</summary>
     public void Clear()
     {
@@ -110,17 +158,24 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
         if (previous is AudioClip a && next is AudioClip b)
             return SameClip(a, b) && (!compareChain || SameEffects(a.Effects, b.Effects));
         if (previous is not AudioTrack x || next is not AudioTrack y ||
-            x.Volume != y.Volume || x.Clips.Length != y.Clips.Length ||
+            x.Volume != y.Volume ||
             (compareChain && !SameEffects(x.Effects, y.Effects))) return false;
         if (x.Clips == y.Clips) return true;
-        for (var i = 0; i < x.Clips.Length; i++)
+
+        // Compare the voices in summation order. Editing a muted clip can
+        // still change the overall duration, which Find checks separately.
+        var index = 0;
+        foreach (var left in x.Clips)
         {
-            var left = x.Clips[i];
-            var right = y.Clips[i];
-            if (left.Start != right.Start || left.Pan != right.Pan || left.Muted != right.Muted ||
+            if (left.Muted) continue;
+            while (index < y.Clips.Length && y.Clips[index].Muted) index++;
+            if (index == y.Clips.Length) return false;
+            var right = y.Clips[index++];
+            if (left.Start != right.Start || left.Pan != right.Pan ||
                 !SameClip(left, right) || !SameEffects(left.Effects, right.Effects)) return false;
         }
-        return true;
+        while (index < y.Clips.Length && y.Clips[index].Muted) index++;
+        return index == y.Clips.Length;
     }
 
     public bool CanReuse(AudioTrack track, AudioClip? clip, int rate, long duration, Func<Guid, AudioBuffer> resolve)
@@ -129,17 +184,18 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             entry.Rate != rate || entry.Mono != (track.Layout == TrackChannelLayout.Mono) ||
             !SameInput(entry.Description, (object?)clip ?? track) || entry.Find(duration) is null) return false;
         if (clip is not null) return ReferenceEquals(entry.Sources[0], resolve(clip.AssetId));
-        for (var i = 0; i < track.Clips.Length; i++)
+        var index = 0;
+        foreach (var input in track.Clips)
         {
-            var input = track.Clips[i];
+            if (input.Muted) continue;
             var source = resolve(input.AssetId);
-            if (!input.Muted && EffectPackages.RequiresBake(input.Effects))
+            if (EffectPackages.RequiresBake(input.Effects))
             {
                 if (!_cache.TryGetValue(input.Id, out var baked) || !SameInput(baked.Description, input) ||
                     !ReferenceEquals(baked.Sources[0], source) || baked.Mono != entry.Mono) return false;
                 source = baked.Current.Buffer;
             }
-            if (!ReferenceEquals(entry.Sources[i], source)) return false;
+            if (!ReferenceEquals(entry.Sources[index++], source)) return false;
         }
         return true;
     }
@@ -322,16 +378,29 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             buffers.Add(current.Asset, current.Buffer);
         }
 
-        var tracks = ImmutableArray.CreateBuilder<AudioTrack>();
+        // Keep all track metadata in the graph: excluded clips can set the
+        // timeline end, and a muted solo still affects the rest of the mix.
+        var selection = new TrackSelection(project);
+        var tracks = ImmutableArray.CreateBuilder<AudioTrack>(project.Tracks.Length);
         var firstTrack = 0;
         foreach (var track in project.Tracks)
         {
+            tracks.Add(track);
+            if (!selection.Includes(track))
+            {
+                KeepTrack(staged, project.SampleRate, track);
+                continue;
+            }
             var mono = track.Layout == TrackChannelLayout.Mono;
 
             foreach (var clip in track.Clips)
             {
-                if (!EffectPackages.RequiresBake(clip.Effects) || clip.Muted)
+                if (clip.Muted)
+                {
+                    KeepDeferred(staged, project.SampleRate, track, clip);
                     continue;
+                }
+                if (!EffectPackages.RequiresBake(clip.Effects)) continue;
 
                 var source = getBuffer(clip.AssetId);
                 if (source.Format != format) throw new InvalidDataException("Plugin source format differs from project.");
@@ -356,7 +425,6 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
                 preparedClips.Add(clip.Id);
             }
 
-            tracks.Add(track);
             // Serial native tracks retain project order. Eligible tracks can
             // wait for the clip phase, then render together from immutable PCM.
             if (!track.Effects.IsEmpty && HostingFor(track.Effects) == Hosting.Serial) FinishTracks();
@@ -367,12 +435,13 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
         {
             Flush();
             var inputs = assets.ToImmutable();
-            for (var i = firstTrack; i < tracks.Count; i++) PrepareTrack(i, inputs);
+            for (var i = firstTrack; i < tracks.Count; i++)
+                if (selection.Includes(tracks[i])) PrepareTrack(i, inputs);
             Flush();
             for (; firstTrack < tracks.Count; firstTrack++)
             {
                 var track = tracks[firstTrack];
-                if (!staged.TryGetValue(track.Id, out var entry) || entry.Description is not AudioTrack) continue;
+                if (!selection.Includes(track) || !staged.TryGetValue(track.Id, out var entry)) continue;
                 // Track pan and final mono centering still belong to the live mixer.
                 tracks[firstTrack] = track with
                 {
@@ -411,7 +480,15 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             if (bakeTrack && projectDuration > 0)
             {
                 var duration = projectDuration;
-                var sources = prepared.Clips.Select(c => Resolve(c.AssetId)).ToArray();
+                // Keep the cache key in the same compact order as CanReuse.
+                var count = 0;
+                foreach (var clip in prepared.Clips)
+                    if (!clip.Muted) count++;
+                var sources = new AudioBuffer[count];
+                var next = 0;
+                foreach (var clip in prepared.Clips)
+                    if (!clip.Muted) sources[next++] = Resolve(clip.AssetId);
+
                 PrepareBuffer(track.Id, track, mono, duration, sources, spool =>
                 {
                     // Raw track mix: final output ceiling belongs after all track processing.
@@ -422,7 +499,9 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
                     };
 
                     var inputs = new Dictionary<Guid, AudioBuffer>();
-                    for (var i = 0; i < sources.Length; i++) inputs[prepared.Clips[i].AssetId] = sources[i];
+                    var sourceIndex = 0;
+                    foreach (var clip in prepared.Clips)
+                        if (!clip.Muted) inputs[clip.AssetId] = sources[sourceIndex++];
                     using var sourcePlan = new RenderPlan(sourceProject, id => inputs[id], limitOutput: false, preparedClips: preparedClips,
                         centerMonoOutput: false, cancellationToken: workerToken);
 
@@ -440,7 +519,7 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             tracks[index] = prepared;
         }
 
-        var plan = new RenderPlan(project with { Assets = assets.ToImmutable(), Tracks = tracks.ToImmutable() }, Resolve,
+        var plan = new RenderPlan(project with { Assets = assets.ToImmutable(), Tracks = tracks.MoveToImmutable() }, Resolve,
             previous: previous, preparedClips: preparedClips, cancellationToken: cancellationToken);
 
         // Publish the cache only after the entire graph succeeds; failed native

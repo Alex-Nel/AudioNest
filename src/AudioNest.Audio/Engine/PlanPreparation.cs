@@ -16,12 +16,20 @@ internal sealed class PlanPreparation(IAudioLibrary media, IPluginPlanBuilder? p
         PreparationCost.NeedsWorker(project, previous, media.Storage.AssetLimit / ProjectPcm.BytesPerFrame,
             Resolver(project, staged));
 
-    private IPluginPlanBuilder? ForkPlugins(AudioProject project, RenderPlan? previous, AudioPreparation mode)
+    // Acquire either fork on the control thread before the previous plan can
+    // retire. A cache kept solely for unmute needs no plugin worker.
+    private (IPluginPlanBuilder? Cache, bool Bake) ForkPlugins(AudioProject project, TrackSelection selection,
+        RenderPlan? previous, AudioPreparation mode)
     {
-        if (plugins is null || !project.Tracks.Any(t => EffectPackages.RequiresBake(t.Effects) ||
-            t.Clips.Any(c => EffectPackages.RequiresBake(c.Effects)))) return null;
-
-        return (previous?.PluginCache ?? plugins).Fork(media.Storage, mode);
+        if (plugins is null) return (null, false);
+        foreach (var track in project.Tracks)
+        {
+            if (!selection.Includes(track)) continue;
+            if (EffectPackages.RequiresBake(track.Effects) ||
+                track.Clips.Any(c => !c.Muted && EffectPackages.RequiresBake(c.Effects)))
+                return ((previous?.PluginCache ?? plugins).Fork(media.Storage, mode), true);
+        }
+        return (previous?.PluginCache?.ForkDeferred(project), false);
     }
 
     // Interactive edits resolve only the buffers the graph actually uses.
@@ -29,18 +37,18 @@ internal sealed class PlanPreparation(IAudioLibrary media, IPluginPlanBuilder? p
         AudioPreparation mode = AudioPreparation.Edit)
     {
         var resolve = Resolver(project, staged);
-        var cache = ForkPlugins(project, previous, mode);
-        if (cache is null) return new RenderPlan(project, resolve, previous: previous);
+        var (cache, bake) = ForkPlugins(project, new TrackSelection(project), previous, mode);
 
         try
         {
-            var plan = cache.Prepare(project, resolve, previous);
+            var plan = bake ? cache!.Prepare(project, resolve, previous)
+                : new RenderPlan(project, resolve, previous: previous);
             plan.PluginCache = cache;
             return plan;
         }
         catch
         {
-            cache.Dispose();
+            cache?.Dispose();
             throw;
         }
     }
@@ -51,27 +59,37 @@ internal sealed class PlanPreparation(IAudioLibrary media, IPluginPlanBuilder? p
         // Resolve and pin on the control thread. Neither a worker nor an independent
         // export should consult the mutable library after a project replacement.
         var resolve = Resolver(project, staged);
-        var sources = project.Assets.ToDictionary(a => a.Id, a => resolve(a.Id));
+        var selection = new TrackSelection(project);
+        var sources = new Dictionary<Guid, AudioBuffer>();
+        foreach (var track in project.Tracks)
+        {
+            if (!selection.Includes(track)) continue;
+            foreach (var clip in track.Clips)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!clip.Muted && !sources.ContainsKey(clip.AssetId))
+                    sources.Add(clip.AssetId, resolve(clip.AssetId));
+            }
+        }
         using var lease = AudioBuffer.Retain(sources.Values);
         AudioBuffer Snapshot(Guid id) => sources[id];
 
         // Also bypass the previous graph's built-in normalization measurements.
         if (mode == AudioPreparation.Reprocess) previous = null;
-        var cache = ForkPlugins(project, previous, mode);
-        if (cache is null)
-            return await Task.Run(() => new RenderPlan(project, Snapshot, previous: previous, cancellationToken: token), token);
+        var (cache, bake) = ForkPlugins(project, selection, previous, mode);
 
         // Plugin builders control thread affinity. A successful plan takes over
         // the fork's leases; a failed build must release them here.
         try
         {
-            var plan = await cache.PrepareAsync(project, Snapshot, previous, token);
+            var plan = bake ? await cache!.PrepareAsync(project, Snapshot, previous, token)
+                : await Task.Run(() => new RenderPlan(project, Snapshot, previous: previous, cancellationToken: token), token);
             plan.PluginCache = cache;
             return plan;
         }
         catch
         {
-            cache.Dispose();
+            cache?.Dispose();
             throw;
         }
     }

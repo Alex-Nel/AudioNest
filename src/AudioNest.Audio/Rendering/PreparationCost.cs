@@ -12,22 +12,21 @@ internal static class PreparationCost
         if (current?.Format.SampleRate != project.SampleRate) current = null;
         long? duration = null;
         bool? currentBakes = null;
-        var anySolo = project.Tracks.Any(t => t.Solo);
+        var selection = new TrackSelection(project);
         foreach (var track in project.Tracks)
         {
-            var audible = !track.Muted && (!anySolo || track.Solo);
+            if (!selection.Includes(track)) continue;
             var scanTrack = MayScan(track.Effects);
             var bakeTrack = scanTrack && EffectPackages.RequiresBake(track.Effects);
             if (bakeTrack && CanReuseBake(track, null, duration ??= project.Duration)) continue;
-            if (scanTrack && (audible || bakeTrack) &&
-                ExceedsBudget(track, null, duration ??= project.Duration, bakeTrack)) return true;
+            if (scanTrack && ExceedsBudget(track, null, duration ??= project.Duration, bakeTrack)) return true;
 
             foreach (var clip in track.Clips)
             {
                 if (clip.Muted || !MayScan(clip.Effects)) continue;
                 var bakeClip = EffectPackages.RequiresBake(clip.Effects);
                 if (bakeClip && CanReuseBake(track, clip, clip.Length)) continue;
-                if ((audible || bakeTrack || bakeClip) && ExceedsBudget(track, clip, clip.Length, bakeClip)) return true;
+                if (ExceedsBudget(track, clip, clip.Length, bakeClip)) return true;
             }
         }
         return false;
