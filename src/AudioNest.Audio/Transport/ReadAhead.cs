@@ -6,18 +6,27 @@ internal readonly record struct PageKey(IAudioSource Source, long Number);
 internal sealed class PageBinding
 {
     public Dictionary<PageKey, float[]>? Pages;
+
+    // The protected window belongs to the executing plan, never the voice.
+    // An older callback may still be reading the same clip during an edit.
+    public bool TryReserve(IRealtimeAudioReader reader, long start, int frames) =>
+        reader is PageReader paged ? paged.TryReserve(this, start, frames) : reader.TryReserve(start, frames);
+
+    public bool TryRead(IRealtimeAudioReader reader, long start, Span<float> destination) =>
+        reader is PageReader paged ? paged.TryRead(this, start, destination) : reader.TryRead(start, destination);
 }
 
-// A reader belongs to one compiled voice. The callback binds all voices to
-// one protected snapshot before reserving any source range.
+// Immutable source address. Without a protected callback window, no pages
+// are safe to read or reserve through the standalone reader interface.
 internal sealed class PageReader(IAudioSource source) : IRealtimeAudioReader
 {
     internal const int Frames = 8192;
-    internal PageBinding? Binding { get; set; }
+    bool IRealtimeAudioReader.TryReserve(long startFrame, int frames) => false;
+    bool IRealtimeAudioReader.TryRead(long startFrame, Span<float> destination) => false;
 
-    public bool TryReserve(long startFrame, int frames)
+    internal bool TryReserve(PageBinding binding, long startFrame, int frames)
     {
-        if (Binding?.Pages is not { } pages) return false;
+        if (binding.Pages is not { } pages) return false;
         var last = (startFrame + frames - 1) / Frames;
         for (var page = startFrame / Frames; page <= last; page++)
             if (!pages.ContainsKey(new(source, page))) return false;
@@ -26,9 +35,9 @@ internal sealed class PageReader(IAudioSource source) : IRealtimeAudioReader
 
     public void Release(long startFrame, int frames) { } // Protected until the entire callback returns.
 
-    public bool TryRead(long startFrame, Span<float> destination)
+    internal bool TryRead(PageBinding binding, long startFrame, Span<float> destination)
     {
-        if (Binding?.Pages is not { } pages) return false;
+        if (binding.Pages is not { } pages) return false;
         while (!destination.IsEmpty)
         {
             if (!pages.TryGetValue(new(source, startFrame / Frames), out var page)) return false;

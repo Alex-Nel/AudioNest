@@ -201,6 +201,10 @@ This rebuilds effects and normalization from the current decoded media, resets
 live effect state and keeps your edits, history and cursor. Press **Esc** to
 cancel and keep the previous audio. It does not reread original files.
 
+When you edit the timeline, AudioNest reuses unchanged clip data, effect
+settings and timeline indexes. Each playback plan keeps its own working
+buffers and effect state so preparing a change leaves live playback intact.
+
 AudioNest can prepare independent normalization scans, RNNoise clips and
 tracks in parallel. For a single longer RNNoise render it can process the
 left and right channels concurrently.

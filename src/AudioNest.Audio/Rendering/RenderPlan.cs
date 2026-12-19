@@ -9,11 +9,12 @@ namespace AudioNest.Audio;
 public sealed class RenderPlan : IDisposable
 {
     private readonly PreparedGraph _graph;
+    private readonly ValidatedProject _snapshot;
     private readonly IDisposable _lease;
     private int _mediaReferences = 1;
     private int _disposed;
-    internal ClipSchedule DiskVoices { get; }
-    internal PageBinding Binding { get; } = new();
+    internal ClipSchedule DiskVoices => _graph.DiskVoices;
+    internal PageBinding Binding => _mixer.Binding;
     private int _reserved;
     internal PlaybackIo[] PlaybackQueues { get; }
 
@@ -59,29 +60,31 @@ public sealed class RenderPlan : IDisposable
         bool centerMonoOutput = true, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        project.Validate();
+        _snapshot = new(project, previous?._snapshot);
         Format = project.MixFormat();
         Assets = project.Assets;
         Duration = project.Duration;
         _mixer = new AudioMixer(limitOutput, centerMonoOutput);
         _builtIn = effects is null or BuiltInEffectFactory;
-        var buffers = new HashSet<AudioBuffer>();
+        // Resolve each used asset against the current library (or staged
+        // replacement) once. Each plan still takes its own aggregate lease.
+        var buffers = new Dictionary<Guid, AudioBuffer>();
 
         AudioBuffer Resolve(Guid id)
         {
-            var buffer = getBuffer(id);
-            buffers.Add(buffer);
+            if (buffers.TryGetValue(id, out var buffer)) return buffer;
+            cancellationToken.ThrowIfCancellationRequested();
+            buffer = getBuffer(id);
+            buffers.Add(id, buffer);
             return buffer;
         }
 
-        _graph = RenderPlanBuilder.Build(project, Resolve, effects ?? BuiltInEffectFactory.Shared, _mixer,
-            previous?.Format == Format ? previous._graph : null, preparedClips, cancellationToken);
-        var disk = _graph.Tracks.SelectMany(t => t.Clips).Where(c => c.Realtime is PageReader).ToArray();
-        DiskVoices = new(disk);
-        foreach (var voice in disk) ((PageReader)voice.Realtime).Binding = Binding;
-        PlaybackQueues = disk.Select(c => c.Source).OfType<DiskPcm>().Select(d => d.Io).Distinct().ToArray();
+        _graph = RenderPlanBuilder.Build(project, Duration, Resolve, effects ?? BuiltInEffectFactory.Shared, _mixer,
+            _builtIn && previous is { _builtIn: true } && previous.Format == Format ? previous._graph : null,
+            preparedClips, cancellationToken);
+        PlaybackQueues = buffers.Values.Select(b => b.Source).OfType<DiskPcm>().Select(d => d.Io).Distinct().ToArray();
         Reset();
-        _lease = AudioBuffer.Retain(buffers);
+        _lease = AudioBuffer.Retain(buffers.Values);
     }
 
     public void Dispose()
@@ -122,7 +125,7 @@ public sealed class RenderPlan : IDisposable
             var input = inputs[matches[i]];
             var from = Math.Max(start, input.Clip.Start);
             var to = Math.Min(start + frames, input.Clip.End);
-            if (from >= to || input.Realtime.TryReserve(input.Clip.SourceOffset + (from - input.Clip.Start),
+            if (from >= to || Binding.TryReserve(input.Realtime, input.Clip.SourceOffset + (from - input.Clip.Start),
                 (int)(to - from))) continue;
             Release(start, frames, i);
             return false;

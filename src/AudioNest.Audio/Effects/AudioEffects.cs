@@ -36,6 +36,15 @@ public sealed class BuiltInEffectFactory : IAudioEffectFactory
 {
     public static BuiltInEffectFactory Shared { get; } = new();
 
+    // Explicit opt-in: these processors contain only immutable settings.
+    // Even a fixed-gain normalizer has a preparation-time setter.
+    internal static bool CanShare(IAudioProcessor[] chain)
+    {
+        foreach (var effect in chain)
+            if (effect is not (GainProcessor or HardLimiterProcessor or DistortionProcessor)) return false;
+        return true;
+    }
+
     /// <summary>Construct the requested processor outside the audio callback.</summary>
     public IAudioProcessor Create(EffectSpec description, PcmFormat format) => description.Kind switch
     {

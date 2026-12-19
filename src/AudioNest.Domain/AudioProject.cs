@@ -3,6 +3,19 @@ using System.Text.Json.Serialization;
 
 namespace AudioNest.Domain;
 
+/// <summary>A validated immutable snapshot. Keep only the current metadata,
+/// never a chain of previous edits or a validation flag copied by a record edit.</summary>
+public sealed class ValidatedProject
+{
+    public AudioProject Project { get; }
+
+    public ValidatedProject(AudioProject project, ValidatedProject? previous = null)
+    {
+        project.Validate(previous?.Project);
+        Project = project;
+    }
+}
+
 /// <summary>
 /// Immutable project metadata shared by editing, persistence and rendering.
 /// Times are integer sample frames in the project clock, never UI pixels or wall time.
@@ -31,7 +44,9 @@ public sealed record AudioProject
     }
 
     /// <summary>Reject malformed project metadata before it enters history, persistence, or rendering.</summary>
-    public void Validate()
+    public void Validate() => Validate(null);
+
+    internal void Validate(AudioProject? previous)
     {
         // Check the schema and project clock before inspecting nested collections.
         if (Version != CurrentVersion)
@@ -41,34 +56,50 @@ public sealed record AudioProject
             Assets.IsDefault || Tracks.IsDefault)
             throw new InvalidDataException("Invalid project header.");
 
-        // Identity is unique across assets, tracks and clips, not just within each collection.
-        var ids = new HashSet<Guid>();
-        var assets = new Dictionary<Guid, AudioAsset>(Assets.Length);
-        foreach (var asset in Assets)
+        // Only reuse the global uniqueness check when every ID is still in
+        // its original slot. Structural edits take the full validation path.
+        if (previous is not null && !SameIdentities(previous)) previous = null;
+        HashSet<Guid>? ids = null;
+        Dictionary<Guid, AudioAsset>? assets = null;
+        if (previous is null)
         {
-            if (asset is null || asset.Id == Guid.Empty || !ids.Add(asset.Id) || string.IsNullOrWhiteSpace(asset.Path) ||
-                asset.FrameCount <= 0)
-                throw new InvalidDataException("Invalid or duplicate audio asset.");
-            assets.Add(asset.Id, asset);
+            ids = [];
+            assets = new(Assets.Length);
+            foreach (var asset in Assets)
+            {
+                if (asset is null || asset.Id == Guid.Empty || !ids.Add(asset.Id) || string.IsNullOrWhiteSpace(asset.Path) ||
+                    asset.FrameCount <= 0)
+                    throw new InvalidDataException("Invalid or duplicate audio asset.");
+                assets.Add(asset.Id, asset);
+            }
         }
 
-        foreach (var track in Tracks)
+        for (var i = 0; i < Tracks.Length; i++)
         {
+            var track = Tracks[i];
+            var old = previous?.Tracks[i];
+            if (old is not null && ReferenceEquals(track, old)) continue;
+
             // Validate track-level mix and effects even when the track contains no clips.
-            if (track is null || track.Id == Guid.Empty || !ids.Add(track.Id) || string.IsNullOrWhiteSpace(track.Name) ||
+            if (track is null || track.Id == Guid.Empty || ids?.Add(track.Id) == false || string.IsNullOrWhiteSpace(track.Name) ||
                 track.Clips.IsDefault || !float.IsFinite(track.Pan) || track.Pan is < -1 or > 1 ||
                 !Enum.IsDefined(track.Layout) || !float.IsFinite(track.Volume) || track.Volume is < 0 or > 16)
                 throw new InvalidDataException("Invalid or duplicate track.");
 
-            ValidateEffects(track.Effects);
+            if (old is null || old.Effects != track.Effects) ValidateEffects(track.Effects);
+            if (old is not null && old.Clips == track.Clips) continue;
 
-            foreach (var clip in track.Clips)
+            for (var j = 0; j < track.Clips.Length; j++)
             {
+                var clip = track.Clips[j];
                 if (clip is null) throw new InvalidDataException("Null clip.");
+                var prior = old?.Clips[j];
+                if (ReferenceEquals(clip, prior)) continue;
                 // Each clip must refer to a known asset and fit within both source and timeline bounds.
+                assets ??= Assets.ToDictionary(a => a.Id);
                 assets.TryGetValue(clip.AssetId, out var asset);
                 // Subtract before comparing source bounds to avoid overflowing long values.
-                if (clip.Id == Guid.Empty || !ids.Add(clip.Id) || asset is null ||
+                if (clip.Id == Guid.Empty || ids?.Add(clip.Id) == false || asset is null ||
                     string.IsNullOrWhiteSpace(clip.Name) || clip.Start < 0 || clip.SourceOffset < 0 ||
                     clip.Length <= 0 || clip.Length > long.MaxValue - clip.Start ||
                     clip.SourceOffset > asset.FrameCount || clip.Length > asset.FrameCount - clip.SourceOffset ||
@@ -76,9 +107,25 @@ public sealed record AudioProject
                     !float.IsFinite(clip.Pan) || clip.Pan is < -1 or > 1)
                     throw new InvalidDataException("Invalid clip bounds or missing asset reference.");
 
-                ValidateEffects(clip.Effects);
+                if (prior is null || prior.Effects != clip.Effects) ValidateEffects(clip.Effects);
             }
         }
+    }
+
+    private bool SameIdentities(AudioProject previous)
+    {
+        if (Assets != previous.Assets || Tracks.Length != previous.Tracks.Length) return false;
+        for (var i = 0; i < Tracks.Length; i++)
+        {
+            var track = Tracks[i];
+            var old = previous.Tracks[i];
+            if (track is null || track.Id != old.Id) return false;
+            if (track.Clips == old.Clips) continue;
+            if (track.Clips.IsDefault || track.Clips.Length != old.Clips.Length) return false;
+            for (var j = 0; j < track.Clips.Length; j++)
+                if (track.Clips[j]?.Id != old.Clips[j].Id) return false;
+        }
+        return true;
     }
 
     /// <summary>Validate an ordered effect chain, including any non-nested package children.</summary>
@@ -87,14 +134,14 @@ public sealed record AudioProject
         if (effects.IsDefault || effects.Length > 1024) throw new InvalidDataException("Missing or oversized effect chain.");
         if (effects.IsEmpty) return;
 
-        var packages = new HashSet<Guid>();
+        HashSet<Guid>? packages = null;
         foreach (var effect in effects)
         {
             // Packages carry a saved baseline and editable children; nested packages are forbidden.
             if (effect?.Kind == EffectKind.Package)
             {
                 if (!allowPackages || effect.Package is not { } package || package.InstanceId == Guid.Empty ||
-                    !packages.Add(package.InstanceId) || effect.Plugin is not null)
+                    !(packages ??= []).Add(package.InstanceId) || effect.Plugin is not null)
                     throw new InvalidDataException("Invalid, duplicate, or nested effect package.");
 
                 if (package.Saved is null) throw new InvalidDataException("Missing saved package configuration.");

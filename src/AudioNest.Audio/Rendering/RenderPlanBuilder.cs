@@ -1,17 +1,16 @@
 using AudioNest.Audio.Effects;
 using AudioNest.Domain;
-using AudioNest.Hardware;
+using System.Collections.Immutable;
 
 namespace AudioNest.Audio;
 
 /// <summary>Compile on the control thread or a preparation worker. No builder survives publication.</summary>
 internal static class RenderPlanBuilder
 {
-    public static PreparedGraph Build(AudioProject project, Func<Guid, AudioBuffer> getBuffer,
+    public static PreparedGraph Build(AudioProject project, long duration, Func<Guid, AudioBuffer> getBuffer,
         IAudioEffectFactory effects, AudioMixer mixer, PreparedGraph? previous, IReadOnlySet<Guid>? preparedClips,
         CancellationToken cancellationToken)
     {
-        var duration = project.Duration;
         var format = project.MixFormat();
         var analyzer = new NormalizationAnalyzer(mixer, duration, cancellationToken);
         var analyses = new Dictionary<(Guid, bool, int), NormalizationResult>();
@@ -41,11 +40,14 @@ internal static class RenderPlanBuilder
             }, cancellationToken);
         }
 
-        (IAudioProcessor[] Processors, EffectSpec[] Descriptions) Prepare(IEnumerable<EffectSpec> chain,
-            Guid id, PreparedClip[] clips, bool mono, float volume, ClipSchedule? schedule = null, AudioBuffer? source = null)
+        static EffectSpec[] Describe(ImmutableArray<EffectSpec> chain) =>
+            chain.IsEmpty ? [] : EffectPackages.Active(chain).ToArray();
+
+        IAudioProcessor[] Prepare(EffectSpec[] descriptions, Guid id, PreparedClip[] clips, bool mono, float volume,
+            ClipSchedule? schedule = null, AudioBuffer? source = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var descriptions = EffectPackages.Active(chain).ToArray();
+            if (descriptions.Length == 0) return [];
             var processors = new IAudioProcessor[descriptions.Length];
             Action<NormalizationAnalyzer>? pending = null;
             for (var i = 0; i < descriptions.Length; i++)
@@ -82,35 +84,100 @@ internal static class RenderPlanBuilder
                 else pending += Scan;
             }
             if (pending is not null) (schedule is null ? clipScans : trackScans).Add(pending);
-            return (processors, descriptions);
+            return processors;
         }
 
-        PreparedClip CompileClip(AudioClip clip, bool mono)
+        PreparedClip CompileClip(AudioClip clip, bool mono, PreparedClip? old)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var buffer = getBuffer(clip.AssetId);
             if (buffer.Format != format || clip.SourceOffset + clip.Length > buffer.FrameCount)
                 throw new InvalidDataException("Decoded audio does not match the project.");
-            var input = new PreparedClip(clip, buffer.Source, [], [],
-                mono ? 1 : 1 - Math.Max(0, clip.Pan), mono ? 1 : 1 + Math.Min(0, clip.Pan),
-                mono && preparedClips?.Contains(clip.Id) != true);
-            if (clip.Effects.IsEmpty) return input;
+
+            var fold = mono && preparedClips?.Contains(clip.Id) != true;
+            if (old is not null && old.Clip.Effects != clip.Effects) old = null;
+            var shared = old is not null && BuiltInEffectFactory.CanShare(old.Effects) ? old : null;
+
+            // Built-in voices have immutable readers. A custom source can
+            // issue stateful readers and must be asked again for each plan.
+            if (shared is not null && ReferenceEquals(clip, shared.Clip) && shared.FoldInput == fold &&
+                buffer.Source is MemoryAudioSource or DiskPcm && ReferenceEquals(buffer.Source, shared.Source)) return shared;
+
+            var left = mono ? 1 : 1 - Math.Max(0, clip.Pan);
+            var right = mono ? 1 : 1 + Math.Min(0, clip.Pan);
+            var descriptions = old?.Descriptions ?? Describe(clip.Effects);
+            if (shared is not null || descriptions.Length == 0)
+                return new(clip, buffer.Source, shared?.Effects ?? [], descriptions, left, right, fold);
+
+            // Stateful voices need fresh processors. Only a normalizer needs
+            // a separate dry input and preparation jobs. A custom factory can
+            // return a normalizer for any description, so keep its setup order.
+            if (effects is BuiltInEffectFactory && !Array.Exists(descriptions, e => e.Kind == EffectKind.Normalizer))
+            {
+                var processors = new IAudioProcessor[descriptions.Length];
+                for (var i = 0; i < processors.Length; i++) processors[i] = effects.Create(descriptions[i], format);
+                return new(clip, buffer.Source, processors, descriptions, left, right, fold);
+            }
 
             // Capture the resolved buffer only for preparation. No waveform
             // references or additional library lookups enter the live graph.
-            var chain = Prepare(clip.Effects, clip.Id, [input], mono, 1,
+            var input = new PreparedClip(clip, buffer.Source, [], [], left, right, fold);
+            var chain = Prepare(descriptions, clip.Id, [input], mono, 1,
                 source: effects is BuiltInEffectFactory ? buffer : null);
-            return input with { Effects = chain.Processors, Descriptions = chain.Descriptions };
+            return input with { Effects = chain, Descriptions = descriptions };
+        }
+
+        TrackInputs CompileClips(AudioTrack track, bool mono, PreparedTrack? previousTrack)
+        {
+            // A prepared mono voice may have been folded before its plugin
+            // bake. Recheck membership per clip whenever that can change.
+            if (previousTrack is not null && previousTrack.Track.Clips == track.Clips &&
+                (!mono || preparedClips is null) && previousTrack.Inputs.SourcesMatch(getBuffer))
+                return previousTrack.Inputs;
+
+            var count = 0;
+            foreach (var clip in track.Clips)
+                if (!clip.Muted) count++;
+
+            // Slider edits preserve the positions of almost every voice.
+            // For a split or reorder fall back to an ID lookup, preserving
+            // the new summation order.
+            var prior = previousTrack?.Clips;
+            var clips = new PreparedClip[count];
+            Dictionary<Guid, PreparedClip>? byId = null;
+            var index = 0;
+            foreach (var clip in track.Clips)
+            {
+                if (clip.Muted) continue;
+                PreparedClip? old = null;
+                if (prior is not null)
+                {
+                    if (index < prior.Length && prior[index].Clip.Id == clip.Id) old = prior[index];
+                    else
+                    {
+                        byId ??= prior.ToDictionary(c => c.Clip.Id);
+                        byId.TryGetValue(clip.Id, out old);
+                    }
+                }
+
+                clips[index++] = CompileClip(clip, mono, old);
+            }
+            return new(clips, mono);
         }
 
         var anySolo = project.Tracks.Any(t => t.Solo);
         var tracks = project.Tracks.Where(t => !t.Muted && (!anySolo || t.Solo)).Select(t =>
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var mono = t.Layout == TrackChannelLayout.Mono;
-            var clips = t.Clips.Where(c => !c.Muted).Select(c => CompileClip(c, mono)).ToArray();
-            var schedule = new ClipSchedule(clips);
-            var chain = Prepare(t.Effects, t.Id, clips, mono, t.Volume, schedule);
-            return new PreparedTrack(t.Id, clips, schedule, chain.Processors, chain.Descriptions,
+            var old = previous?.ById.GetValueOrDefault(t.Id);
+            var inputs = CompileClips(t, mono, old?.Mono == mono ? old : null);
+            var schedule = new ClipSchedule(inputs.Clips, old?.Schedule);
+            var prior = old is not null && old.Track.Effects == t.Effects ? old : null;
+            var descriptions = prior?.Descriptions ?? Describe(t.Effects);
+            var chain = prior is not null && BuiltInEffectFactory.CanShare(prior.Effects)
+                ? prior.Effects : Prepare(descriptions, t.Id, inputs.Clips, mono, t.Volume, schedule);
+            return new PreparedTrack(t, inputs, schedule, chain, descriptions,
                 mono ? 1 : 1 - Math.Max(0, t.Pan), mono ? 1 : 1 + Math.Min(0, t.Pan), mono, t.Volume);
         }).ToArray();
 
@@ -128,12 +195,52 @@ internal static class RenderPlanBuilder
             Analyze(trackScans);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+        var (reservations, disk) = ScheduleStreams(tracks, previous);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new(tracks, reservations, disk, analyses, scans);
+    }
+
+    private static (ClipSchedule Reservations, ClipSchedule Disk) ScheduleStreams(PreparedTrack[] tracks, PreparedGraph? previous)
+    {
         // With no processors a failed read can simply discard the output. Otherwise
         // reserve every nonresident input, even on tracks without effects of their own.
-        var needsReservation = tracks.Any(t => t.Effects.Length != 0 || t.Clips.Any(c => c.Effects.Length != 0));
-        PreparedClip[] inputs = needsReservation
-            ? tracks.SelectMany(t => t.Clips).Where(c => !c.Realtime.AlwaysResident).ToArray() : [];
-        cancellationToken.ThrowIfCancellationRequested();
-        return new(tracks, new(inputs), analyses, scans);
+        var needsReservation = false;
+        var unchanged = previous?.Tracks.Length == tracks.Length;
+        var count = 0;
+        for (var i = 0; i < tracks.Length; i++)
+        {
+            var track = tracks[i];
+            needsReservation |= track.Effects.Length != 0 || track.Inputs.HasEffects;
+            count += track.Inputs.StreamingCount;
+            unchanged = unchanged && ReferenceEquals(track.Inputs, previous!.Tracks[i].Inputs);
+        }
+
+        // Only built-in sources can pass the whole-track reuse check. Their
+        // only nonresident reader is PageReader, so these sets coincide.
+        if (unchanged)
+        {
+            var reused = previous!.DiskVoices.Fork();
+            return (needsReservation ? reused.Fork() : new([]), reused);
+        }
+
+        var voices = new PreparedClip[count];
+        var index = 0;
+        var allPaged = true;
+        foreach (var track in tracks)
+        {
+            if (track.Inputs.StreamingCount == 0) continue;
+            foreach (var clip in track.Clips)
+            {
+                if (clip.Realtime.AlwaysResident) continue;
+                voices[index++] = clip;
+                allPaged &= clip.Realtime is PageReader;
+            }
+        }
+
+        var disk = new ClipSchedule(allPaged ? voices : voices.Where(c => c.Realtime is PageReader).ToArray(),
+            previous?.DiskVoices);
+        var reservations = new ClipSchedule(needsReservation ? voices : [], allPaged ? disk : previous?.ReservableInputs);
+        return (reservations, disk);
     }
 }

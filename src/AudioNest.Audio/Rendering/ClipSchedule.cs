@@ -13,19 +13,86 @@ internal sealed class ClipSchedule
     public PreparedClip this[int index] => _clips[index];
     public PreparedClip Match(int position) => _clips[_matches[position]];
 
-    public ClipSchedule(PreparedClip[] clips)
+    // Only for an unchanged set of immutable voices.
+    internal ClipSchedule Fork() => new(_clips, this);
+
+    public ClipSchedule(PreparedClip[] clips, ClipSchedule? previous = null)
     {
         _clips = clips;
         _matches = new int[clips.Length];
         _order = [];
         _ends = [];
         if (clips.Length <= 8) return;
-        _order = Enumerable.Range(0, clips.Length).OrderBy(i => clips[i].Clip.Start).ToArray();
+
+        // The tree stores positions and time bounds only. Always keep the
+        // query scratch private, including during background preparation.
+        if (previous is not null && previous.TryMatchOrder(clips, out var moved, out var resized))
+        {
+            if (moved < 0 && !resized)
+            {
+                _order = previous._order;
+                _ordered = previous._ordered;
+                _ends = previous._ends;
+                return;
+            }
+            _order = moved < 0 ? previous._order : Reposition(previous._order, moved);
+        }
+        else
+            _order = Enumerable.Range(0, clips.Length).OrderBy(i => clips[i].Clip.Start).ToArray();
+
         _ordered = true;
         for (var i = 0; i < clips.Length; i++)
             if (_order[i] != i) { _ordered = false; break; }
         _ends = new long[clips.Length];
         Build(0, clips.Length);
+    }
+
+    // A single moved start can be reinserted in linear time. A trim that
+    // changes only end bounds needs no sorting at all.
+    private bool TryMatchOrder(PreparedClip[] clips, out int moved, out bool resized)
+    {
+        moved = -1;
+        resized = false;
+        if (ReferenceEquals(_clips, clips)) return true;
+        if (clips.Length != _clips.Length) return false;
+        for (var i = 0; i < clips.Length; i++)
+        {
+            var a = _clips[i].Clip;
+            var b = clips[i].Clip;
+            if (ReferenceEquals(a, b)) continue;
+            resized |= a.Length != b.Length;
+            if (a.Start == b.Start) continue;
+            if (moved >= 0) return false;
+            moved = i;
+        }
+        return true;
+    }
+
+    private int[] Reposition(int[] previous, int moved)
+    {
+        // Match OrderBy's stable order for equal starts. Only modify a copy;
+        // playback can still be walking the original tree.
+        var order = (int[])previous.Clone();
+        var at = Array.IndexOf(order, moved);
+        var start = _clips[moved].Clip.Start;
+        int Compare(int index)
+        {
+            var other = _clips[index].Clip.Start;
+            return other == start ? index.CompareTo(moved) : other.CompareTo(start);
+        }
+
+        while (at > 0 && Compare(order[at - 1]) > 0)
+        {
+            order[at] = order[at - 1];
+            at--;
+        }
+        while (at + 1 < order.Length && Compare(order[at + 1]) < 0)
+        {
+            order[at] = order[at + 1];
+            at++;
+        }
+        order[at] = moved;
+        return order;
     }
 
     private long Build(int lo, int hi)

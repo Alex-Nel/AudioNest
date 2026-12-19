@@ -40,7 +40,7 @@ internal sealed class NormalizationAnalyzer(AudioMixer mixer, long duration, Can
                 var frames = (int)Math.Min(QuantumFrames, input.Clip.Length - at);
                 var samples = mixer.ClipScratch.AsSpan(0, frames * 2);
                 cancellationToken.ThrowIfCancellationRequested();
-                FillClip(input, at, samples, realtime: false, cancellationToken);
+                FillClip(input, at, samples, realtime: null, cancellationToken);
                 Process(samples, prefix);
                 peak = AudioBlock.Peak(samples, peak);
                 at += frames;
@@ -76,7 +76,7 @@ internal sealed class NormalizationAnalyzer(AudioMixer mixer, long duration, Can
                 var samples = mixer.TrackScratch.AsSpan(0, frames * 2);
                 samples.Clear();
                 cancellationToken.ThrowIfCancellationRequested();
-                mixer.MixClips(schedule, at, samples, realtime: false, cancellationToken);
+                mixer.MixClips(schedule, at, samples, cancellationToken);
                 AudioBlock.Scale(samples, volume);
                 Process(samples, prefix);
                 peak = AudioBlock.Peak(samples, peak);
