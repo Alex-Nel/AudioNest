@@ -6,7 +6,7 @@ namespace AudioNest.Audio;
 // successive 16:1 reductions. Only a worker reads PCM for partial edge windows.
 internal sealed class DiskWaveform : IWaveform
 {
-    private const int Base = 256;
+    private const int Base = WaveformBin.Frames;
     private const int Fanout = 16;
     private const int OverviewBins = 1024;
     private const int BytesPerBin = 4 * sizeof(float); // Stereo and folded mono min/max.
@@ -14,35 +14,9 @@ internal sealed class DiskWaveform : IWaveform
     private readonly WeakReference<DiskWaveform> _identity;
     private readonly WaveformTiles _tiles;
     private readonly List<(long Offset, long Width)> _levels = [];
-    private readonly Peaks[] _overview;
+    private readonly WaveformBin[] _overview;
     private readonly long _width;
     private readonly long _end;
-
-    private readonly record struct Peaks(WavePeak Stereo, WavePeak Mono)
-    {
-        private static WavePeak Merge(WavePeak a, WavePeak b) =>
-            new(Math.Min(a.Minimum, b.Minimum), Math.Max(a.Maximum, b.Maximum));
-
-        public Peaks Add(Peaks other) => new(Merge(Stereo, other.Stereo), Merge(Mono, other.Mono));
-
-        public static Peaks Scan(ReadOnlySpan<float> samples, int channels)
-        {
-            float min = 0, max = 0, low = 0, high = 0;
-            for (var i = 0; i < samples.Length; i += channels)
-            {
-                var left = samples[i];
-                var right = samples[i + channels - 1];
-                if (!float.IsFinite(left) || !float.IsFinite(right))
-                    throw new InvalidDataException("Audio contains non-finite samples.");
-                var mono = channels == 1 ? left : left * 0.5f + right * 0.5f;
-                min = Math.Min(min, Math.Min(left, right));
-                max = Math.Max(max, Math.Max(left, right));
-                low = Math.Min(low, mono);
-                high = Math.Max(high, mono);
-            }
-            return new(new(min, max), new(low, high));
-        }
-    }
 
     internal static DiskWaveform Open(DiskPcm pcm, WaveformTiles tiles, long end)
     {
@@ -72,7 +46,7 @@ internal sealed class DiskWaveform : IWaveform
             {
                 _end = offset;
                 _width = width;
-                _overview = new Peaks[count];
+                _overview = new WaveformBin[count];
                 break;
             }
             width = checked(width * Fanout);
@@ -84,7 +58,7 @@ internal sealed class DiskWaveform : IWaveform
         var channels = pcm.Format.Channels;
         using var rental = new OfflineScratch(8192 * channels);
         var samples = rental.Buffer;
-        var peaks = new Peaks[OverviewBins];
+        var peaks = new WaveformBin[OverviewBins];
         var end = pcm.DataEnd;
 
         // Scan PCM once. All coarser levels reduce already-written bins.
@@ -93,7 +67,7 @@ internal sealed class DiskWaveform : IWaveform
             var frames = (int)Math.Min(8192, pcm.FrameCount - at);
             pcm.Read(at, samples.AsSpan(0, frames * channels), token);
             for (var i = 0; i < frames; i += Base)
-                peaks[i / Base] = Peaks.Scan(samples.AsSpan(i * channels, Math.Min(Base, frames - i) * channels), channels);
+                peaks[i / Base] = WaveformBin.Scan(samples.AsSpan(i * channels, Math.Min(Base, frames - i) * channels), channels);
             Append(peaks.AsSpan(0, (frames + Base - 1) / Base));
             at += frames;
         }
@@ -109,7 +83,7 @@ internal sealed class DiskWaveform : IWaveform
                 Read(offset, i, peaks.AsSpan(0, n));
                 for (var j = 0; j < n; j += Fanout)
                 {
-                    var sum = default(Peaks);
+                    var sum = default(WaveformBin);
                     for (var k = j; k < Math.Min(j + Fanout, n); k++) sum = sum.Add(peaks[k]);
                     peaks[j / Fanout] = sum;
                 }
@@ -122,7 +96,7 @@ internal sealed class DiskWaveform : IWaveform
         LoadOverview();
         pcm.Seal(_end);
 
-        void Append(ReadOnlySpan<Peaks> values)
+        void Append(ReadOnlySpan<WaveformBin> values)
         {
             var bytes = MemoryMarshal.AsBytes(values);
             RandomAccess.Write(pcm.File, bytes, end);
@@ -132,7 +106,7 @@ internal sealed class DiskWaveform : IWaveform
 
     private void LoadOverview() => Read(_levels[^1].Offset, 0, _overview);
 
-    private void Read(long offset, long index, Span<Peaks> peaks)
+    private void Read(long offset, long index, Span<WaveformBin> peaks)
     {
         _pcm.Io.Yield();
         DiskPcm.ReadExactly(_pcm.File, checked(offset + index * BytesPerBin), MemoryMarshal.AsBytes(peaks));
@@ -145,7 +119,7 @@ internal sealed class DiskWaveform : IWaveform
         if (from == to) return default;
         if ((from % _width != 0 || (to != _pcm.FrameCount && to % _width != 0)) &&
             _tiles.TryGet(_identity, from, to, mono, out var exact)) return exact;
-        var sum = default(Peaks);
+        var sum = default(WaveformBin);
         for (var i = from / _width; i <= (to - 1) / _width; i++) sum = sum.Add(_overview[i]);
         return mono ? sum.Mono : sum.Stereo;
     }
@@ -178,10 +152,7 @@ internal sealed class DiskWaveform : IWaveform
         var channels = _pcm.Format.Channels;
         var page = new WavePeak[to - from];
         for (var i = 0; i < page.Length; i++)
-        {
-            var peak = Peaks.Scan(samples.Slice(i * channels, channels), channels);
-            page[i] = mono ? peak.Mono : peak.Stereo;
-        }
+            page[i] = WaveformBin.Measure(samples.Slice(i * channels, channels), channels, mono);
         return page;
     }
 
@@ -190,13 +161,11 @@ internal sealed class DiskWaveform : IWaveform
         // Adjacent zoomed-in columns usually overlap by one frame. Serve them
         // from a single sequential read; wide columns still use the pyramid.
         if (to - from <= Base * 8)
-        {
-            var exact = Peaks.Scan(window.Read(_identity, _pcm, from, to), _pcm.Format.Channels);
-            return mono ? exact.Mono : exact.Stereo;
-        }
+            return WaveformBin.Measure(window.Read(_identity, _pcm, from, to), _pcm.Format.Channels, mono);
+
         Span<float> samples = stackalloc float[Base * 2];
-        Span<Peaks> peaks = stackalloc Peaks[Fanout];
-        var sum = default(Peaks);
+        Span<WaveformBin> peaks = stackalloc WaveformBin[Fanout];
+        var sum = default(WaveformBin);
         while (from < to)
         {
             if (from % Base != 0 || to - from < Base)
@@ -204,7 +173,7 @@ internal sealed class DiskWaveform : IWaveform
                 var n = (int)Math.Min(to - from, Base - from % Base);
                 var block = samples[..(n * _pcm.Format.Channels)];
                 _pcm.Read(from, block);
-                sum = sum.Add(Peaks.Scan(block, _pcm.Format.Channels));
+                sum = sum.Add(WaveformBin.Scan(block, _pcm.Format.Channels));
                 from += n;
                 continue;
             }
