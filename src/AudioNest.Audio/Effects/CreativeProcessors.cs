@@ -63,11 +63,14 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
     protected abstract float Tick(float input, int channel);
     protected abstract void NextFrame();
     protected abstract void ClearBuffers();
-    protected abstract void CopyBuffers(DelayEffectProcessor previous);
+    protected abstract void TransferBuffers(DelayEffectProcessor previous, bool exchange);
 
     /// <summary>Clear the delay buffers and forget any pending tail.</summary>
     public void Reset()
     {
+        // New rings are zero-initialized. An already drained delay has also
+        // been cleared, so preparing a graph need not write the rings again.
+        if (_empty) return;
         ClearBuffers();
         _silentFrames = 0;
         _empty = true;
@@ -96,14 +99,32 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
         }
     }
 
-    /// <summary>Transfer compatible delay buffers and tail position to a new graph.</summary>
+    /// <summary>Independent renders need a copy so both processors can continue.</summary>
     public void CopyStateFrom(IAudioProcessor previous)
     {
         if (previous is not DelayEffectProcessor old || old.GetType() != GetType() ||
             old._format != _format || old._spec != _spec) return;
-        CopyBuffers(old);
+        if (old._empty)
+        {
+            Reset();
+            return;
+        }
+
+        TransferBuffers(old, exchange: false);
         _silentFrames = old._silentFrames;
-        _empty = old._empty;
+        _empty = false;
+    }
+
+    // Only the transport can retire a live processor. Exchange the entire
+    // delay state, including its tail clock, without sharing writable rings.
+    internal void ExchangeState(IAudioProcessor previous)
+    {
+        if (previous is not DelayEffectProcessor old || old.GetType() != GetType() ||
+            !ReferenceEquals(_spec, old._spec) || _format != old._format) return;
+        if (_empty && old._empty) return;
+        TransferBuffers(old, exchange: true);
+        (_silentFrames, old._silentFrames) = (old._silentFrames, _silentFrames);
+        (_empty, old._empty) = (old._empty, _empty);
     }
 }
 
@@ -111,7 +132,7 @@ internal abstract class DelayEffectProcessor : IAudioProcessor
 /// zero-input tails are cut after at most 30 seconds.</summary>
 internal sealed class EchoProcessor : DelayEffectProcessor
 {
-    private readonly float[] _delay;
+    private float[] _delay;
     private readonly float _feedback;
     private int _position;
 
@@ -152,10 +173,15 @@ internal sealed class EchoProcessor : DelayEffectProcessor
         _position = 0;
     }
 
-    /// <summary>Copy feedback memory and write position from an unchanged echo.</summary>
-    protected override void CopyBuffers(DelayEffectProcessor previous)
+    protected override void TransferBuffers(DelayEffectProcessor previous, bool exchange)
     {
         var old = (EchoProcessor)previous;
+        if (exchange)
+        {
+            (_delay, old._delay) = (old._delay, _delay);
+            (_position, old._position) = (old._position, _position);
+            return;
+        }
         Array.Copy(old._delay, _delay, _delay.Length);
         _position = old._position;
     }
@@ -165,10 +191,10 @@ internal sealed class EchoProcessor : DelayEffectProcessor
 /// two serial allpasses per channel. No convolution, crossfeed, or added dry latency.</summary>
 internal sealed class ReverbProcessor : DelayEffectProcessor
 {
-    private readonly float[][] _buffers;
-    private readonly int[] _positions = new int[6];
+    private float[][] _buffers;
+    private int[] _positions = new int[6];
     private readonly float[] _feedback = new float[4];
-    private readonly float[] _lowpasses;
+    private float[] _lowpasses;
     private readonly float _damping;
 
     /// <summary>Allocate parallel comb and serial allpass delays at this sample rate.</summary>
@@ -228,10 +254,16 @@ internal sealed class ReverbProcessor : DelayEffectProcessor
         Array.Clear(_lowpasses);
     }
 
-    /// <summary>Carry compatible comb/allpass state into an unchanged live reverb.</summary>
-    protected override void CopyBuffers(DelayEffectProcessor previous)
+    protected override void TransferBuffers(DelayEffectProcessor previous, bool exchange)
     {
         var old = (ReverbProcessor)previous;
+        if (exchange)
+        {
+            (_buffers, old._buffers) = (old._buffers, _buffers);
+            (_positions, old._positions) = (old._positions, _positions);
+            (_lowpasses, old._lowpasses) = (old._lowpasses, _lowpasses);
+            return;
+        }
         for (var i = 0; i < _buffers.Length; i++) Array.Copy(old._buffers[i], _buffers[i], _buffers[i].Length);
         Array.Copy(old._positions, _positions, _positions.Length);
         Array.Copy(old._lowpasses, _lowpasses, _lowpasses.Length);

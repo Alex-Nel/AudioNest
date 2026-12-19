@@ -17,9 +17,9 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
     private readonly int _sampleRate;
     private readonly int _bands;
     private readonly double[] _coefficients;
-    private readonly double[] _lowpasses;
+    private double[] _lowpasses;
     private readonly double[] _noisePowers;
-    private readonly double[] _gains;
+    private double[] _gains;
     private readonly double _minimumGain;
     private readonly double _attack;
     private readonly double _release;
@@ -223,5 +223,15 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
         Array.Copy(noise._gains, _gains, _gains.Length);
         // A compatible format alone does not guarantee identical settings.
         _settled = false;
+    }
+
+    // Live handoffs have already matched the format and exact settings.
+    // Keep the settled flag with its filter memory and per-band envelopes.
+    internal void ExchangeState(IAudioProcessor previous)
+    {
+        if (previous is not NoiseReductionProcessor old || old._sampleRate != _sampleRate || old._channels != _channels) return;
+        (_lowpasses, old._lowpasses) = (old._lowpasses, _lowpasses);
+        (_gains, old._gains) = (old._gains, _gains);
+        (_settled, old._settled) = (old._settled, _settled);
     }
 }
