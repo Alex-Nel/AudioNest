@@ -72,8 +72,8 @@ public sealed partial class PluginRenderCache
     }
 
     private Bake RenderChain(IPluginAudioRenderer host, AudioStorage storage, PcmFormat format, long duration, object description,
-        Cached? prior, Action<AudioSpool> renderInput, List<AudioBuffer> created, CheckpointPressure pressure,
-        CancellationToken token)
+        bool mono, AudioBuffer[] sources, Cached? prior, Action<AudioSpool> renderInput, List<AudioBuffer> created,
+        CheckpointPressure pressure, CancellationToken token)
     {
         var chain = EffectPackages.Active(EffectsOf(description)).ToArray();
         var points = new List<Checkpoint>(MaxPoints);
@@ -105,7 +105,8 @@ public sealed partial class PluginRenderCache
             // Abandon a damaged private snapshot. A fresh input must start
             // at frame zero, never after a partially restored prefix.
             spool.Dispose();
-            return RenderChain(host, storage, format, duration, description, null, renderInput, created, pressure, token);
+            return RenderChain(host, storage, format, duration, description, mono, sources,
+                null, renderInput, created, pressure, token);
         }
         storage.RecordCheckpointLookup(resume?.Ticks);
         if (resume is null) renderInput(spool);
@@ -120,7 +121,9 @@ public sealed partial class PluginRenderCache
             token.ThrowIfCancellationRequested();
             var before = Stopwatch.GetTimestamp();
             var end = spool.IsDiskBacked ? PassEnd(chain, i, _capture && points.Count < MaxPoints) : i + 1;
-            ProcessPass(host, audio, chain.AsSpan(i, end - i), format, token);
+            var inputPeak = i == 0 && chain[i].Kind == EffectKind.Normalizer && description is AudioClip clip
+                ? NormalizationAnalyzer.ClipInputPeak(sources[0], clip, mono, token) : null;
+            ProcessPass(host, audio, chain.AsSpan(i, end - i), format, inputPeak, token);
             ticks += Stopwatch.GetTimestamp() - before;
             // Only the completed prefix is present in the spool. Intermediate
             // states within a grouped pass cannot be published as checkpoints.

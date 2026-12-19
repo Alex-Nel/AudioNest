@@ -209,9 +209,13 @@ clips in parallel. Each job uses up to four CPU threads, depending on the
 machine. Effect order and mix order stay fixed. Live playback uses prepared
 audio and never waits for these workers.
 
+When the normalizer is the first active effect on a clip, AudioNest can
+reuse exact waveform peaks, accounting for trims, clip volume and mono
+mixing. Track normalization and normalization after other effects still
+measure the complete processed signal.
+
 When a VST or RNNoise chain needs temporary disk storage, AudioNest batches
 reads and writes and processes compatible built-in effects in a single pass.
-Normalization still measures the complete output of the preceding effects.
 
 ### Parallel VST processing
 

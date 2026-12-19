@@ -260,7 +260,8 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
                 var start = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
-                    current = RenderChain(host, storage, format, duration, description, prior, render, created, pressure, workerToken);
+                    current = RenderChain(host, storage, format, duration, description, mono, sources,
+                        prior, render, created, pressure, workerToken);
                     storage.RecordBake(start, true);
                 }
                 catch (OperationCanceledException) { throw; }
@@ -476,7 +477,7 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
     }
 
     private static void ProcessPass(IPluginAudioRenderer host, SpoolAudioStream audio, ReadOnlySpan<EffectSpec> pass,
-        PcmFormat format, CancellationToken token)
+        PcmFormat format, double? inputPeak, CancellationToken token)
     {
         var spec = pass[0];
         if (spec.Kind == EffectKind.RNNoise)
@@ -495,10 +496,15 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
         var first = BuiltInEffectFactory.Shared.Create(spec, format);
         if (first is IPeakNormalizer normalizer)
         {
-            // Always scan the actual upstream output, including restored PCM.
-            double peak = 0;
-            audio.VisitBuiltIns(block => peak = AudioBlock.Peak(block, peak), write: false);
-            normalizer.SetInputPeak(peak);
+            if (inputPeak is { } peak) normalizer.SetInputPeak(peak);
+            else
+            {
+                // Track mixes, transformed audio and restored checkpoints need
+                // a measurement of the actual upstream output.
+                double measured = 0;
+                audio.VisitBuiltIns(block => measured = AudioBlock.Peak(block, measured), write: false);
+                normalizer.SetInputPeak(measured);
+            }
         }
 
         // Reuse each processor for the entire pass. Validate after every stage

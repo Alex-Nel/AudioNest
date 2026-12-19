@@ -22,13 +22,22 @@ public interface IWaveform
     }
 }
 
+// Only source-bound, exact extrema can drive DSP. Display peaks may be
+// approximate while a tile loads, and custom waveforms need not represent PCM.
+internal interface IExactWaveform : IWaveform
+{
+    IAudioSource Source { get; }
+    WavePeak MeasureExact(long from, long to, bool mono, CancellationToken token);
+}
+
 /// <summary>Exact edge samples plus cached 256-frame extrema, including mono phase cancellation.</summary>
-internal sealed class WaveformCache : IWaveform
+internal sealed class WaveformCache : IExactWaveform
 {
     private const int PeakFrames = WaveformBin.Frames;
     private readonly MemoryAudioSource _source;
     private readonly WavePeak[] _peaks;
     private readonly WavePeak[] _monoPeaks;
+    public IAudioSource Source => _source;
 
     public WaveformCache(MemoryAudioSource source, CancellationToken cancellationToken)
     {
@@ -52,8 +61,11 @@ internal sealed class WaveformCache : IWaveform
         }
     }
 
-    public WavePeak Peak(long from, long to, bool mono = false)
+    public WavePeak Peak(long from, long to, bool mono = false) => MeasureExact(from, to, mono, default);
+
+    public WavePeak MeasureExact(long from, long to, bool mono, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         from = Math.Clamp(from, 0, _source.FrameCount);
         to = Math.Clamp(to, from, _source.FrameCount);
 
@@ -62,10 +74,14 @@ internal sealed class WaveformCache : IWaveform
 
         var min = 0f;
         var max = 0f;
+        var peaks = mono ? _monoPeaks : _peaks;
         while (from < to)
         {
+            // Check once per 1,024 bins during long, cancellable analyses.
+            if (from % (PeakFrames * 1024) == 0) token.ThrowIfCancellationRequested();
             var end = Math.Min(to, (from / PeakFrames + 1) * PeakFrames);
-            var peak = end - from == PeakFrames ? (mono ? _monoPeaks : _peaks)[from / PeakFrames] : Scan(from, end, mono);
+            var complete = end - from == PeakFrames || (end == _source.FrameCount && from % PeakFrames == 0);
+            var peak = complete ? peaks[from / PeakFrames] : Scan(from, end, mono);
             min = Math.Min(min, peak.Minimum);
             max = Math.Max(max, peak.Maximum);
             from = end;
