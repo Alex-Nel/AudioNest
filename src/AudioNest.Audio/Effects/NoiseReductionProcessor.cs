@@ -1,5 +1,6 @@
 using AudioNest.Domain;
 using AudioNest.Hardware;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
@@ -23,6 +24,9 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
     private readonly double _attack;
     private readonly double _release;
     private readonly bool _transparent;
+    private bool _settled;
+
+    public bool CanSkipSilence => _transparent || _settled;
 
     /// <summary>Build frequency bands and smoothing coefficients from the noise-floor settings.</summary>
     public NoiseReductionProcessor(EffectSpec spec, PcmFormat format)
@@ -61,12 +65,40 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
     public void Process(Span<float> samples)
     {
         if (_transparent) return;
+        if (AudioBlock.IsSilent(samples))
+        {
+            if (!_settled) ProcessSilence(samples.Length / _channels);
+            return;
+        }
+
         if (_channels == 2 && Vector128.IsHardwareAccelerated) ProcessStereo(samples);
         else ProcessScalar(samples);
     }
 
+    // Silent frames produce no filter tail and every band's detector sees
+    // zero. Advance each independent state only until it stops changing.
+    // Keep the final values, including subnormals, for the next signal.
+    private void ProcessSilence(int frames)
+    {
+        // Use non-short-circuiting &= so every filter and gain advances.
+        var settled = true;
+        for (var cut = 0; cut < _coefficients.Length; cut++)
+            for (var ch = 0; ch < _channels; ch++)
+                settled &= AudioBlock.AdvanceEnvelope(ref _lowpasses[cut * _channels + ch], 0, _coefficients[cut], frames);
+
+        for (var band = 0; band < _bands; band++)
+        {
+            var desired = DesiredGain(band, 0);
+            var coefficient = desired > _gains[band] ? _attack : _release;
+            settled &= AudioBlock.AdvanceEnvelope(ref _gains[band], desired, coefficient, frames);
+        }
+        _settled = settled;
+    }
+
     internal void ProcessScalar(Span<float> samples)
     {
+        _settled = false;
+
         // At most six bands and two channels; allocated once per invocation on
         // the stack, never once per frame or on the managed heap.
         Span<double> bands = stackalloc double[12];
@@ -119,6 +151,7 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
     // the same interleaved layout used by reset, silence and live handoff.
     private void ProcessStereo(Span<float> samples)
     {
+        _settled = false;
         var states = MemoryMarshal.Cast<double, Vector128<double>>(_lowpasses.AsSpan());
         for (var frame = 0; frame < samples.Length; frame += 2)
         {
@@ -145,9 +178,14 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
         }
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private double DesiredGain(int band, double peak) =>
+        Math.Sqrt(Math.Max(_minimumGain * _minimumGain, 1 - _noisePowers[band] / Math.Max(peak * peak, 1e-30)));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private double UpdateGain(int band, double peak)
     {
-        var desired = Math.Sqrt(Math.Max(_minimumGain * _minimumGain, 1 - _noisePowers[band] / Math.Max(peak * peak, 1e-30)));
+        var desired = DesiredGain(band, peak);
         var coefficient = desired > _gains[band] ? _attack : _release;
         return _gains[band] = desired + coefficient * (_gains[band] - desired);
     }
@@ -157,13 +195,15 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
     {
         Array.Clear(_lowpasses);
         Array.Fill(_gains, _minimumGain);
+        _settled = true;
     }
 
     /// <summary>Decay filter and gain state over an unrendered silent interval.</summary>
     public void AdvanceSilence(long frames)
     {
         if (frames <= 0 || _transparent) return;
-        
+
+        _settled = false;
         for (var cut = 0; cut < _coefficients.Length; cut++)
         {
             var decay = Math.Pow(_coefficients[cut], frames);
@@ -181,5 +221,7 @@ internal sealed class NoiseReductionProcessor : IAudioProcessor
         if (previous is not NoiseReductionProcessor noise || noise._sampleRate != _sampleRate || noise._channels != _channels) return;
         Array.Copy(noise._lowpasses, _lowpasses, _lowpasses.Length);
         Array.Copy(noise._gains, _gains, _gains.Length);
+        // A compatible format alone does not guarantee identical settings.
+        _settled = false;
     }
 }

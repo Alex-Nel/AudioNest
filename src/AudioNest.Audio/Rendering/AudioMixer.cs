@@ -19,7 +19,7 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
         foreach (var track in tracks)
         {
             var active = track.Schedule.Overlapping(start, start + block.Length / 2);
-            if (active.IsEmpty && track.Effects.Length == 0) continue;
+            if (active.IsEmpty && CanSkipSilence(track.Effects)) continue;
             samples.Clear();
             if (!MixActive(track.Schedule, active, start, samples, ClipScratch, realtime, cancellationToken)) return false;
             FinishTrack(track, samples);
@@ -105,6 +105,15 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
             destination[i] += source[i] * left;
             destination[i + 1] += source[i + 1] * right;
         }
+    }
+
+    // Inspect the whole chain before skipping a timeline gap. An upstream
+    // delay can still excite a downstream processor that has already settled.
+    internal static bool CanSkipSilence(IAudioProcessor[] chain)
+    {
+        foreach (var effect in chain)
+            if (!effect.CanSkipSilence) return false;
+        return true;
     }
 
     internal static void Reset(IAudioProcessor[] chain)

@@ -51,11 +51,11 @@ internal sealed class ExportMixer
         var blocks = rental.Buffer;
         if (_parallelTracks)
         {
-            // Do not dispatch silent tracks in sparse projects. A track chain
-            // must still advance through silence for envelopes and delay tails.
+            // Avoid dispatching empty tracks, but keep advancing recovering
+            // envelopes and rendering delay tails in their original order.
             var active = 0;
             foreach (var track in _tracks)
-                if (track.Effects.Length != 0 || !track.Schedule.Overlapping(start, start + length / 2).IsEmpty)
+                if (!AudioMixer.CanSkipSilence(track.Effects) || !track.Schedule.Overlapping(start, start + length / 2).IsEmpty)
                     _active[active++] = track;
             using var scratch = new OfflineScratch(_width * AudioBlock.Frames * 2);
             var clipBuffers = scratch.Buffer;
@@ -74,6 +74,7 @@ internal sealed class ExportMixer
                         var slice = block.Slice(i, Math.Min(AudioBlock.Frames * 2, length - i));
                         var from = start + i / 2;
                         var matches = track.Schedule.Overlapping(from, from + slice.Length / 2);
+                        if (matches.IsEmpty && AudioMixer.CanSkipSilence(track.Effects)) continue;
                         AudioMixer.MixActive(track.Schedule, matches, from, slice, clipScratch, false, token);
                         _mixer.FinishTrack(track, slice);
                     }
@@ -102,7 +103,7 @@ internal sealed class ExportMixer
         var end = start + output.Length / 2;
         var schedule = track.Schedule;
         var active = schedule.Overlapping(start, end).Length;
-        if (active == 0 && track.Effects.Length == 0) return;
+        if (active == 0 && AudioMixer.CanSkipSilence(track.Effects)) return;
         mix.Clear();
         if (active > 1) MixOverlaps(schedule, active, start, end, mix, blocks, token);
         for (var i = 0; i < mix.Length; i += AudioBlock.Frames * 2)
