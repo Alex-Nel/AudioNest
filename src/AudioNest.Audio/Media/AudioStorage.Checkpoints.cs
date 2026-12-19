@@ -35,7 +35,7 @@ public sealed partial class AudioStorage
 
     // Private processing buffers are never timeline assets. Avoid building or
     // storing a waveform pyramid for PCM that only the offline reader will see.
-    private sealed class NoWaveform : IWaveform
+    internal sealed class NoWaveform : IWaveform
     {
         public static readonly NoWaveform Instance = new();
         public WavePeak Peak(long from, long to, bool mono) => throw new InvalidOperationException("Private effect audio.");
@@ -120,10 +120,11 @@ public sealed partial class AudioStorage
             // An optional write must never trigger decoded-media reclamation.
             AudioDiskSpace.Require(_directory.Value, Interlocked.Read(ref _totalCheckpointDisk) * 10, "effect checkpoints");
             file = CreateFile(null);
-            var scratch = new float[32768];
+            using var rental = new OfflineScratch(32768);
+            var scratch = rental.Samples;
             for (long at = 0; at < frames; at += scratch.Length / 2)
             {
-                var block = scratch.AsSpan(0, (int)Math.Min(frames - at, scratch.Length / 2) * 2);
+                var block = scratch[..((int)Math.Min(frames - at, scratch.Length / 2) * 2)];
                 spool.Read(at, block, token);
                 Io.Yield(token);
                 RandomAccess.Write(file, MemoryMarshal.AsBytes(block), DiskPcm.HeaderBytes + at * ProjectPcm.BytesPerFrame);

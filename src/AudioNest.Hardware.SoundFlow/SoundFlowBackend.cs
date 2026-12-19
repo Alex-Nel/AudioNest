@@ -16,9 +16,14 @@ namespace AudioNest.Hardware.SoundFlow;
 public sealed partial class SoundFlowBackend : IAudioBackend, IAudioDecoderFactory
 {
     private MiniAudioEngine? _engine;
+    private readonly Lock _codecGate = new();
+    public bool SupportsParallelDecoding => true;
 
     // Device enumeration and session creation initialize the native engine on first use.
-    private MiniAudioEngine Engine => _engine ??= new MiniAudioEngine();
+    private MiniAudioEngine Engine
+    {
+        get { lock (_codecGate) return _engine ??= new MiniAudioEngine(); }
+    }
 
     /// <summary>Refresh and expose available playback devices through hardware contracts.</summary>
     public IReadOnlyList<Hardware.AudioDevice> GetOutputDevices()

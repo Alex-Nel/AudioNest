@@ -18,10 +18,7 @@ internal sealed class PeakNormalizerProcessor(float target) : IPeakNormalizer
     public void SetInputPeak(double peak) => _gain = peak > 0 ? target / peak : 1;
 
     /// <summary>Scale samples by the gain computed from the prepared input peak.</summary>
-    public void Process(Span<float> samples)
-    {
-        for (var i = 0; i < samples.Length; i++) samples[i] = (float)(samples[i] * _gain);
-    }
+    public void Process(Span<float> samples) => AudioBlock.Normalize(samples, _gain);
     public void Reset() { }
     public void AdvanceSilence(long frames) { }
 }
@@ -94,6 +91,10 @@ internal sealed class LimiterProcessor : IAudioProcessor
     /// <summary>Limit peaks immediately while smoothing only the gain recovery.</summary>
     public void Process(Span<float> samples)
     {
+        // At unity an entire in-range block leaves the envelope unchanged.
+        // During release every frame must still advance the original recurrence.
+        if (_gain == 1 && AudioBlock.WithinCeiling(samples, _ceiling)) return;
+
         for (var frame = 0; frame < samples.Length; frame += _channels)
         {
             var peak = 0d;

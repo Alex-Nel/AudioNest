@@ -40,9 +40,12 @@ internal static class PackageDialogs
     {
         if (!editor.CanOpen || vm.Plugins.Find(editor.Plugin) is not { } registration) return;
         var expected = editor.Description;
-        using var session = new AudioNest.Plugins.PluginSession(registration, editor.Plugin);
-        using var dialog = new PluginEditorWindow(session, vm.Project.SampleRate);
-        if (await dialog.ShowDialog<string?>(owner) is { } state) editor.ApplyState(expected, state);
+        string? state;
+        using (var session = AudioNest.Plugins.PluginSession.OpenForEditing(registration, editor.Plugin))
+        using (var dialog = new PluginEditorWindow(session, vm.Project.SampleRate))
+            state = await dialog.ShowDialog<string?>(owner);
+        // Applying can immediately start another native render.
+        if (state is not null) editor.ApplyState(expected, state);
     }
 }
 

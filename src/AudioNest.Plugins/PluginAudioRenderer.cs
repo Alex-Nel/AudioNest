@@ -1,5 +1,6 @@
 using AudioNest.Domain;
 using AudioNest.Audio;
+using PluginUI.Host;
 
 namespace AudioNest.Plugins;
 
@@ -13,6 +14,8 @@ public interface IPluginAudioRenderer
 /// <summary>Offline render; native instances never escape preparation into a live graph.</summary>
 public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioRenderer
 {
+    internal PluginRegistry Registry => registry;
+
     /// <summary>Render a private native effect, compensating its latency without extending the input duration.</summary>
     public float[] Render(PluginSpec specification, float[] input, int sampleRate)
     {
@@ -32,29 +35,45 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
 
     private static void Process(PluginRegistration registration, PluginSpec specification, IPluginAudioStream audio)
     {
-        using var session = new PluginSession(registration, specification);
-        var plugin = session.Instance;
+        // Separate draft/session caches can prepare at the same time. Never
+        // overlap an ordinary serial render with a parallel native batch.
+        NativeBakeBatch.EnterRender(audio is SpoolAudioStream spool ? spool.Token : default);
+        try
+        {
+            using var session = new PluginSession(registration, specification);
+            RenderInstance(session.Instance, specification, audio);
+        }
+        finally { NativeBakeBatch.Exit(); }
+    }
+
+    internal static void RenderInstance(PluginInstance plugin, PluginSpec specification, IPluginAudioStream audio,
+        Action? prepared = null)
+    {
         const int block = AudioBlock.Frames;
         var sampleRate = audio.SampleRate;
         plugin.Prepare(sampleRate, block);
         var latency = plugin.LatencySamples;
         if (latency < 0 || latency > sampleRate * 60)
             throw new InvalidDataException($"{specification.Name} reports an unsupported latency ({latency} samples).");
+        prepared?.Invoke();
 
         var inputs = plugin.InputChannelCount;
         var outputs = plugin.OutputBuses.First(b => !b.IsAuxiliary).ChannelCount;
         var mainInputs = plugin.InputBuses.First(b => !b.IsAuxiliary).ChannelCount;
         var frames = audio.FrameCount;
-        var scratch = new float[block * 2];
+        using var rental = new OfflineScratch(block * 2);
+        var scratch = rental.Samples;
         var end = checked(frames + latency);
 
         // Render extra zero-input frames, then discard the reported latency from the front.
         // The prepared result retains the original timeline length.
         for (long at = 0; at < end; at += block)
         {
+            // Latency drain blocks can have neither a read nor a write.
+            if (audio is SpoolAudioStream spool) spool.Token.ThrowIfCancellationRequested();
             var count = (int)Math.Min(block, end - at);
             var available = (int)Math.Clamp(frames - at, 0, count);
-            if (available > 0) audio.Read(at, scratch.AsSpan(0, available * 2));
+            if (available > 0) audio.Read(at, scratch[..(available * 2)]);
 
             // Native buses are planar. Feed main inputs from interleaved stereo,
             // averaging for mono and leaving auxiliary inputs and drain frames silent.
@@ -88,7 +107,7 @@ public sealed class PluginAudioRenderer(PluginRegistry registry) : IPluginAudioR
                 scratch[(i - skip) * 2 + 1] = right[i];
             }
             // Nonnegative latency means output only overwrites frames already read.
-            if (skip < count) audio.Write(at + skip - latency, scratch.AsSpan(0, (count - skip) * 2));
+            if (skip < count) audio.Write(at + skip - latency, scratch[..((count - skip) * 2)]);
         }
     }
 }

@@ -21,7 +21,7 @@ public sealed partial class PluginRenderCache
         public void Miss(bool disk, long ticks, long frames)
         {
             ref var value = ref (disk ? ref _disk : ref _ram);
-            value = Math.Max(value, (double)ticks / frames);
+            lock (this) value = Math.Max(value, (double)ticks / frames);
         }
 
         public void Trim(Dictionary<Guid, Cached> staged, AudioStorage storage)
@@ -71,7 +71,7 @@ public sealed partial class PluginRenderCache
         return count;
     }
 
-    private Bake RenderChain(AudioStorage storage, PcmFormat format, long duration, object description,
+    private Bake RenderChain(IPluginAudioRenderer host, AudioStorage storage, PcmFormat format, long duration, object description,
         Cached? prior, Action<AudioSpool> renderInput, List<AudioBuffer> created, CheckpointPressure pressure,
         CancellationToken token)
     {
@@ -99,13 +99,13 @@ public sealed partial class PluginRenderCache
                 points[^1] = resume with { LastUse = Stopwatch.GetTimestamp() };
         }
 
-        using var spool = storage.Create(format, duration);
+        using var spool = storage.CreateBake(format, duration);
         if (resume is not null && !Restore(resume.Buffer, spool, token))
         {
             // Abandon a damaged private snapshot. A fresh input must start
             // at frame zero, never after a partially restored prefix.
             spool.Dispose();
-            return RenderChain(storage, format, duration, description, null, renderInput, created, pressure, token);
+            return RenderChain(host, storage, format, duration, description, null, renderInput, created, pressure, token);
         }
         storage.RecordCheckpointLookup(resume?.Ticks);
         if (resume is null) renderInput(spool);
@@ -119,13 +119,13 @@ public sealed partial class PluginRenderCache
         {
             token.ThrowIfCancellationRequested();
             var before = Stopwatch.GetTimestamp();
-            Process(audio, chain[i], format, token);
+            Process(host, audio, chain[i], format, token);
             ticks += Stopwatch.GetTimestamp() - before;
             Capture(i + 1);
         }
 
-        var result = spool.Complete(token);
-        created.Add(result);
+        var result = spool.CompleteBake(token);
+        lock (created) created.Add(result);
         return new(Guid.NewGuid(), result, ticks, points.ToArray());
 
         void Capture(int length)
@@ -150,17 +150,18 @@ public sealed partial class PluginRenderCache
             var snapshot = storage.TryCheckpoint(spool, token, out var full);
             if (full) pressure.Miss(duration > storage.AssetLimit / ProjectPcm.BytesPerFrame, ticks, duration);
             if (snapshot is null) return;
-            created.Add(snapshot);
+            lock (created) created.Add(snapshot);
             points.Add(new(length, snapshot, ticks, Stopwatch.GetTimestamp()));
         }
     }
 
     private static bool Restore(AudioBuffer source, AudioSpool spool, CancellationToken token)
     {
-        var scratch = new float[32768];
+        using var rental = new OfflineScratch(32768);
+        var scratch = rental.Samples;
         for (long at = 0; at < source.FrameCount; at += scratch.Length / 2)
         {
-            var block = scratch.AsSpan(0, (int)Math.Min(source.FrameCount - at, scratch.Length / 2) * 2);
+            var block = scratch[..((int)Math.Min(source.FrameCount - at, scratch.Length / 2) * 2)];
             token.ThrowIfCancellationRequested();
             try { source.Source.Offline.Read(at, block, token); }
             catch (IOException) { return false; }

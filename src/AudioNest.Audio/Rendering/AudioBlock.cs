@@ -32,11 +32,79 @@ public static class AudioBlock
         foreach (ref var sample in samples) sample *= gain;
     }
 
+    // Normalization can require a gain outside the float range. Widen before
+    // multiplying so each sample rounds only once, exactly as in scalar DSP.
+    internal static void Normalize(Span<float> samples, double gain)
+    {
+        if (gain == 1) return;
+        if (Vector.IsHardwareAccelerated)
+        {
+            var vectors = MemoryMarshal.Cast<float, Vector<float>>(samples);
+            foreach (ref var vector in vectors)
+            {
+                Vector.Widen(vector, out var low, out var high);
+                vector = Vector.Narrow(low * gain, high * gain);
+            }
+            samples = samples[(vectors.Length * Vector<float>.Count)..];
+        }
+        foreach (ref var sample in samples) sample = (float)(sample * gain);
+    }
+
+    internal static void Clip(Span<float> samples, float ceiling)
+    {
+        if (Vector.IsHardwareAccelerated)
+        {
+            var vectors = MemoryMarshal.Cast<float, Vector<float>>(samples);
+            var high = new Vector<float>(ceiling);
+            var low = -high;
+            foreach (ref var vector in vectors)
+            {
+                // Ordered comparisons leave NaNs and signed zero untouched.
+                vector = Vector.ConditionalSelect(Vector.LessThan(vector, low), low, vector);
+                vector = Vector.ConditionalSelect(Vector.GreaterThan(vector, high), high, vector);
+            }
+            samples = samples[(vectors.Length * Vector<float>.Count)..];
+        }
+        foreach (ref var sample in samples) sample = Math.Clamp(sample, -ceiling, ceiling);
+    }
+
+    // Ordered comparisons reject NaN as well as infinities, including in
+    // the scalar remainder of a partial block.
+    internal static bool WithinCeiling(ReadOnlySpan<float> samples, float ceiling)
+    {
+        if (Vector.IsHardwareAccelerated)
+        {
+            var vectors = MemoryMarshal.Cast<float, Vector<float>>(samples);
+            var limit = new Vector<float>(ceiling);
+            foreach (var vector in vectors)
+                if (!Vector.LessThanOrEqualAll(Vector.Abs(vector), limit)) return false;
+            samples = samples[(vectors.Length * Vector<float>.Count)..];
+        }
+        foreach (var sample in samples)
+            if (!(Math.Abs(sample) <= ceiling)) return false;
+        return true;
+    }
+
     public static double Peak(ReadOnlySpan<float> samples, double peak)
     {
+        const string error = "Effects produced non-finite audio. Reduce gain before normalizing.";
+        if (Vector.IsHardwareAccelerated && samples.Length >= Vector<float>.Count)
+        {
+            var vectors = MemoryMarshal.Cast<float, Vector<float>>(samples);
+            var maxima = Vector<float>.Zero;
+            foreach (var vector in vectors)
+            {
+                var magnitude = Vector.Abs(vector);
+                if (!Vector.LessThanOrEqualAll(magnitude, new Vector<float>(float.MaxValue)))
+                    throw new InvalidDataException(error);
+                maxima = Vector.Max(maxima, magnitude);
+            }
+            for (var i = 0; i < Vector<float>.Count; i++) peak = Math.Max(peak, maxima[i]);
+            samples = samples[(vectors.Length * Vector<float>.Count)..];
+        }
         foreach (var sample in samples)
         {
-            if (!float.IsFinite(sample)) throw new InvalidDataException("Effects produced non-finite audio. Reduce gain before normalizing.");
+            if (!float.IsFinite(sample)) throw new InvalidDataException(error);
             peak = Math.Max(peak, Math.Abs((double)sample));
         }
         return peak;

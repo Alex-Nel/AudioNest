@@ -30,13 +30,15 @@ public static class AudioExporter
         IProgress<double>? progress)
     {
         var channels = plan.Format.Channels;
-        var buffer = new float[BlockFrames * channels];
+        using var buffer = new OfflineScratch(BlockFrames * channels);
+        var mixer = plan.CreateExportMixer();
         for (long frame = 0; frame < plan.Duration;)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var frames = (int)Math.Min(BlockFrames, plan.Duration - frame);
-            var block = buffer.AsSpan(0, frames * channels);
-            plan.Render(frame, block, cancellationToken);
+            var block = buffer.Samples[..(frames * channels)];
+            if (mixer is null) plan.Render(frame, block, cancellationToken);
+            else plan.RenderExport(mixer, frame, block, cancellationToken);
             write(block);
             frame += frames;
             progress?.Report((double)frame / plan.Duration);

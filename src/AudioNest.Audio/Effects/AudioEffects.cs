@@ -52,20 +52,14 @@ public sealed class BuiltInEffectFactory : IAudioEffectFactory
     private sealed class GainProcessor(float gain) : IAudioProcessor
     {
         /// <summary>Apply a constant linear gain to each sample.</summary>
-        public void Process(Span<float> samples)
-        {
-            for (var i = 0; i < samples.Length; i++) samples[i] *= gain;
-        }
+        public void Process(Span<float> samples) => AudioBlock.Scale(samples, gain);
         public void Reset() { }
     }
 
     private sealed class HardLimiterProcessor(float ceiling) : IAudioProcessor
     {
         /// <summary>Clip each sample independently to a fixed amplitude ceiling.</summary>
-        public void Process(Span<float> samples)
-        {
-            for (var i = 0; i < samples.Length; i++) samples[i] = Math.Clamp(samples[i], -ceiling, ceiling);
-        }
+        public void Process(Span<float> samples) => AudioBlock.Clip(samples, ceiling);
         public void Reset() { }
     }
 }

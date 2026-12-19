@@ -21,23 +21,39 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
             var active = track.Schedule.Overlapping(start, start + block.Length / 2);
             if (active.IsEmpty && track.Effects.Length == 0) continue;
             samples.Clear();
-            if (!MixActive(track.Schedule, active, start, samples, realtime, cancellationToken)) return false;
-            AudioBlock.Scale(samples, track.Volume);
-            Process(samples, track.Effects);
-            if (track.Mono && centerMonoOutput) AudioBlock.FoldMono(samples);
+            if (!MixActive(track.Schedule, active, start, samples, ClipScratch, realtime, cancellationToken)) return false;
+            FinishTrack(track, samples);
             Add(samples, block, track.Left, track.Right);
         }
-        for (var i = 0; i < block.Length; i++)
-            block[i] = start + i / 2 >= duration ? 0 : limitOutput ? Math.Clamp(block[i], -1f, 1f) : block[i];
+        FinishOutput(block, start, duration);
         return true;
+    }
+
+    internal void FinishTrack(PreparedTrack track, Span<float> samples)
+    {
+        AudioBlock.Scale(samples, track.Volume);
+        Process(samples, track.Effects);
+        if (track.Mono && centerMonoOutput) AudioBlock.FoldMono(samples);
+    }
+
+    internal void FinishOutput(Span<float> block, long start, long duration)
+    {
+        if (start >= duration) { block.Clear(); return; }
+        if (duration - start < block.Length / 2)
+        {
+            var count = (int)(duration - start) * 2;
+            block[count..].Clear();
+            block = block[..count];
+        }
+        if (limitOutput) AudioBlock.Clip(block, 1);
     }
 
     internal bool MixClips(ClipSchedule clips, long start, Span<float> samples, bool realtime,
         CancellationToken cancellationToken) =>
-        MixActive(clips, clips.Overlapping(start, start + samples.Length / 2), start, samples, realtime, cancellationToken);
+        MixActive(clips, clips.Overlapping(start, start + samples.Length / 2), start, samples, ClipScratch, realtime, cancellationToken);
 
-    private bool MixActive(ClipSchedule clips, ReadOnlySpan<int> active, long start, Span<float> samples, bool realtime,
-        CancellationToken cancellationToken)
+    internal static bool MixActive(ClipSchedule clips, ReadOnlySpan<int> active, long start, Span<float> samples,
+        Span<float> clipScratch, bool realtime, CancellationToken cancellationToken)
     {
         var frames = samples.Length / 2;
         foreach (var index in active)
@@ -46,7 +62,7 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
             var from = Math.Max(start, clip.Clip.Start);
             var to = Math.Min(start + frames, clip.Clip.End);
             if (from >= to) continue;
-            var scratch = ClipScratch.AsSpan(0, (int)(to - from) * 2);
+            var scratch = clipScratch[..((int)(to - from) * 2)];
             if (!FillClip(clip, from - clip.Clip.Start, scratch, realtime, cancellationToken)) return false;
             Process(scratch, clip.Effects);
             Add(scratch, samples[((int)(from - start) * 2)..], clip.Left, clip.Right);
@@ -69,7 +85,7 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
         return true;
     }
 
-    private static void Add(ReadOnlySpan<float> source, Span<float> destination, float left, float right)
+    internal static void Add(ReadOnlySpan<float> source, Span<float> destination, float left, float right)
     {
         if (Vector.IsHardwareAccelerated && source.Length >= Vector<float>.Count)
         {

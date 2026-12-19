@@ -82,7 +82,8 @@ internal sealed class DiskWaveform : IWaveform
     public DiskWaveform(DiskPcm pcm, WaveformTiles tiles, CancellationToken token) : this(pcm, tiles)
     {
         var channels = pcm.Format.Channels;
-        var samples = new float[8192 * channels];
+        using var rental = new OfflineScratch(8192 * channels);
+        var samples = rental.Buffer;
         var peaks = new Peaks[OverviewBins];
         var end = pcm.DataEnd;
 
@@ -147,6 +148,41 @@ internal sealed class DiskWaveform : IWaveform
         var sum = default(Peaks);
         for (var i = from / _width; i <= (to - 1) / _width; i++) sum = sum.Add(_overview[i]);
         return mono ? sum.Mono : sum.Stereo;
+    }
+
+    // At sample zoom, an aligned page replaces up to 256 independent queue
+    // requests. The overview remains visible while the exact page is pending.
+    public void ReadFrames(long start, Span<WavePeak> peaks, bool mono)
+    {
+        if (start < 0 || start > _pcm.FrameCount - peaks.Length) throw new ArgumentOutOfRangeException(nameof(start));
+        while (!peaks.IsEmpty)
+        {
+            var first = start - start % Base;
+            var offset = (int)(start - first);
+            var count = Math.Min(peaks.Length, Base - offset);
+            var page = _tiles.GetPage(_identity, first, Math.Min(Base, _pcm.FrameCount - first), mono);
+            if (page is null)
+            {
+                var preview = _overview[first / _width];
+                peaks[..count].Fill(mono ? preview.Mono : preview.Stereo);
+            }
+            else page.AsSpan(offset, count).CopyTo(peaks);
+            peaks = peaks[count..];
+            start += count;
+        }
+    }
+
+    internal WavePeak[] MeasurePage(long from, long to, bool mono, WaveformReadWindow window)
+    {
+        var samples = window.Read(_identity, _pcm, from, to);
+        var channels = _pcm.Format.Channels;
+        var page = new WavePeak[to - from];
+        for (var i = 0; i < page.Length; i++)
+        {
+            var peak = Peaks.Scan(samples.Slice(i * channels, channels), channels);
+            page[i] = mono ? peak.Mono : peak.Stereo;
+        }
+        return page;
     }
 
     internal WavePeak Measure(long from, long to, bool mono, WaveformReadWindow window)
@@ -214,8 +250,10 @@ internal sealed class WaveformReadWindow
 // completions; no dispatcher event per pixel and no I/O under the queue lock.
 internal sealed class WaveformTiles
 {
-    private readonly record struct Column(WeakReference<DiskWaveform> Waveform, long From, long To, bool Mono);
+    private readonly record struct Column(WeakReference<DiskWaveform> Waveform, long From, long To, bool Mono, bool Page = false);
     private readonly Dictionary<Column, WavePeak> _ready = [];
+    private readonly Dictionary<Column, WavePeak[]> _pages = [];
+    private int _cachedPeaks;
     private readonly Queue<Column> _order = [];
     private readonly Queue<Column> _pending = [];
     private readonly HashSet<Column> _queued = [];
@@ -236,14 +274,28 @@ internal sealed class WaveformTiles
         lock (_pending)
         {
             if (_ready.TryGetValue(column, out value)) return true;
-            if (_pending.Count < 8192 && _queued.Add(column)) _pending.Enqueue(column);
-            if (!_running)
-            {
-                _running = true;
-                _ = Task.Run(Drain);
-            }
+            Queue(column);
             return false;
         }
+    }
+
+    public WavePeak[]? GetPage(WeakReference<DiskWaveform> waveform, long first, long count, bool mono)
+    {
+        var column = new Column(waveform, first, first + count, mono, true);
+        lock (_pending)
+        {
+            if (_pages.TryGetValue(column, out var page)) return page;
+            Queue(column);
+            return null;
+        }
+    }
+
+    private void Queue(Column column)
+    {
+        if (_pending.Count < 8192 && _queued.Add(column)) _pending.Enqueue(column);
+        if (_running) return;
+        _running = true;
+        _ = Task.Run(Drain);
     }
 
     private void Drain()
@@ -255,13 +307,18 @@ internal sealed class WaveformTiles
             {
                 if (!_pending.TryDequeue(out column)) { _running = false; return; }
             }
-            WavePeak peak;
+            WavePeak peak = default;
+            WavePeak[]? page = null;
             if (!column.Waveform.TryGetTarget(out var waveform))
             {
                 lock (_pending) _queued.Remove(column);
                 continue;
             }
-            try { peak = waveform.Measure(column.From, column.To, column.Mono, _window); }
+            try
+            {
+                if (column.Page) page = waveform.MeasurePage(column.From, column.To, column.Mono, _window);
+                else peak = waveform.Measure(column.From, column.To, column.Mono, _window);
+            }
             catch (Exception e) when (e is IOException or ObjectDisposedException)
             {
                 lock (_pending) _queued.Remove(column);
@@ -270,8 +327,15 @@ internal sealed class WaveformTiles
             lock (_pending)
             {
                 _queued.Remove(column);
-                if (_order.Count >= 65536) _ready.Remove(_order.Dequeue());
-                _ready[column] = peak;
+                _cachedPeaks += page?.Length ?? 1;
+                while (_cachedPeaks > 65536)
+                {
+                    var old = _order.Dequeue();
+                    if (old.Page) { _cachedPeaks -= _pages[old].Length; _pages.Remove(old); }
+                    else { _cachedPeaks--; _ready.Remove(old); }
+                }
+                if (page is null) _ready[column] = peak;
+                else _pages[column] = page;
                 _order.Enqueue(column);
                 Interlocked.Increment(ref _revision);
             }

@@ -1,5 +1,6 @@
 using System.Buffers;
 using AudioNest.Domain;
+using AudioNest.Hardware;
 
 namespace AudioNest.Application;
 
@@ -7,10 +8,31 @@ namespace AudioNest.Application;
 // or metadata must retain their own bytes when the project is saved.
 internal static class ImportMedia
 {
-    public static AudioAsset? FindMatch(AudioProject project, FileStream input, CancellationToken token)
+    // A zero length is local to staging: the decoder supplies the real frame
+    // count before a new asset can enter the project.
+    public static async Task<AudioAsset> StageAsync(string workspace, string path, IEnumerable<AudioAsset> candidates,
+        List<(Guid Id, string Path)> created, CancellationToken token)
+    {
+        using var input = File.OpenRead(path);
+        var match = FindMatch(candidates, input, token);
+        if (match is not null) return match;
+
+        token.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(workspace);
+        AudioDiskSpace.Require(workspace, input.Length, "imported media");
+        var id = Guid.NewGuid();
+        var owned = Path.Combine(workspace, $"{id:N}{Path.GetExtension(path)}");
+        await using var output = new FileStream(owned, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
+        created.Add((id, owned));
+        input.Position = 0;
+        await input.CopyToAsync(output, token);
+        return new(id, owned, 0);
+    }
+
+    private static AudioAsset? FindMatch(IEnumerable<AudioAsset> assets, FileStream input, CancellationToken token)
     {
         var length = input.Length;
-        foreach (var asset in project.Assets)
+        foreach (var asset in assets)
         {
             token.ThrowIfCancellationRequested();
             var file = new FileInfo(asset.Path);

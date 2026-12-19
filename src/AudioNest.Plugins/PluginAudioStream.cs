@@ -42,6 +42,7 @@ internal sealed class PluginAudioStream(float[] samples, int sampleRate, Cancell
 
 internal sealed class SpoolAudioStream(AudioSpool spool, int rate, CancellationToken job) : IPluginAudioStream
 {
+    internal CancellationToken Token => job;
     public long FrameCount => spool.FrameCount;
     public int SampleRate => rate;
 
@@ -62,10 +63,10 @@ internal sealed class SpoolAudioStream(AudioSpool spool, int rate, CancellationT
 
     private void Visit(Action<Span<float>> process, bool write)
     {
-        var scratch = new float[AudioBlock.Frames * 2];
+        using var scratch = new OfflineScratch(AudioBlock.Frames * 2);
         for (long at = 0; at < FrameCount; at += AudioBlock.Frames)
         {
-            var block = scratch.AsSpan(0, (int)Math.Min(AudioBlock.Frames, FrameCount - at) * 2);
+            var block = scratch.Samples[..((int)Math.Min(AudioBlock.Frames, FrameCount - at) * 2)];
             Read(at, block);
             process(block);
             if (write) Write(at, block);
