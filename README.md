@@ -209,6 +209,10 @@ clips in parallel. Each job uses up to four CPU threads, depending on the
 machine. Effect order and mix order stay fixed. Live playback uses prepared
 audio and never waits for these workers.
 
+When a VST or RNNoise chain needs temporary disk storage, AudioNest batches
+reads and writes and processes compatible built-in effects in a single pass.
+Normalization still measures the complete output of the preceding effects.
+
 ### Parallel VST processing
 
 In **Tools → Plugin Manager**, select a VST2 or VST3 effect and choose

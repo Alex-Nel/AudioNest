@@ -115,13 +115,17 @@ public sealed partial class PluginRenderCache
         var start = resume?.Length ?? 0;
         if (resume is not null && ReferenceEquals(resume.Buffer, previous?.Buffer)) Capture(start);
 
-        for (var i = start; i < chain.Length; i++)
+        for (var i = start; i < chain.Length;)
         {
             token.ThrowIfCancellationRequested();
             var before = Stopwatch.GetTimestamp();
-            Process(host, audio, chain[i], format, token);
+            var end = spool.IsDiskBacked ? PassEnd(chain, i, _capture && points.Count < MaxPoints) : i + 1;
+            ProcessPass(host, audio, chain.AsSpan(i, end - i), format, token);
             ticks += Stopwatch.GetTimestamp() - before;
-            Capture(i + 1);
+            // Only the completed prefix is present in the spool. Intermediate
+            // states within a grouped pass cannot be published as checkpoints.
+            Capture(end);
+            i = end;
         }
 
         var result = spool.CompleteBake(token);

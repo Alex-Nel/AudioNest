@@ -338,11 +338,14 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
                 PrepareBuffer(clip.Id, clip, mono, clip.Length, [source], spool =>
                 {
                     // Clip gain and mono folding precede its effect chain; pan stays in the live mixer.
-                    using var samples = new OfflineScratch(AudioBlock.Frames * 2);
+                    // Custom readers retain their original request size.
+                    var batch = source.IsDiskBacked || (spool.IsDiskBacked && source.Source is MemoryAudioSource);
+                    var frames = batch ? SpoolAudioStream.DiskFrames : AudioBlock.Frames;
+                    using var samples = new OfflineScratch(frames * 2);
                     var reader = source.Source.Offline;
-                    for (long at = 0; at < clip.Length; at += AudioBlock.Frames)
+                    for (long at = 0; at < clip.Length; at += frames)
                     {
-                        var block = samples.Samples[..((int)Math.Min(AudioBlock.Frames, clip.Length - at) * 2)];
+                        var block = samples.Samples[..((int)Math.Min(frames, clip.Length - at) * 2)];
                         reader.Read(clip.SourceOffset + at, block, workerToken);
                         AudioBlock.ApplyClipInput(block, mono, clip.Volume);
                         spool.Append(block);
@@ -411,10 +414,13 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
                     for (var i = 0; i < sources.Length; i++) inputs[prepared.Clips[i].AssetId] = sources[i];
                     using var sourcePlan = new RenderPlan(sourceProject, id => inputs[id], limitOutput: false, preparedClips: preparedClips,
                         centerMonoOutput: false, cancellationToken: workerToken);
-                    using var scratch = new OfflineScratch(AudioBlock.Frames * 2);
-                    for (long at = 0; at < duration; at += AudioBlock.Frames)
+
+                    // RenderPlan still mixes 1,024 frames at a time. Batch only the spool writes.
+                    var frames = spool.IsDiskBacked ? SpoolAudioStream.DiskFrames : AudioBlock.Frames;
+                    using var scratch = new OfflineScratch(frames * 2);
+                    for (long at = 0; at < duration; at += frames)
                     {
-                        var block = scratch.Samples[..((int)Math.Min(AudioBlock.Frames, duration - at) * 2)];
+                        var block = scratch.Samples[..((int)Math.Min(frames, duration - at) * 2)];
                         sourcePlan.Render(at, block, workerToken);
                         spool.Append(block);
                     }
@@ -441,36 +447,76 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
         catch { plan.Dispose(); throw; }
     }
 
-    /// <summary>Process active built-in and native effects in their original serial order.</summary>
-    private static void Process(IPluginAudioRenderer host, SpoolAudioStream audio, EffectSpec spec, PcmFormat format,
-        CancellationToken cancellationToken)
+    // Use one disk pass for adjacent built-ins. A normalizer needs the complete
+    // upstream signal. Native stages have their own read/write and latency rules.
+    // Retain checkpoint opportunities after costly stages in interactive edits.
+    internal static int PassEnd(EffectSpec[] chain, int start, bool capture)
     {
+        // Flattened packages can contain thousands of stages. Bound both live
+        // processor state and work between per-block cancellation checks.
+        const int maxStages = 16;
+        var end = Math.Min(chain.Length, start + maxStages);
+        var delay = false;
+        for (var i = start; i < end; i++)
+        {
+            var kind = chain[i].Kind;
+            if (kind is EffectKind.Plugin or EffectKind.RNNoise or EffectKind.Normalizer)
+                return i == start ? i + 1 : i;
+
+            // Never accumulate a chain's worth of long delay buffers in a pass.
+            if (kind is EffectKind.Echo or EffectKind.Reverb)
+            {
+                if (delay) return i;
+                delay = true;
+            }
+            if (capture && kind is not (EffectKind.Gain or EffectKind.Amplifier or EffectKind.HardLimiter))
+                return i + 1;
+        }
+        return end;
+    }
+
+    private static void ProcessPass(IPluginAudioRenderer host, SpoolAudioStream audio, ReadOnlySpan<EffectSpec> pass,
+        PcmFormat format, CancellationToken token)
+    {
+        var spec = pass[0];
         if (spec.Kind == EffectKind.RNNoise)
         {
-            RNNoiseRenderer.Process(audio, cancellationToken);
+            audio.RunSequential(stream => RNNoiseRenderer.Process(stream, token));
             return;
         }
-
         if (spec.Kind == EffectKind.Plugin)
         {
-            host.Process(spec.Plugin!, audio);
+            if (host is PluginAudioRenderer or NativeBakeBatch)
+                audio.RunSequential(stream => host.Process(spec.Plugin!, stream));
+            else host.Process(spec.Plugin!, audio);
             return;
         }
 
-        var effect = BuiltInEffectFactory.Shared.Create(spec, format);
-        if (effect is IPeakNormalizer normalizer)
+        var first = BuiltInEffectFactory.Shared.Create(spec, format);
+        if (first is IPeakNormalizer normalizer)
         {
             // Always scan the actual upstream output, including restored PCM.
             double peak = 0;
-            audio.Scan(block => peak = AudioBlock.Peak(block, peak));
+            audio.VisitBuiltIns(block => peak = AudioBlock.Peak(block, peak), write: false);
             normalizer.SetInputPeak(peak);
         }
 
-        audio.Transform(block =>
+        // Reuse each processor for the entire pass. Validate after every stage
+        // so a later limiter cannot hide an overflow from an earlier gain.
+        IAudioProcessor[] rest = pass.Length == 1 ? [] : new IAudioProcessor[pass.Length - 1];
+        for (var i = 0; i < rest.Length; i++)
+            rest[i] = BuiltInEffectFactory.Shared.Create(pass[i + 1], format);
+        audio.VisitBuiltIns(block =>
+        {
+            Apply(first, block);
+            foreach (var effect in rest) Apply(effect, block);
+        }, write: true);
+
+        static void Apply(IAudioProcessor effect, Span<float> block)
         {
             effect.Process(block);
             if (!AudioBlock.WithinCeiling(block, float.MaxValue))
                 throw new InvalidDataException("Effect chain produced non-finite audio.");
-        });
+        }
     }
 }
