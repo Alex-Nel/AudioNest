@@ -201,6 +201,12 @@ This rebuilds effects and normalization from the current decoded media, resets
 live effect state and keeps your edits, history and cursor. Press **Esc** to
 cancel and keep the previous audio. It does not reread original files.
 
+Playback and mixdown defer effects on muted clips, muted tracks and tracks
+excluded by Solo. Their clips still count toward the timeline length. When
+you bring a track back into the mix, AudioNest reuses unchanged renders
+where possible and prepares any edits before switching playback. Reprocessing
+discards cached results for excluded tracks and leaves them deferred.
+
 When you edit the timeline, AudioNest reuses unchanged clip data, effect
 settings and timeline indexes. Each playback plan keeps its own working
 buffers and effect state so preparing a change leaves live playback intact.
