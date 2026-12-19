@@ -115,6 +115,7 @@ public sealed class NativePluginTests
                 registry.SetParallelEnabled(false);
                 var reference = Render(8, false);
                 Assert.Contains(reference, s => s != 0);
+                Assert.True(reference.AsSpan().SequenceEqual(Render(8, true)));
                 registry.SetParallelEnabled(true);
                 Assert.True(reference.AsSpan().SequenceEqual(Render(2, false)));
                 Assert.True(reference.AsSpan().SequenceEqual(Render(2, true)));

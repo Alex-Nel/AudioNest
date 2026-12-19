@@ -138,6 +138,7 @@ public sealed class AudioSpool : IDisposable, IOfflineAudioReader
     private bool _closed;
 
     internal PcmFormat Format => _format;
+    internal bool IsDiskBacked => _file is not null;
     public long FrameCount => _samples / _format.Channels;
 
     internal AudioSpool(AudioStorage storage, PcmFormat format, long expectedFrames,
