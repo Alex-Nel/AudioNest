@@ -25,7 +25,7 @@ public interface IWaveform
 /// <summary>Exact edge samples plus cached 256-frame extrema, including mono phase cancellation.</summary>
 internal sealed class WaveformCache : IWaveform
 {
-    private const int PeakFrames = 256;
+    private const int PeakFrames = WaveformBin.Frames;
     private readonly MemoryAudioSource _source;
     private readonly WavePeak[] _peaks;
     private readonly WavePeak[] _monoPeaks;
@@ -35,14 +35,20 @@ internal sealed class WaveformCache : IWaveform
         cancellationToken.ThrowIfCancellationRequested();
         _source = source;
         _peaks = new WavePeak[(source.FrameCount + PeakFrames - 1) / PeakFrames];
-        _monoPeaks = new WavePeak[_peaks.Length];
+
+        // A mono source has the same extrema in both display modes.
+        var channels = source.Format.Channels;
+        _monoPeaks = channels == 1 ? _peaks : new WavePeak[_peaks.Length];
+
         for (var i = 0; i < _peaks.Length; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var start = (long)i * PeakFrames;
             var end = Math.Min(source.FrameCount, start + PeakFrames);
-            _peaks[i] = Scan(start, end, false);
-            _monoPeaks[i] = Scan(start, end, true);
+            var samples = source.Range(start, (int)(end - start) * channels);
+            var bin = WaveformBin.Scan(samples, channels);
+            _peaks[i] = bin.Stereo;
+            if (channels == 2) _monoPeaks[i] = bin.Mono;
         }
     }
 
@@ -50,6 +56,10 @@ internal sealed class WaveformCache : IWaveform
     {
         from = Math.Clamp(from, 0, _source.FrameCount);
         to = Math.Clamp(to, from, _source.FrameCount);
+
+        // ReadFrames requests one frame per column at sample zoom.
+        if (to - from == 1) return Scan(from, to, mono);
+
         var min = 0f;
         var max = 0f;
         while (from < to)
@@ -65,17 +75,8 @@ internal sealed class WaveformCache : IWaveform
 
     private WavePeak Scan(long from, long to, bool mono)
     {
-        var samples = _source.Range(from, (int)(to - from) * _source.Format.Channels);
-        var fold = mono && _source.Format.Channels == 2;
-        var min = 0f;
-        var max = 0f;
-        for (var i = 0; i < samples.Length; i += fold ? 2 : 1)
-        {
-            var sample = fold ? samples[i] * 0.5f + samples[i + 1] * 0.5f : samples[i];
-            if (!float.IsFinite(sample)) throw new InvalidDataException("Audio contains non-finite samples.");
-            min = Math.Min(min, sample);
-            max = Math.Max(max, sample);
-        }
-        return new(min, max);
+        var channels = _source.Format.Channels;
+        var samples = _source.Range(from, (int)(to - from) * channels);
+        return WaveformBin.Measure(samples, channels, mono);
     }
 }
