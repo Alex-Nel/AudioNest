@@ -71,42 +71,64 @@ public sealed partial class ProjectAudioSession
 
     /// <summary>Reuse identical project media or copy a new external original before decoding.</summary>
     public Task ImportFileAsync(string workspace, string path, Guid? track, CancellationToken cancellationToken = default,
-        IProgress<long>? progress = null) => PrepareAsync(cancellationToken, async (revision, token) =>
+        IProgress<long>? progress = null) => ImportFilesAsync(workspace, [path], track, cancellationToken, null, progress);
+
+    public Task ImportFilesAsync(string workspace, IReadOnlyList<string> paths, Guid? track, CancellationToken cancellationToken,
+        IProgress<double>? progress = null, IProgress<long>? frames = null) => PrepareAsync(cancellationToken, async (revision, token) =>
     {
+        if (paths.Count == 0) return;
+        var files = paths.ToArray();
         _engine.Transport.Pause();
         var at = _engine.Transport.Position;
         var project = _session.Project;
-        var name = Path.GetFileNameWithoutExtension(path);
-        var owned = Path.Combine(workspace, $"{Guid.NewGuid():N}{Path.GetExtension(path)}");
-        var created = false;
+        var created = new List<(Guid Id, string Path)>();
+        var assets = new AudioAsset[files.Length];
         try
         {
-            // Match against the current snapshot only. History and clipboard
-            // leases do not make their assets part of the current project.
-            var existing = await Task.Run(async () =>
+            // Compare in picker order, including earlier originals in this batch.
+            // This prevents duplicate copies and decodes before starting workers.
+            await Task.Run(async () =>
             {
-                using var input = File.OpenRead(path);
-                var match = ImportMedia.FindMatch(project, input, token);
-                if (match is not null) return match;
-
-                token.ThrowIfCancellationRequested();
-                Directory.CreateDirectory(workspace);
-                AudioDiskSpace.Require(workspace, input.Length, "imported media");
-                await using var output = new FileStream(owned, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
-                created = true;
-                input.Position = 0;
-                await input.CopyToAsync(output, token);
-                return null;
+                var candidates = project.Assets.ToList();
+                for (var i = 0; i < files.Length; i++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var count = created.Count;
+                    assets[i] = await ImportMedia.StageAsync(workspace, files[i], candidates, created, token);
+                    if (created.Count > count) candidates.Add(assets[i]);
+                }
             }, token);
 
             EnsureCurrent(revision, token);
-            await ImportCoreAsync(owned, track, at, name, revision, token, progress, existing);
+            if (files.Length == 1)
+            {
+                await ImportCoreAsync(assets[0].Path, track, at, Path.GetFileNameWithoutExtension(files[0]),
+                    revision, token, frames, created.Count == 0 ? assets[0] : null);
+                return;
+            }
+
+            using var batch = await _engine.Media.StageImportsAsync(created, project.MixFormat(), token, progress);
+            EnsureCurrent(revision, token);
+            var next = track is null ? ProjectEdits.AddTrack(project) : project;
+            var target = track ?? next.Tracks[^1].Id;
+            for (var i = 0; i < files.Length; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var asset = assets[i];
+                if (batch.Buffers.TryGetValue(asset.Id, out var buffer)) asset = asset with { FrameCount = buffer.FrameCount };
+                next = ProjectEdits.Import(next, asset, Path.GetFileNameWithoutExtension(files[i]), target, at);
+                at = checked(at + asset.FrameCount);
+            }
+
+            using var change = await PrepareChangeAsync(next, revision, token, batch.Buffers);
+            _session.Apply("Import audio", next, change.Publish);
         }
         catch
         {
             // A Changed subscriber can throw after publication. Never delete an
             // original that is already referenced by the committed project.
-            if (created && !_session.Project.Assets.Any(a => a.Path == owned)) File.Delete(owned);
+            foreach (var (_, owned) in created)
+                if (!_session.Project.Assets.Any(a => a.Path == owned)) File.Delete(owned);
             throw;
         }
     });

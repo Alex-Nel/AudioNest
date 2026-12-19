@@ -240,6 +240,42 @@ public sealed class DialogThemeAndPluginManagerTests
     }
 
     [AvaloniaFact]
+    public void ParallelSettingsFollowSelectionWithoutDisablingTheEffect()
+    {
+        using var directory = new TempDirectory();
+        var registry = new PluginRegistry(directory.Path);
+        registry.Merge([Registration(directory, "a", "A"), Registration(directory, "b", "B")]);
+        var manager = new PluginManagerWindow(registry);
+        manager.Show(); Layout();
+        try
+        {
+            var global = Named<CheckBox>(manager, "ParallelVst");
+            var mode = Named<ComboBox>(manager, "ParallelMode");
+            var list = Named<ListBox>(manager, "PluginList");
+            var test = manager.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "Test compatibility"));
+            Assert.False(mode.IsEnabled);
+            Assert.False(test.IsEnabled);
+            Assert.Equal(PluginRegistry.ParallelSupported, global.IsEnabled);
+            if (!global.IsEnabled) return;
+            list.SelectedIndex = 0; Layout();
+            Assert.True(test.IsEnabled);
+            mode.SelectedItem = PluginParallelMode.Enabled; Layout();
+            Assert.False(test.IsEnabled);
+            Assert.Contains("crash", Named<TextBlock>(manager, "ParallelHint").Text);
+            list.SelectedIndex = 1; Layout();
+            Assert.Equal(PluginParallelMode.Automatic, mode.SelectedItem);
+            mode.SelectedItem = PluginParallelMode.Disabled; Layout();
+            global.IsChecked = false; Layout();
+            Assert.False(mode.IsEnabled);
+            var saved = new PluginRegistry(directory.Path);
+            Assert.False(saved.ParallelEnabled);
+            Assert.Equal([PluginParallelMode.Enabled, PluginParallelMode.Disabled],
+                saved.EnabledEffects.Select(e => e.ParallelMode));
+        }
+        finally { manager.Close(); Layout(); }
+    }
+
+    [AvaloniaFact]
     public void EmptyPluginManagerKeepsTheFramedListAndReservedLocationArea()
     {
         using var directory = new TempDirectory();

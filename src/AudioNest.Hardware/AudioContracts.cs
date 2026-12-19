@@ -81,6 +81,9 @@ public interface IAudioCaptureFactory
 
 public interface IAudioDecoder
 {
+    /// <summary>True when independent files may be decoded concurrently by this adapter.</summary>
+    bool SupportsParallelDecoding => false;
+
     /// <summary>Read a media file as interleaved PCM in the target clock and layout.</summary>
     DecodedAudio Decode(string path, PcmFormat targetFormat, CancellationToken cancellationToken = default);
 }

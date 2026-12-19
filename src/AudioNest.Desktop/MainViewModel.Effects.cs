@@ -119,8 +119,9 @@ public sealed partial class MainViewModel
         if (!HasEffectTarget || FocusedTarget is not { } target || !registration.Available) return;
         try
         {
-            using var session = new PluginSession(registration, registration.Specification);
-            var spec = registration.Specification with { State = session.CaptureState() };
+            var spec = registration.Specification;
+            using (var session = PluginSession.OpenForEditing(registration, spec))
+                spec = spec with { State = session.CaptureState() };
             Edit($"Add {spec.Name}", p => UpdateEffects(p, target, chain => chain.Add(new EffectSpec(EffectKind.Plugin, 0, Plugin: spec)), packageId),
                 keepPlaying: true);
         }

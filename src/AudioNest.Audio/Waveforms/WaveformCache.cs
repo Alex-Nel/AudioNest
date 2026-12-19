@@ -15,6 +15,11 @@ public interface IWaveformProvider
 public interface IWaveform
 {
     WavePeak Peak(long from, long to, bool mono = false);
+
+    void ReadFrames(long start, Span<WavePeak> peaks, bool mono)
+    {
+        for (var i = 0; i < peaks.Length; i++) peaks[i] = Peak(start + i, start + i + 1, mono);
+    }
 }
 
 /// <summary>Exact edge samples plus cached 256-frame extrema, including mono phase cancellation.</summary>

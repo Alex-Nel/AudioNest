@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using AudioNest.Audio;
 
 namespace AudioNest.Plugins;
 
@@ -74,49 +75,86 @@ internal static class RNNoiseRenderer
         var toModel = rate == Rate ? null : new RateConverter(rate, Rate);
         var toProject = rate == Rate ? null : new RateConverter(Rate, rate);
         var padding = toModel?.Radius ?? 0;
-        var scratch = new float[(rate / 100 + 2 * padding + 2) * 2];
-        var input = new float[Samples];
-        var history = new float[3 * Samples];
+        var scratchLength = (rate / 100 + 2 * padding + 2) * 2;
+        using var scratchBuffer = new OfflineScratch(scratchLength);
+        var scratch = scratchBuffer.Buffer;
+        // Amortize dispatch over 160 ms of audio. Each channel retains its
+        // own recurrent state and writes only its half of the interleaved PCM.
+        var batch = OfflineWork.CanSplit && audio.FrameCount >= rate / 5 ? 16 : 1;
+        using var inputBuffer = new OfflineScratch(batch * Samples);
+        var input = inputBuffer.Buffer;
+        using var historyBuffer = new OfflineScratch(3 * Samples);
+        var history = historyBuffer.Buffer;
+        historyBuffer.Samples.Clear();
 
         // Compute each boundary directly on the project clock. Non-integral
         // frames per 10 ms (e.g. 22,050 Hz) must not drift over long takes.
         long Start(long block) => block / 100 * rate + block % 100 * rate / 100;
         double Fraction(long block) => block % 100 * rate % 100 / 100d;
 
-        for (long block = 0; ; block++)
+        void ReadInput(long block, Span<float> destination)
         {
             token.ThrowIfCancellationRequested();
             var start = Start(block);
             var first = Math.Max(0, start - padding);
             var offset = (int)(first - start + padding);
-            Array.Clear(scratch);
+            scratch.AsSpan(0, scratchLength).Clear();
             if (first < audio.FrameCount)
             {
-                var count = (int)Math.Min(audio.FrameCount - first, scratch.Length / 2 - offset);
+                var count = (int)Math.Min(audio.FrameCount - first, scratchLength / 2 - offset);
                 audio.Read(first, scratch.AsSpan(offset * 2, count * 2), token);
             }
-            if (toModel is null) scratch.AsSpan(0, Samples).CopyTo(input);
-            else toModel.Convert(scratch, input, padding + Fraction(block));
+            if (toModel is null) scratch.AsSpan(0, Samples).CopyTo(destination);
+            else toModel.Convert(scratch.AsSpan(0, scratchLength), destination, padding + Fraction(block));
+        }
 
+        void WriteOutput(long block, ReadOnlySpan<float> processed)
+        {
             // RNNoise's overlap-add output is one frame late. Keep a further
             // frame for the centered interpolation filter. This also ensures
             // no read touches already overwritten input, even at 8 kHz.
-            history.AsSpan(Samples).CopyTo(history);
-            var newest = history.AsSpan(2 * Samples);
-            left.Process(input, newest, 0);
-            right.Process(input, newest, 1);
+            history.AsSpan(Samples, 2 * Samples).CopyTo(history);
+            var newest = history.AsSpan(2 * Samples, Samples);
+            processed.CopyTo(newest);
             if (block == 0) newest.Clear();
-            if (block < 2) continue;
+            if (block < 2) return;
 
             var at = Start(block - 2);
             var end = Math.Min(audio.FrameCount, Start(block - 1));
             var output = scratch.AsSpan(0, (int)(end - at) * 2);
             if (toProject is null) history.AsSpan(Samples, output.Length).CopyTo(output);
-            else toProject.Convert(history, output, Frames - Fraction(block - 2) * Rate / rate);
-            foreach (var sample in output)
-                if (!float.IsFinite(sample)) throw new InvalidDataException("RNNoise produced non-finite audio.");
+            else toProject.Convert(history.AsSpan(0, 3 * Samples), output, Frames - Fraction(block - 2) * Rate / rate);
+            if (!AudioBlock.WithinCeiling(output, float.MaxValue)) throw new InvalidDataException("RNNoise produced non-finite audio.");
             audio.Write(at, output);
-            if (end == audio.FrameCount) return;
+        }
+
+        var count = 0;
+        void ProcessChannel(int channel)
+        {
+            var state = channel == 0 ? left : right;
+            for (var i = 0; i < count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var block = input.AsSpan(i * Samples, Samples);
+                state.Process(block, block, channel);
+            }
+        }
+
+        // Two additional model blocks flush the latency and interpolation tail.
+        Action<int> process = ProcessChannel;
+        var blocks = audio.FrameCount / rate * 100 + (audio.FrameCount % rate * 100 + rate - 1) / rate + 2;
+        for (long first = 0; first < blocks; first += batch)
+        {
+            count = (int)Math.Min(batch, blocks - first);
+            for (var i = 0; i < count; i++) ReadInput(first + i, input.AsSpan(i * Samples, Samples));
+            if (batch == 1)
+            {
+                ProcessChannel(0);
+                ProcessChannel(1);
+            }
+            else OfflineWork.Run(2, process, token);
+
+            for (var i = 0; i < count; i++) WriteOutput(first + i, input.AsSpan(i * Samples, Samples));
         }
     }
 

@@ -29,7 +29,16 @@ public sealed class PluginManagerWindow : Window
     private readonly Button _remove = new() { Content = "Remove" };
     private readonly Button _cancel = new() { Content = "Cancel scan", IsVisible = false };
     private readonly List<Button> _scanButtons = [];
-    private CancellationTokenSource? _scan;
+    private CancellationTokenSource? _operation;
+    private readonly CheckBox _parallel = new() { Name = "ParallelVst", Content = "Parallel VST processing" };
+    private readonly ComboBox _mode = new()
+    {
+        Name = "ParallelMode", ItemsSource = Enum.GetValues<PluginParallelMode>(), MinWidth = 120,
+        PlaceholderText = "Select plugin"
+    };
+    private readonly Button _test = new() { Content = "Test compatibility", Margin = new Thickness(8, 0, 0, 0) };
+    private readonly TextBlock _hint = new() { Name = "ParallelHint", TextWrapping = TextWrapping.Wrap, MinHeight = 36 };
+    private bool _updating;
 
     /// <summary>Compose catalog controls and scanner actions without touching plugin files.</summary>
     public PluginManagerWindow(PluginRegistry registry)
@@ -37,9 +46,9 @@ public sealed class PluginManagerWindow : Window
         _registry = registry;
         Title = "Plugin manager";
         Width = 850;
-        Height = 580;
+        Height = 670;
         MinWidth = 620;
-        MinHeight = 400;
+        MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ScrollViewer.SetHorizontalScrollBarVisibility(_list, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         _list.ItemTemplate = new FuncDataTemplate<PluginRegistration>((entry, _) =>
@@ -75,7 +84,7 @@ public sealed class PluginManagerWindow : Window
             }
         });
 
-        var actions = new WrapPanel { Orientation = Orientation.Horizontal };
+        var actions = new WrapPanel { Name = "PluginScanActions", Orientation = Orientation.Horizontal };
         void Button(string title, Func<Task> action)
         {
             var button = new Button { Content = title, Margin = new Thickness(0, 0, 8, 8) };
@@ -113,7 +122,39 @@ public sealed class PluginManagerWindow : Window
         Button("Rescan registered", () => ScanAsync(_registry.Entries.Select(e => e.Description.Path).Distinct().ToArray()));
         _toggle.Click += (_, _) => Change(entry => _registry.SetEnabled(entry, !entry.Enabled));
         _remove.Click += (_, _) => Change(_registry.Remove);
-        _cancel.Click += (_, _) => { _scan?.Cancel(); _status.Text = "Cancelling after the current module finishes…"; };
+        _cancel.Click += (_, _) => { _operation?.Cancel(); _status.Text = "Cancelling…"; };
+        _parallel.IsCheckedChanged += (_, _) =>
+        {
+            if (_updating || _operation is not null) return;
+            try { _registry.SetParallelEnabled(_parallel.IsChecked == true); }
+            catch (Exception ex) { _status.Text = ex.Message; }
+            RefreshSelection();
+        };
+        _mode.SelectionChanged += (_, _) =>
+        {
+            if (_updating || _mode.SelectedItem is not PluginParallelMode mode) return;
+            Change(entry => _registry.SetParallelMode(entry, mode));
+        };
+        _test.Click += async (_, _) =>
+        {
+            if (_list.SelectedItem is not PluginRegistration entry) return;
+            await RunHelperAsync(true, async (executable, prefix, token) =>
+            {
+                _status.Text = $"Testing {entry.Description.Name} in a separate process…";
+                var passed = await _registry.TestParallelAsync(entry, executable, prefix, token);
+                _status.Text = passed ? "Test passed. Serial and parallel samples matched." :
+                    "Test failed, timed out, or produced different samples. Automatic will use serial processing.";
+            });
+        };
+        var scheduling = new WrapPanel
+        {
+            Children =
+            {
+                _parallel,
+                new TextBlock { Text = "Selected plugin:", Margin = new Thickness(16, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center },
+                _mode, _test
+            }
+        };
         var close = new Button { Content = "Close" };
         close.Click += (_, _) => Close();
         var bottom = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _toggle, _remove, _cancel, close } };
@@ -124,7 +165,8 @@ public sealed class PluginManagerWindow : Window
             TextWrapping = TextWrapping.Wrap
         };
 
-        var footer = new StackPanel { Name = "PluginManagerFooter", Spacing = 6, Children = { _details, _status, note, bottom } };
+        var footer = new StackPanel { Name = "PluginManagerFooter", Spacing = 6,
+            Children = { _details, scheduling, _hint, _status, note, bottom } };
         var listBox = new Border { Name = "PluginListBox", Child = _list, BorderThickness = new Thickness(1) };
 
         listBox[!Border.BorderBrushProperty] = new DynamicResourceExtension("EditorBorder");
@@ -136,10 +178,10 @@ public sealed class PluginManagerWindow : Window
         _list.SelectionChanged += (_, _) => RefreshSelection();
         Closing += (_, e) =>
         {
-            if (_scan is null) return;
+            if (_operation is null) return;
             e.Cancel = true;
-            _scan.Cancel();
-            _status.Text = "Cancelling scan; close once the current module finishes.";
+            _operation.Cancel();
+            _status.Text = "Cancelling; close once the current operation finishes.";
         };
         Refresh();
         _status.Text = registry.LoadError ?? "Add plugin files, scan a folder, or scan standard installation folders. Remove only unregisters a plugin.";
@@ -152,9 +194,9 @@ public sealed class PluginManagerWindow : Window
     /// <summary>Apply a catalog change to the selected registration if no scan is active.</summary>
     private void Change(Action<PluginRegistration> action)
     {
-        if (_scan is not null || _list.SelectedItem is not PluginRegistration entry) return;
+        if (_operation is not null || _list.SelectedItem is not PluginRegistration entry) return;
         try { action(entry); Refresh(); }
-        catch (Exception ex) { _status.Text = ex.Message; }
+        catch (Exception ex) { _status.Text = ex.Message; RefreshSelection(); }
     }
 
     /// <summary>Reload sorted registrations while retaining the selected plugin key.</summary>
@@ -171,9 +213,28 @@ public sealed class PluginManagerWindow : Window
     private void RefreshSelection()
     {
         var entry = _list.SelectedItem as PluginRegistration;
-        _toggle.IsEnabled = _scan is null && entry?.Supported == true;
+        _toggle.IsEnabled = _operation is null && entry?.Supported == true;
         _toggle.Content = entry?.Enabled == true ? "Disable" : "Enable";
-        _remove.IsEnabled = _scan is null && entry is not null;
+        _remove.IsEnabled = _operation is null && entry is not null;
+        _updating = true;
+        try
+        {
+            _parallel.IsChecked = PluginRegistry.ParallelSupported && _registry.ParallelEnabled;
+            _parallel.IsEnabled = PluginRegistry.ParallelSupported && _operation is null;
+            _mode.SelectedItem = entry?.ParallelMode;
+            _mode.IsEnabled = _parallel.IsEnabled && _parallel.IsChecked == true && entry?.Supported == true;
+            _test.IsEnabled = _mode.IsEnabled && entry is { Available: true, ParallelMode: PluginParallelMode.Automatic };
+        }
+        finally { _updating = false; }
+        _hint.Text = !PluginRegistry.ParallelSupported ? "This system requires serial VST processing." :
+            !_registry.ParallelEnabled ? "All VST effects will run serially. Your individual plugin choices are saved." :
+            entry?.ParallelMode switch
+            {
+                PluginParallelMode.Enabled => "Enabled bypasses compatibility testing. An incompatible plugin can crash AudioNest.",
+                PluginParallelMode.Disabled => "Chains using this plugin always run serially.",
+                PluginParallelMode.Automatic when entry.Verified => "Test passed. Independent instances may run in parallel. Disable if you hear problems.",
+                _ => "Automatic runs plugins serially until they pass a compatibility test. Enabled bypasses the test and can cause crashes."
+            };
         // Keep the reserved location area stable for ordinary selections. Row
         // status already covers enable/availability; retain only useful diagnostics.
         _details.Text = entry is null ? "" : entry.Description.Path +
@@ -185,31 +246,41 @@ public sealed class PluginManagerWindow : Window
     {
         // Materialize selection before awaiting, and merge results only after a completed scan.
         var selected = paths.ToArray();
-        if (selected.Length == 0 || _scan is not null) return;
+        if (selected.Length == 0) return;
+        await RunHelperAsync(false, async (executable, prefix, token) =>
+        {
+            var scanner = PluginRegistry.CreateScanner(executable, prefix);
+            var progress = new Progress<string>(path => _status.Text = $"Scanning {path}");
+            var found = await Task.Run(() => PluginRegistry.Scan(selected, scanner, progress, token));
+            token.ThrowIfCancellationRequested();
+            _registry.Merge(found);
+            var failed = found.Count(p => p.Status != PluginStatus.Ok);
+            _status.Text = $"Scan results: {found.Count} entries, {failed} failed/unavailable; {_registry.EnabledEffects.Count()} enabled effects. Select a row for details.";
+        });
+    }
+
+    private async Task RunHelperAsync(bool testing, Func<string, string[], CancellationToken, Task> work)
+    {
+        if (_operation is not null) return;
         using var cancellation = new CancellationTokenSource();
-        _scan = cancellation;
+        _operation = cancellation;
         foreach (var button in _scanButtons) button.IsEnabled = false;
+        _cancel.Content = testing ? "Cancel test" : "Cancel scan";
         _cancel.IsVisible = true;
-        
+
         RefreshSelection();
         try
         {
             var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the plugin scanner.");
             var prefix = Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
                 ? new[] { Path.Combine(AppContext.BaseDirectory, "AudioNest.Desktop.dll") } : [];
-            var scanner = PluginRegistry.CreateScanner(executable, prefix);
-            var progress = new Progress<string>(path => _status.Text = $"Scanning {path}");
-            var found = await Task.Run(() => PluginRegistry.Scan(selected, scanner, progress, cancellation.Token));
-
-            _registry.Merge(found);
-            var failed = found.Count(p => p.Status != PluginStatus.Ok);
-            _status.Text = $"Scan results: {found.Count} entries, {failed} failed/unavailable; {_registry.EnabledEffects.Count()} enabled effects. Select a row for details.";
+            await work(executable, prefix, cancellation.Token);
         }
-        catch (OperationCanceledException) { _status.Text = "Scan cancelled. Previous registrations retained."; }
-        catch (Exception ex) { _status.Text = $"Scan failed: {ex.Message}"; }
+        catch (OperationCanceledException) { _status.Text = testing ? "Test cancelled." : "Scan cancelled. Previous registrations retained."; }
+        catch (Exception ex) { _status.Text = (testing ? "Test failed: " : "Scan failed: ") + ex.Message; }
         finally
         {
-            _scan = null;
+            _operation = null;
             foreach (var button in _scanButtons) button.IsEnabled = true;
             _cancel.IsVisible = false;
             Refresh();

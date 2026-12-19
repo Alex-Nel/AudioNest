@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="AudioNest.Tests" />
     <Content Include="../../third_party/RNNoise/LICENSE.txt" Link="licenses/RNNoise-LICENSE.txt"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="../AudioNest.Audio/AudioNest.Audio.csproj" />

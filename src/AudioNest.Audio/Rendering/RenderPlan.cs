@@ -44,6 +44,7 @@ public sealed class RenderPlan : IDisposable
     // abandoned preparations. No native instance or mutable DSP state is shared.
     internal IPluginPlanBuilder? PluginCache { get; set; }
     private readonly AudioMixer _mixer;
+    private readonly bool _builtIn;
     private long? _nextFrame;
     public PcmFormat Format { get; }
     public long Duration { get; }
@@ -63,6 +64,7 @@ public sealed class RenderPlan : IDisposable
         Assets = project.Assets;
         Duration = project.Duration;
         _mixer = new AudioMixer(limitOutput, centerMonoOutput);
+        _builtIn = effects is null or BuiltInEffectFactory;
         var buffers = new HashSet<AudioBuffer>();
 
         AudioBuffer Resolve(Guid id)
@@ -92,6 +94,21 @@ public sealed class RenderPlan : IDisposable
     /// <summary>Exact rendering for analysis, plugin preparation and export. Read failures propagate.</summary>
     public void Render(long start, Span<float> output, CancellationToken cancellationToken = default) =>
         RenderCore(start, output, realtime: false, cancellationToken);
+
+    internal ExportMixer? CreateExportMixer() => _builtIn ? ExportMixer.Create(_graph.Tracks, _mixer) : null;
+
+    internal void RenderExport(ExportMixer mixer, long start, Span<float> output, CancellationToken token)
+    {
+        if (_nextFrame is { } expected && expected != start) Reset();
+        try { mixer.Render(start, output, Duration, token); }
+        catch
+        {
+            // Some processors may have advanced farther than their peers.
+            Reset();
+            throw;
+        }
+        _nextFrame = start + output.Length / 2;
+    }
 
     // Acquire all voices before processing even the first quantum of a device
     // callback. Mono output may require several stereo renders under one reservation.

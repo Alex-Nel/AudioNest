@@ -1,5 +1,6 @@
 using System.Globalization;
 using AudioNest.Application;
+using AudioNest.Audio;
 using AudioNest.Domain;
 using Avalonia;
 using Avalonia.Controls;
@@ -76,6 +77,11 @@ public sealed partial class TimelineControl : Decorator
 
     private void Refresh()
     {
+        if (!ReferenceEquals(_indexedProject, _vm?.DisplayProject))
+        {
+            _indexes.Clear();
+            _indexedProject = _vm?.DisplayProject;
+        }
         if (_dragClip is null) UpdateToolCursor();
         UpdateRazorGuide();
         InvalidateVisual();
@@ -146,7 +152,9 @@ public sealed partial class TimelineControl : Decorator
             if (top + height < visible.Top || top > visible.Bottom) continue;
             context.DrawLine(gridPen, new Point(0, top + height - 1), new Point(Bounds.Width, top + height - 1));
 
-            foreach (var original in track.Clips)
+            // A trim preview can extend a previously offscreen clip.
+            var candidates = trim is null ? Candidates(track, visible.Left, visible.Right) : track.Clips.AsSpan();
+            foreach (var original in candidates)
             {
                 var clip = trim is { } preview && _dragClip?.Id == original.Id ? vm.PreviewTrim(original, preview.Frame, _gesture == Gesture.TrimStart) : original;
                 var full = ClipBounds(X(clip.Start), top, X(clip.End) - X(clip.Start), height);
@@ -230,23 +238,47 @@ public sealed partial class TimelineControl : Decorator
             // Query each visible frame just once, even if it spans several pixels.
             var first = (long)Math.Floor(firstPixel / pixelsPerFrame);
             var end = Math.Min(clip.Length, (long)Math.Ceiling(lastPixel / pixelsPerFrame));
-            for (var frame = first; frame < end; frame++)
+            Span<WavePeak> batch = stackalloc WavePeak[256];
+            for (var frame = first; frame < end; frame += batch.Length)
             {
-                var at = clip.SourceOffset + frame;
-                var peak = peaks.Peak(at, at + 1, mono);
-                var x = full.X + (frame + 0.5) * pixelsPerFrame;
-                DrawWaveformColumn(context, pen, waveform, x, center, amplitude, peak.Minimum, peak.Maximum);
+                var count = (int)Math.Min(batch.Length, end - frame);
+                peaks.ReadFrames(clip.SourceOffset + frame, batch[..count], mono);
+                for (var i = 0; i < count; i++)
+                {
+                    var x = full.X + (frame + i + 0.5) * pixelsPerFrame;
+                    DrawWaveformColumn(context, pen, waveform, x, center, amplitude, batch[i].Minimum, batch[i].Maximum);
+                }
             }
             return;
         }
 
         var stride = vm.PixelsPerSecond > TimelineMetrics.DetailZoom ? 1 : 2;
+        // At high project rates even maximum zoom spans several frames per
+        // pixel. Reuse a contiguous window, including fractional edge frames.
+        Span<WavePeak> window = pixelsPerFrame >= .25 ? stackalloc WavePeak[256] : [];
+        long windowStart = 0, windowEnd = 0;
         for (var pixel = firstPixel; pixel < lastPixel; pixel += stride)
         {
             var from = clip.SourceOffset + (long)(pixel / full.Width * clip.Length);
             var end = (pixel + stride) / full.Width * clip.Length;
             var to = clip.SourceOffset + Math.Min(clip.Length, stride == 1 ? (long)Math.Ceiling(end) : (long)end + 1);
-            var peak = peaks.Peak(from, to, mono);
+            WavePeak peak = default;
+            if (window.IsEmpty) peak = peaks.Peak(from, to, mono);
+            else
+            {
+                if (to > windowEnd)
+                {
+                    windowStart = from;
+                    var count = (int)Math.Min(window.Length, clip.SourceOffset + clip.Length - from);
+                    windowEnd = from + count;
+                    peaks.ReadFrames(from, window[..count], mono);
+                }
+                for (var frame = from; frame < to; frame++)
+                {
+                    var sample = window[(int)(frame - windowStart)];
+                    peak = new(Math.Min(peak.Minimum, sample.Minimum), Math.Max(peak.Maximum, sample.Maximum));
+                }
+            }
             DrawWaveformColumn(context, pen, waveform, full.X + pixel, center, amplitude, peak.Minimum, peak.Maximum);
         }
     }
