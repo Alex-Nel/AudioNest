@@ -332,7 +332,9 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
         {
             if (!ReferenceEquals(plan, _renderedPlan))
             {
-                if (_renderedPlan is { } previous) plan.AdoptStateFrom(previous);
+                // Edits can outpace callbacks or disk read-ahead. Transfer only
+                // from the graph that actually produced the preceding block.
+                if (_renderedPlan is { } previous) plan.TakeLiveStateFrom(previous);
                 _renderedPlan = plan;
             }
             ready = _stereoScratch is { } scratch

@@ -204,6 +204,9 @@ cancel and keep the previous audio. It does not reread original files.
 When you edit the timeline, AudioNest reuses unchanged clip data, effect
 settings and timeline indexes. Each playback plan keeps its own working
 buffers and effect state so preparing a change leaves live playback intact.
+When playback switches plans, unchanged Echo, Reverb and Multiband effects
+can take over their existing buffers between audio blocks. This preserves
+tails and filter history while reducing the work needed during a live edit.
 
 AudioNest can prepare independent normalization scans, RNNoise clips and
 tracks in parallel. For a single longer RNNoise render it can process the

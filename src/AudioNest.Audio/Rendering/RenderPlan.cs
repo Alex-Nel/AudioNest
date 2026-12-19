@@ -168,30 +168,75 @@ public sealed class RenderPlan : IDisposable
         return true;
     }
 
-    /// <summary>Only the audio thread transfers matching envelopes and delays during a live handoff.</summary>
-    public void AdoptStateFrom(RenderPlan previous)
+    /// <summary>Copy compatible state without changing the previous execution.</summary>
+    public void AdoptStateFrom(RenderPlan previous) => TransferState(previous, exchange: false);
+
+    // The callback owns both graphs after reserving the incoming block. Only
+    // built-in processors with the same format can exchange private storage.
+    internal void TakeLiveStateFrom(RenderPlan previous) =>
+        TransferState(previous, _builtIn && previous._builtIn && Format == previous.Format);
+
+    private void TransferState(RenderPlan previous, bool exchange)
     {
         // Explicit reprocessing also discards potentially stale live envelopes and delays.
         if (ResetOnHandoff) return;
 
-        static void Transfer(IAudioProcessor[] next, EffectSpec[] descriptions, IAudioProcessor[] old, EffectSpec[] oldDescriptions)
-        {
-            for (var i = 0; i < next.Length; i++)
-                for (var j = 0; j < old.Length; j++)
-                    if (ReferenceEquals(descriptions[i], oldDescriptions[j]))
-                    {
-                        next[i].CopyStateFrom(old[j]);
-                        break;
-                    }
-        }
-
         foreach (var track in _graph.Tracks)
         {
             if (!previous._graph.ById.TryGetValue(track.Id, out var oldTrack) || track.Mono != oldTrack.Mono) continue;
-            Transfer(track.Effects, track.Descriptions, oldTrack.Effects, oldTrack.Descriptions);
+            TransferChain(track.Effects, track.Descriptions, oldTrack.Effects, oldTrack.Descriptions, exchange);
+            if (track.Stateful.Count == 0 || oldTrack.Stateful.Count == 0) continue;
+
+            // A track adjustment leaves the unmuted voices in identical order.
+            // When most clips have state, walk the aligned arrays directly.
+            if (exchange && track.Track.Clips == oldTrack.Track.Clips && track.Stateful.Count > track.Clips.Length / 2)
+            {
+                for (var i = 0; i < track.Clips.Length; i++)
+                {
+                    var clip = track.Clips[i];
+                    var old = oldTrack.Clips[i];
+                    TransferChain(clip.Effects, clip.Descriptions, old.Effects, old.Descriptions, exchange);
+                }
+                continue;
+            }
+
             foreach (var (id, clip) in track.Stateful)
-                if (oldTrack.Stateful.TryGetValue(id, out var oldClip))
-                    Transfer(clip.Effects, clip.Descriptions, oldClip.Effects, oldClip.Descriptions);
+                if (oldTrack.Stateful.TryGetValue(id, out var old))
+                    TransferChain(clip.Effects, clip.Descriptions, old.Effects, old.Descriptions, exchange);
+        }
+    }
+
+    private static void TransferChain(IAudioProcessor[] next, EffectSpec[] descriptions,
+        IAudioProcessor[] old, EffectSpec[] oldDescriptions, bool exchange)
+    {
+        if (ReferenceEquals(next, old)) return;
+        for (var i = 0; i < next.Length; i++)
+        {
+            // The new normalizer keeps its measured gain. Unknown processors
+            // always receive their original CopyStateFrom contract.
+            var effect = next[i];
+            if (exchange && (BuiltInEffectFactory.IsStateless(effect) || effect is PeakNormalizerProcessor)) continue;
+            for (var j = 0; j < old.Length; j++)
+            {
+                if (!ReferenceEquals(descriptions[i], oldDescriptions[j])) continue;
+
+                // Repeated references all inherit the first matching old
+                // state. Only the last consumer may take ownership.
+                if (exchange && effect is DelayEffectProcessor delay && !UsedAgain(descriptions, i))
+                    delay.ExchangeState(old[j]);
+                else if (exchange && effect is NoiseReductionProcessor noise && !UsedAgain(descriptions, i))
+                    noise.ExchangeState(old[j]);
+                else
+                    effect.CopyStateFrom(old[j]);
+                break;
+            }
+        }
+
+        static bool UsedAgain(EffectSpec[] descriptions, int index)
+        {
+            for (var i = index + 1; i < descriptions.Length; i++)
+                if (ReferenceEquals(descriptions[index], descriptions[i])) return true;
+            return false;
         }
     }
 

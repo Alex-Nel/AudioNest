@@ -41,9 +41,12 @@ public sealed class BuiltInEffectFactory : IAudioEffectFactory
     internal static bool CanShare(IAudioProcessor[] chain)
     {
         foreach (var effect in chain)
-            if (effect is not (GainProcessor or HardLimiterProcessor or DistortionProcessor)) return false;
+            if (!IsStateless(effect)) return false;
         return true;
     }
+
+    internal static bool IsStateless(IAudioProcessor effect) =>
+        effect is GainProcessor or HardLimiterProcessor or DistortionProcessor;
 
     /// <summary>Construct the requested processor outside the audio callback.</summary>
     public IAudioProcessor Create(EffectSpec description, PcmFormat format) => description.Kind switch
