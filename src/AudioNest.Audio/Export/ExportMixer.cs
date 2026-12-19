@@ -75,7 +75,7 @@ internal sealed class ExportMixer
                         var from = start + i / 2;
                         var matches = track.Schedule.Overlapping(from, from + slice.Length / 2);
                         if (matches.IsEmpty && AudioMixer.CanSkipSilence(track.Effects)) continue;
-                        AudioMixer.MixActive(track.Schedule, matches, from, slice, clipScratch, false, token);
+                        AudioMixer.MixActive(track.Schedule, matches, from, slice, clipScratch, null, token);
                         _mixer.FinishTrack(track, slice);
                     }
                 }, token);
@@ -109,7 +109,7 @@ internal sealed class ExportMixer
         for (var i = 0; i < mix.Length; i += AudioBlock.Frames * 2)
         {
             var slice = mix.Slice(i, Math.Min(AudioBlock.Frames * 2, mix.Length - i));
-            if (active == 1) _mixer.MixClips(schedule, start + i / 2, slice, false, token);
+            if (active == 1) _mixer.MixClips(schedule, start + i / 2, slice, token);
             _mixer.FinishTrack(track, slice);
         }
         AudioMixer.Add(mix, output, track.Left, track.Right);
@@ -134,7 +134,7 @@ internal sealed class ExportMixer
                     var remaining = AudioBlock.Frames - (frame - start) % AudioBlock.Frames;
                     var frames = (int)Math.Min(remaining, to - frame);
                     var samples = blocks.AsSpan(lane * BlockSamples + (int)(frame - from) * 2, frames * 2);
-                    AudioMixer.FillClip(clip, frame - clip.Clip.Start, samples, false, token);
+                    AudioMixer.FillClip(clip, frame - clip.Clip.Start, samples, null, token);
                     AudioMixer.Process(samples, clip.Effects);
                     frame += frames;
                 }

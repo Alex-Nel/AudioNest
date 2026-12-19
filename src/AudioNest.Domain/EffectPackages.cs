@@ -39,8 +39,19 @@ public static class EffectPackages
         effects.Select(e => e with { Plugin = e.Plugin is { } plugin ? plugin with { } : null }).ToImmutableArray();
 
     /// <summary>Native plugins and RNNoise require a prepared, latency-compensated chain.</summary>
-    public static bool RequiresBake(ImmutableArray<EffectSpec> effects) =>
-        !effects.IsEmpty && Active(effects).Any(effect => effect.Kind is EffectKind.Plugin or EffectKind.RNNoise);
+    public static bool RequiresBake(ImmutableArray<EffectSpec> effects)
+    {
+        // Playback preparation checks every clip. Avoid allocating a flattened
+        // enumerator for each ordinary built-in chain on every slider change.
+        foreach (var effect in effects)
+        {
+            if (effect.Bypassed) continue;
+            if (effect.Package is not null)
+                return Active(effects).Any(e => e.Kind is EffectKind.Plugin or EffectKind.RNNoise);
+            if (effect.Kind is EffectKind.Plugin or EffectKind.RNNoise) return true;
+        }
+        return false;
+    }
 
     // Control-thread only. Live graphs contain the original leaf descriptions,
     // preserving state handoff and normalization prefix identity.

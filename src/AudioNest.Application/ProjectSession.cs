@@ -6,25 +6,25 @@ namespace AudioNest.Application;
 public sealed class ProjectSession
 {
     private const int HistoryLimit = 200;
-    private readonly List<(string Label, AudioProject Project)> _undo = [];
-    private readonly Stack<(string Label, AudioProject Project)> _redo = [];
+    private readonly List<(string Label, ValidatedProject Snapshot)> _undo = [];
+    private readonly Stack<(string Label, ValidatedProject Snapshot)> _redo = [];
+    private ValidatedProject _current = new(new AudioProject());
     private AudioProject _saved;
 
     /// <summary>Begin with a blank project that is already considered saved.</summary>
     public ProjectSession()
     {
-        Project = new AudioProject();
         _saved = Project;
     }
 
-    public AudioProject Project { get; private set; }
+    public AudioProject Project => _current.Project;
     // Saved state is an exact history snapshot; undoing back to it clears the dirty indicator.
     public bool IsDirty => !ReferenceEquals(Project, _saved);
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
     // Expose the next snapshots for callers that need to inspect an undo or redo target.
-    public AudioProject? UndoProject => CanUndo ? _undo[^1].Project : null;
-    public AudioProject? RedoProject => _redo.TryPeek(out var item) ? item.Project : null;
+    public AudioProject? UndoProject => CanUndo ? _undo[^1].Snapshot.Project : null;
+    public AudioProject? RedoProject => _redo.TryPeek(out var item) ? item.Snapshot.Project : null;
     public event Action? Changed;
 
     // A single optional coordinator participates before mutations, never as a
@@ -32,8 +32,8 @@ public sealed class ProjectSession
     internal Action<AudioProject>? BeforeChange { get; set; }
     internal long Revision { get; private set; }
     internal event Action? HistoryTrimmed;
-    internal IEnumerable<AudioProject> History => _undo.Select(entry => entry.Project)
-        .Concat(_redo.Select(entry => entry.Project)).Append(Project);
+    internal IEnumerable<AudioProject> History => _undo.Select(entry => entry.Snapshot.Project)
+        .Concat(_redo.Select(entry => entry.Snapshot.Project)).Append(Project);
 
     /// <summary>Validate and commit an edit as one undoable history entry.</summary>
     public void Apply(string label, Func<AudioProject, AudioProject> edit)
@@ -45,9 +45,9 @@ public sealed class ProjectSession
             return;
 
         // Do not touch either history stack until validation succeeds.
-        next.Validate();
+        var snapshot = new ValidatedProject(next, _current);
         publish?.Invoke(next);
-        _undo.Add((label, Project));
+        _undo.Add((label, _current));
 
         // Drop the oldest entry when history is full; a new edit invalidates redo.
         var trimmed = _redo.Count > 0 || _undo.Count > HistoryLimit;
@@ -55,7 +55,7 @@ public sealed class ProjectSession
             _undo.RemoveAt(0);
 
         _redo.Clear();
-        Project = next;
+        _current = snapshot;
         Revision++;
         if (trimmed) HistoryTrimmed?.Invoke();
         Changed?.Invoke();
@@ -68,10 +68,10 @@ public sealed class ProjectSession
     {
         if (!CanUndo) return;
         var item = _undo[^1];
-        publish?.Invoke(item.Project);
+        publish?.Invoke(item.Snapshot.Project);
         _undo.RemoveAt(_undo.Count - 1);
-        _redo.Push((item.Label, Project));
-        Project = item.Project;
+        _redo.Push((item.Label, _current));
+        _current = item.Snapshot;
         Revision++;
         Changed?.Invoke();
     }
@@ -82,10 +82,10 @@ public sealed class ProjectSession
     internal void Redo(Action<AudioProject>? publish)
     {
         if (!_redo.TryPeek(out var item)) return;
-        publish?.Invoke(item.Project);
+        publish?.Invoke(item.Snapshot.Project);
         _redo.Pop();
-        _undo.Add((item.Label, Project));
-        Project = item.Project;
+        _undo.Add((item.Label, _current));
+        _current = item.Snapshot;
         Revision++;
         Changed?.Invoke();
     }
@@ -95,9 +95,10 @@ public sealed class ProjectSession
 
     internal void Open(AudioProject project, Action<AudioProject>? publish)
     {
-        project.Validate();
+        var snapshot = new ValidatedProject(project);
         publish?.Invoke(project);
-        Project = _saved = project;
+        _current = snapshot;
+        _saved = project;
         Revision++;
         _undo.Clear();
         _redo.Clear();

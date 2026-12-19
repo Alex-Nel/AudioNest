@@ -387,9 +387,19 @@ public sealed partial class PluginRenderCache(IPluginAudioRenderer renderer, Plu
             var track = tracks[index];
             var mono = track.Layout == TrackChannelLayout.Mono;
             // Clip gain and folding were already applied by the clip worker.
-            var prepared = track with { Clips = track.Clips.Select(clip => preparedClips.Contains(clip.Id)
-                ? clip with { AssetId = staged[clip.Id].Current.Asset, SourceOffset = 0, Volume = 1, Effects = [] }
-                : clip).ToImmutableArray() };
+            // Keep untouched clip arrays intact for incremental graph updates.
+            ImmutableArray<AudioClip>.Builder? replacements = null;
+            for (var i = 0; i < track.Clips.Length && preparedClips.Count != 0; i++)
+            {
+                var clip = track.Clips[i];
+                if (!preparedClips.Contains(clip.Id)) continue;
+                replacements ??= track.Clips.ToBuilder();
+                replacements[i] = clip with
+                {
+                    AssetId = staged[clip.Id].Current.Asset, SourceOffset = 0, Volume = 1, Effects = []
+                };
+            }
+            var prepared = replacements is null ? track : track with { Clips = replacements.MoveToImmutable() };
 
             // Effects can be inserted on an empty track before any media exists.
             // Keep their descriptions in the domain, but no native/built-in chain

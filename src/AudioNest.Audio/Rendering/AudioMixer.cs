@@ -8,6 +8,7 @@ namespace AudioNest.Audio;
 internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
 {
     internal const int QuantumFrames = AudioBlock.Frames;
+    internal PageBinding Binding { get; } = new();
     internal float[] ClipScratch { get; } = new float[QuantumFrames * 2];
     internal float[] TrackScratch { get; } = new float[QuantumFrames * 2];
 
@@ -21,7 +22,7 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
             var active = track.Schedule.Overlapping(start, start + block.Length / 2);
             if (active.IsEmpty && CanSkipSilence(track.Effects)) continue;
             samples.Clear();
-            if (!MixActive(track.Schedule, active, start, samples, ClipScratch, realtime, cancellationToken)) return false;
+            if (!MixActive(track.Schedule, active, start, samples, ClipScratch, realtime ? Binding : null, cancellationToken)) return false;
             FinishTrack(track, samples);
             Add(samples, block, track.Left, track.Right);
         }
@@ -48,12 +49,12 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
         if (limitOutput) AudioBlock.Clip(block, 1);
     }
 
-    internal bool MixClips(ClipSchedule clips, long start, Span<float> samples, bool realtime,
+    internal bool MixClips(ClipSchedule clips, long start, Span<float> samples,
         CancellationToken cancellationToken) =>
-        MixActive(clips, clips.Overlapping(start, start + samples.Length / 2), start, samples, ClipScratch, realtime, cancellationToken);
+        MixActive(clips, clips.Overlapping(start, start + samples.Length / 2), start, samples, ClipScratch, null, cancellationToken);
 
     internal static bool MixActive(ClipSchedule clips, ReadOnlySpan<int> active, long start, Span<float> samples,
-        Span<float> clipScratch, bool realtime, CancellationToken cancellationToken)
+        Span<float> clipScratch, PageBinding? realtime, CancellationToken cancellationToken)
     {
         var frames = samples.Length / 2;
         foreach (var index in active)
@@ -70,14 +71,14 @@ internal sealed class AudioMixer(bool limitOutput, bool centerMonoOutput)
         return true;
     }
 
-    internal static bool FillClip(PreparedClip input, long offset, Span<float> samples, bool realtime,
+    internal static bool FillClip(PreparedClip input, long offset, Span<float> samples, PageBinding? realtime,
         CancellationToken cancellationToken)
     {
         var clip = input.Clip;
         var from = clip.SourceOffset + offset;
-        if (realtime)
+        if (realtime is not null)
         {
-            if (!input.Realtime.TryRead(from, samples)) return false;
+            if (!realtime.TryRead(input.Realtime, from, samples)) return false;
         }
         else input.Offline.Read(from, samples, cancellationToken);
 
