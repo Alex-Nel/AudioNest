@@ -78,9 +78,10 @@ public sealed partial class SoundFlowBackend : IAudioBackend, IAudioDecoderFacto
     {
         var nativeFormat = Convert(format);
         var device = Engine.InitializePlaybackDevice(Select(false, deviceId), nativeFormat);
+        CallbackSource? source = null;
         try
         {
-            var source = new CallbackSource(Engine, nativeFormat, render);
+            source = new CallbackSource(Engine, nativeFormat, render);
 
             // SoundFlow's equal-power centered panning applies sqrt(0.5) per stage.
             // Compensate at the source and master so export and playback have unity gain.
@@ -93,7 +94,8 @@ public sealed partial class SoundFlowBackend : IAudioBackend, IAudioDecoderFacto
         // A partially created source must not leave the device open on failure.
         catch
         {
-            device.Dispose();
+            try { source?.Dispose(); }
+            finally { device.Dispose(); }
             throw;
         }
     }

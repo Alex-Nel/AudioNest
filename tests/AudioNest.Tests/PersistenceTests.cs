@@ -7,6 +7,23 @@ namespace AudioNest.Tests;
 
 public sealed class PersistenceTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DirectProjectSaveRejectsSourceBeforeCreatingMediaDirectory(bool unused)
+    {
+        using var directory = new TempDirectory();
+        var source = TestProjects.WriteWave(directory.Path);
+        var original = File.ReadAllBytes(source);
+        var project = TestProjects.Create() with { Assets = [new(TestProjects.AssetId, source, 10)] };
+        if (unused) project = project with { Tracks = [] };
+        var destination = Path.Combine(directory.Path, ".", Path.GetFileName(source));
+
+        await Assert.ThrowsAsync<IOException>(() => new JsonProjectStore().SaveAsync(project, destination));
+        Assert.Equal(original, File.ReadAllBytes(source));
+        Assert.False(Directory.Exists(source + ".media"));
+    }
+
     [Fact]
     public async Task LegacyUnusedMediaIsSkippedBeforeFileAccessAndRemovedOnNextSave()
     {

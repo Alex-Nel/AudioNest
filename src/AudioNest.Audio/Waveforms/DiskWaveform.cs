@@ -19,12 +19,12 @@ internal sealed class DiskWaveform : IExactWaveform
     private readonly long _end;
     public IAudioSource Source => _pcm;
 
-    internal static DiskWaveform Open(DiskPcm pcm, WaveformTiles tiles, long end)
+    internal static DiskWaveform Open(DiskPcm pcm, WaveformTiles tiles, long end, CancellationToken token)
     {
         var waveform = new DiskWaveform(pcm, tiles);
         if (waveform._end != end) throw new InvalidDataException("Invalid cached waveform length.");
 
-        waveform.LoadOverview();
+        waveform.LoadOverview(token);
         return waveform;
     }
 
@@ -81,7 +81,7 @@ internal sealed class DiskWaveform : IExactWaveform
             {
                 token.ThrowIfCancellationRequested();
                 var n = (int)Math.Min(peaks.Length, count - i);
-                Read(offset, i, peaks.AsSpan(0, n));
+                Read(offset, i, peaks.AsSpan(0, n), token);
                 for (var j = 0; j < n; j += Fanout)
                 {
                     var sum = default(WaveformBin);
@@ -94,7 +94,7 @@ internal sealed class DiskWaveform : IExactWaveform
 
         token.ThrowIfCancellationRequested();
         if (end != _end) throw new InvalidDataException("Incomplete waveform pyramid.");
-        LoadOverview();
+        LoadOverview(token);
         pcm.Seal(_end);
 
         void Append(ReadOnlySpan<WaveformBin> values)
@@ -105,9 +105,9 @@ internal sealed class DiskWaveform : IExactWaveform
         }
     }
 
-    private void LoadOverview() => Read(_levels[^1].Offset, 0, _overview);
+    private void LoadOverview(CancellationToken token) => Read(_levels[^1].Offset, 0, _overview, token);
 
-    private void Read(long offset, long index, Span<WaveformBin> peaks, CancellationToken token = default)
+    private void Read(long offset, long index, Span<WaveformBin> peaks, CancellationToken token)
     {
         _pcm.Io.Yield(token);
         DiskPcm.ReadExactly(_pcm.File, checked(offset + index * BytesPerBin), MemoryMarshal.AsBytes(peaks));

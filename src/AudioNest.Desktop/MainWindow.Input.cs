@@ -34,7 +34,7 @@ public partial class MainWindow
     private static bool IsTextInput(object? source) => source is TextBox || source is Visual visual && visual.GetVisualAncestors().Any(v => v is TextBox);
 
     /// <summary>Handle transport and editor shortcuts while leaving text inputs alone.</summary>
-    private async void OnKeyDown(object? sender, KeyEventArgs e)
+    private void OnKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape && _vm.IsBusy)
         {
@@ -56,11 +56,21 @@ public partial class MainWindow
         if (e.Handled || IsTextInput(e.Source) || !_vm.CanEdit) return;
 
         var control = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
-        if (control && e.Key == Key.S) await SaveAsync(e.KeyModifiers.HasFlag(KeyModifiers.Shift));
-        else if (control && e.Key == Key.N) await NewProjectAsync();
-        else if (control && e.Key == Key.O) await OpenProjectAsync();
-        else if (control && e.Key == Key.I) await ImportAudioAsync();
-        else if (control && e.Key == Key.C) _vm.Copy();
+        if (control && e.Key is Key.S or Key.N or Key.O or Key.I)
+        {
+            // Consume the routed event before a dialog can yield to the menu.
+            e.Handled = true;
+            var saveAs = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+            RunFileAction(e.Key switch
+            {
+                Key.S => () => SaveAsync(saveAs),
+                Key.N => NewProjectAsync,
+                Key.O => OpenProjectAsync,
+                _ => ImportAudioAsync
+            });
+            return;
+        }
+        if (control && e.Key == Key.C) _vm.Copy();
         else if (control && e.Key == Key.X) _vm.Cut();
         else if (control && e.Key == Key.V) _vm.Paste();
         else if (control && e.Key == Key.Z)

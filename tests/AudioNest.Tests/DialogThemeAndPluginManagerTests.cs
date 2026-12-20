@@ -93,6 +93,44 @@ public sealed class DialogThemeAndPluginManagerTests
         owner.Close(); Layout();
     }
 
+    [AvaloniaFact]
+    public void FileShortcutsAreHandledImmediatelyAndCannotStackDialogs()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend();
+        using var vm = Create(backend, directory);
+        vm.AddTrack();
+        var owner = new MainWindow(vm);
+        owner.Show();
+        Layout();
+
+        void Open()
+        {
+            var key = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.O, KeyModifiers = KeyModifiers.Control };
+            owner.RaiseEvent(key);
+            Assert.True(key.Handled);
+        }
+
+        try
+        {
+            Open();
+            var confirmation = Assert.Single(owner.OwnedWindows);
+            Open();
+            Assert.Same(confirmation, Assert.Single(owner.OwnedWindows));
+            confirmation.Close(false);
+            Layout();
+            Open();
+            Assert.Single(owner.OwnedWindows);
+        }
+        finally
+        {
+            foreach (var dialog in owner.OwnedWindows.ToArray()) dialog.Close(false);
+            vm.New();
+            owner.Close();
+            Layout();
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]

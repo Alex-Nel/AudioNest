@@ -219,6 +219,11 @@ public sealed partial class TimelineControl : Decorator
     // Keep borders and trim handles just offscreen for clips spanning the viewport.
     private Rect VisibleClip(Rect clip) => clip.Intersect(new Rect(-16, clip.Top, Bounds.Width + 32, clip.Height));
 
+    // Anchor peak intervals to the clip. Starting a two-pixel interval at
+    // the viewport edge would move every transient on alternate scroll steps.
+    private static double FirstColumn(Rect visible, Rect full, int stride) =>
+        Math.Max(0, Math.Floor((visible.Left - full.Left) / stride) * stride);
+
     // Use the full clip for source positions and the bounded rectangle for
     // drawing. The tile cache supplies disk-backed peaks without UI-thread I/O.
     private static void DrawClipWaveform(DrawingContext context, MainViewModel vm, TimelinePalette palette,
@@ -229,7 +234,8 @@ public sealed partial class TimelineControl : Decorator
         var amplitude = Math.Max(8, (rect.Height - 44) / 2);
         var waveform = WaveformBounds(rect);
         using var scope = context.PushClip(waveform);
-        var firstPixel = Math.Max(0, Math.Floor(visible.Left - full.X));
+        var stride = vm.PixelsPerSecond > TimelineMetrics.DetailZoom ? 1 : 2;
+        var firstPixel = FirstColumn(visible, full, stride);
         var lastPixel = Math.Min(full.Width, visible.Right - full.X);
         var pixelsPerFrame = vm.PixelsPerSecond / vm.DisplayProject.SampleRate;
         var pen = new Pen(palette.Wave, Math.Max(1, pixelsPerFrame));
@@ -252,7 +258,6 @@ public sealed partial class TimelineControl : Decorator
             return;
         }
 
-        var stride = vm.PixelsPerSecond > TimelineMetrics.DetailZoom ? 1 : 2;
         // At high project rates even maximum zoom spans several frames per
         // pixel. Reuse a contiguous window, including fractional edge frames.
         Span<WavePeak> window = pixelsPerFrame >= .25 ? stackalloc WavePeak[256] : [];
@@ -330,7 +335,7 @@ public sealed partial class TimelineControl : Decorator
 
             using (context.PushClip(waveform))
             {
-                for (var pixel = Math.Max(0, Math.Floor(visible.Left - full.Left)); pixel < Math.Min(full.Width, visible.Right - full.Left); pixel += 2)
+                for (var pixel = FirstColumn(visible, full, 2); pixel < Math.Min(full.Width, visible.Right - full.Left); pixel += 2)
                 {
                     var from = (int)(pixel / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak);
                     var to = (int)((pixel + 2) / vm.PixelsPerSecond * snapshot.SampleRate / snapshot.FramesPerPeak) + 1;

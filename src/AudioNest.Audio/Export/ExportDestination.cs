@@ -4,7 +4,7 @@ namespace AudioNest.Audio;
 public static class ExportDestination
 {
     public const string ProtectedMediaMessage =
-        "This file is project audio. Choose a different export filename to keep the original intact.";
+        "This file is project audio. Choose a different filename to keep the original intact.";
 
     public static void Check(string destination, IEnumerable<string> sources, CancellationToken token,
         Func<string, bool>? reserved = null)

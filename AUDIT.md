@@ -1,5 +1,45 @@
 # AudioNest implementation audit
 
+## 2026-12-20 — Review of the eight production modules
+
+The project references remain acyclic. Domain and Hardware have no project
+dependencies. Desktop composes the adapters, and each editor owns its engine.
+The review kept these boundaries and the existing project format.
+
+| Module | Review and outcome |
+| --- | --- |
+| Domain | Checked immutable snapshots, identity checks, source bounds and package validation. Structural changes still trigger full validation. |
+| Application | Save and Save As now check current, undo, redo and clipboard sources with the same destination rules as export. A rejected save leaves the project path and saved state unchanged. |
+| Persistence | Direct JSON saves check source paths and portable media names before creating the media folder. A target absent at preflight cannot be replaced if it appears during staging. |
+| Hardware | Checked format contracts, independent capture and output preferences, bounded recording previews, meters and disk-space checks. |
+| Hardware.SoundFlow | Checked codec ownership, recording recovery and device lifetimes. Playback now attempts to release both the callback source and device even when setup, stop or detachment fails. |
+| Audio | A live edit arriving before the next callback can no longer undo a reprocess reset. Waveform reduction and cache reopening forward cancellation into disk reads. |
+| Plugins | Reviewed deferred cache keys, checkpoint ownership, native worker teardown and RNNoise. Worker cleanup still waits for all instances before releasing shared VST3 modules. |
+| Desktop | File shortcuts consume the event before opening a dialog. File actions share a guard across entry points. Overview and recording peaks now stay aligned to the clip when scrolling by an odd number of pixels. |
+
+Regression tests reproduced source replacement, lost live resets, late shortcut
+handling and a one-pixel waveform shift before the fixes. The optional all-rules
+analyzer run included third-party warnings; its diagnostic settings were confined
+to that invocation. Normal builds kept the repository's warning policy.
+
+### Verification
+
+- Release and Debug each passed 823 functional tests and 33 isolated allocation
+  tests. The physical-device endurance test was skipped in both configurations.
+  Debug used the published Windows x64 Native AOT scanner. Codec round trips
+  used the standard workload; the separate multi-gigabyte stress run was not repeated.
+- All four audio-health workloads passed. The 60-second simulation recorded
+  zero retries, and the measured 100,000-clip sparse render allocated zero bytes.
+- Windows x64 Native AOT publication succeeded. Native smoke opened each VST2
+  and VST3 fixture editor six times with no earlier instances retained. Parallel
+  disk renders matched serial output. RNNoise, packages, diagnostics and device
+  settings also passed.
+- In the published app, Import Audio, Open Project and Save As each showed one
+  visible Windows picker and returned control after cancellation, twice each.
+  This short check cannot rule out intermittent OS dialog issues. Physical
+  device failures, vendor-specific plugins and other operating systems still
+  need acceptance testing.
+
 ## 2026-12-17 — Avalonia 12
 
 - Upgraded desktop, Fluent and headless packages from 11.3.23 to 12.2.2.

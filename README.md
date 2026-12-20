@@ -176,9 +176,10 @@ Turn it off to keep playing through silence and pause or resume beyond the
 last clip. This does not extend the project or exported audio.
 
 You can pause playback with **Space** or use **Stop** during a save or export.
-The job continues independently; **Esc** cancels the job. Choose a separate
-export filename: AudioNest protects project audio, including sources retained
-by undo/redo and the clipboard.
+The job continues independently; **Esc** cancels the job. **Save as…** and
+**Export** protect the project's working audio, sources retained by undo/redo
+or the clipboard, and content-addressed audio in portable media folders.
+Choose separate filenames for projects and exports.
 
 Select multiple files in **Import audio** to place them end-to-end in picker
 order on the selected track, starting at the playhead. Undo removes the whole

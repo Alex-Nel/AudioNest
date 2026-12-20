@@ -74,14 +74,17 @@ public partial class MainWindow
         }
 
         var file = Section("File");
-        AsyncItem(file, "New project", NewProjectAsync, Editable, $"{modifier}+N");
-        AsyncItem(file, "Open project…", OpenProjectAsync, Editable, $"{modifier}+O");
+        void FileItem(string header, Func<Task> action, string? shortcut = null) =>
+            Item(file, header, () => RunFileAction(action), Editable, shortcut);
+
+        FileItem("New project", NewProjectAsync, $"{modifier}+N");
+        FileItem("Open project…", OpenProjectAsync, $"{modifier}+O");
         Separate(file);
-        AsyncItem(file, "Save", () => SaveAsync(false), Editable, $"{modifier}+S");
-        AsyncItem(file, "Save as…", () => SaveAsync(true), Editable, $"{modifier}+Shift+S");
+        FileItem("Save", () => SaveAsync(false), $"{modifier}+S");
+        FileItem("Save as…", () => SaveAsync(true), $"{modifier}+Shift+S");
         Separate(file);
-        AsyncItem(file, "Import audio…", ImportAudioAsync, Editable, $"{modifier}+I");
-        AsyncItem(file, "Export…", ExportAudioAsync, Editable);
+        FileItem("Import audio…", ImportAudioAsync, $"{modifier}+I");
+        FileItem("Export…", ExportAudioAsync);
         Separate(file);
         Item(file, "Close window", Close, () => !_vm.IsBusy);
 

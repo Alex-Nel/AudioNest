@@ -100,8 +100,11 @@ unknown versions currently fail closed.
 
 ## Rendering and thread boundaries
 
-`RenderPlanBuilder` compiles a validated project into a `PreparedGraph` with
-bound readers, private processor instances and reusable analysis results.
+`ValidatedProject` checks changed metadata against the previous immutable
+snapshot. Asset changes and track or clip identity changes trigger full
+validation. `RenderPlanBuilder` can reuse compatible clip inputs, stateless
+processors and timeline indexes after checking source identity. Each plan
+owns its mutable processors, media lease, page binding and query scratch.
 `NormalizationAnalyzer` borrows the mixer's scratch before publication.
 `RenderPlan` owns execution state and handoff. `AudioBlock` supplies common
 clip gain, mono input folding and peak measurement for built-ins and plugin
@@ -113,8 +116,11 @@ source region → clip volume → clip effect chain → clip stereo balance
               → stereo balance → master sum → safety clamp → device / audio exporter
 ```
 
-Mute and solo are resolved during plan preparation. Clip/track chains preserve
-order. Structural timeline edits and undo/redo pause playback and rebuild the
+`TrackSelection` applies mute and solo before preparation. Excluded tracks and
+muted clips still set project duration. Their media remains available for
+editing and saving. An included track with zero volume or no clips can still
+generate audio through its effects. Clip/track chains preserve order.
+Structural timeline edits and undo/redo pause playback and rebuild the
 graph. Track mixing controls and inspector effect edits instead build a fresh graph
 and publish it on the control thread with `AudioTransport.UpdatePlan`. A callback
 finishes its protected graph; the previous window can continue playing until
@@ -139,14 +145,18 @@ project frame zero and ends at the latest clip end.
 Mixing, source reservations and read-ahead each have their own preallocated
 query workspace. Sparse queries skip unrelated intervals; dense overlaps and
 small schedules can use a linear scan. Matches retain project order for
-floating-point summation and reverse reservation release. The mixer skips
-empty blocks only on tracks without effects, so delay tails still run.
+floating-point summation and reverse reservation release. The mixer skips an
+empty interval only when every track processor can skip silence. Delay tails
+continue to run. Cleared blocks use exact zero checks, and envelope processing
+preserves per-frame rounding until the next step leaves the state unchanged.
 
-At the callback boundary, `AdoptStateFrom` uses prepared track and effect-bearing
-clip ID indexes to transfer compressor/limiter envelopes
-and noise-reduction filter/gain and echo/reverb delay state
-for unchanged immutable effect records on the same track/clip. Only the audio
-thread reads/copies that mutable state, after the old callback has completed.
+After reservation, `TakeLiveStateFrom` matches unchanged effect records by
+track and clip ID against the last graph that rendered. The callback copies
+small envelopes and exchanges compatible built-in Echo, Reverb and Multiband
+state. `AdoptStateFrom` copies state for independent renders. **Tools →
+Reprocess timeline audio** discards prior analysis, plugin caches and live
+state. Its generation follows later edits, even if no callback renders the
+intermediate graph.
 New, edited, bypassed/unbypassed effects start fresh. Pause/seek/stop quiesce the
 device before reset; discontinuous direct renders also reset. There are no
 parameter crossfades/pre-roll or native processors to dispose in the live graph.
@@ -376,7 +386,7 @@ its pan control is disabled. Assets are never converted destructively.
 `WaveformCache` caches both source-envelope and mono-downmix peaks, so mono
 anti-phase cancellation is reflected in the waveform as well as playback/export.
 
-`AudioBuffer` pairs an immutable `IAudioSource` with a display-only `IWaveform`.
+`AudioBuffer` pairs an immutable `IAudioSource` with an `IWaveform`.
 The RAM implementation owns interleaved normalized float PCM and builds a
 256-frame min/max cache. The caller transfers array ownership and must not
 subsequently mutate it. Timeline drawing uses `IWaveformProvider` only.
@@ -405,7 +415,8 @@ page, decoder, DSP and native memory are separate from the PCM budget.
 1,024 bins remain. Painting uses that overview immediately; `WaveformTiles`
 measures partial columns on a worker and the UI polls a completion revision.
 Viewport, zoom and project changes discard pending work, retaining ready
-columns. Adjacent narrow columns share an 8,192-frame PCM window; the worker
+columns. Overview columns stay aligned to the clip origin as the viewport
+moves. Adjacent narrow columns share an 8,192-frame PCM window; the worker
 holds only a weak identity between requests.
 
 `DesktopAudio` shares an `AudioCache` between the editor and drafts. The
@@ -466,8 +477,11 @@ ratio/attack/release/makeup/reduction depth/mix/feedback/damping/wet output trim
 with explicit optional constructor defaults. Validation
 rejects non-finite/out-of-range parameters, including bypassed descriptions.
 
-`IPeakNormalizer` is configured during `RenderPlan` construction. Clip analysis
-reads its actual source region/volume and preceding processors; track analysis mixes
+`IPeakNormalizer` is configured during `RenderPlan` construction. A leading
+built-in clip normalizer can use `IExactWaveform` extrema from the same PCM
+source, accounting for source bounds, mono folding and clip volume. Display
+previews never drive gain. Other clip analysis reads PCM through the preceding
+processors; track analysis mixes
 non-muted clips, their effects/balance, global track volume, and the track prefix.
 It measures pre-safety-clamp sample peaks and sets a fixed double-precision gain.
 No full-session PCM copy or callback scan is used; silent sources remain silent.
@@ -484,8 +498,8 @@ Analysis results can be reused from the previous prepared plan, with exact input
 comparison (PCM reference, source bounds, relevant volume/pan/timing/layout, and
 preceding active descriptions, plus project duration for track analysis).
 New PCM invalidates the cache, even with the same
-asset ID. Target-only/metadata changes reuse peaks. Processor instances/scratch are
-always new, never shared with the callback. Built-in file jobs prepare and
+asset ID. Target-only/metadata changes reuse peaks. Mutable processor state
+and scratch stay private to the plan. Built-in file jobs prepare and
 analyze on a worker using a snapshot of the required sources. Disk scans and
 long bakes use the same staged path for edits, pastes and undo/redo. Slider
 previews debounce for 75 ms on that path. Short edits can prepare synchronously.
@@ -527,7 +541,7 @@ Dark startup is set in both application XAML and the view-model default to avoid
 an initial light-theme transition; the Tools toggle remains session-local.
 
 `DelayEffectProcessor` owns the finite zero-input drain contract and same-format,
-same-description state copying. Echo uses a same-channel feedback ring, with
+same-description state transfer. Echo uses a same-channel feedback ring, with
 10–2000 ms delay, feedback below unity, and a −80 dB/30-second tail bound.
 Reverb uses four parallel damped feedback combs (29.7/37.1/41.1/43.7 ms) followed
 by two serial allpasses (5/1.7 ms) per channel. Feedback is calibrated from the
@@ -697,10 +711,12 @@ before reuse, sharing digests only within a single load or save. A damaged copy
 is replaced atomically from an intact source after checking the bytes streamed
 to the temporary file. Legacy relative filenames remain readable without a digest.
 
-`ProjectAudioSession.CheckExportAsync` snapshots project, history and clipboard
-paths for worker-side alias checks. The dialog checks before prompting for
-replacement, and the editor checks again at export. Direct offline renderers
-also guard the plan's inputs. Save, export and live graph preparation permit
+Save and export snapshot project, history and clipboard paths for worker-side
+alias checks. `PortableMedia.CheckDestination` also protects content-addressed
+copies. The export dialog checks before prompting for replacement, and the
+editor checks again at export. `JsonProjectStore` checks project sources before
+creating the media directory. Direct offline renderers guard the plan's inputs.
+Save, export and live graph preparation permit
 Pause and Stop independently of the job's cancellation token. Export
 uses the same temporary-file publication pattern and rechecks cancellation
 after encoder finalization, immediately before replacement. These protect the old file on
@@ -785,6 +801,13 @@ but are inputs to track baking. Names, lock state and track pan don't require
 new bakes. Registry/availability changes invalidate the cache. The engine's
 `PreparationCost` checks existing bakes and normalization analyses before
 scheduling a long edit. Preparation independently verifies reuse at build time.
+Unchanged excluded chains can retain a completed render. Re-enabling a chain
+checks its inputs, duration and plugin availability before using that render.
+Up to four intermediate checkpoints per chain allow reuse of unchanged
+prefixes within the shared memory and temporary disk limits.
+Disk processing batches 8,192-frame transfers while retaining 1,024-frame
+DSP blocks. A pass groups up to 16 compatible built-ins, including at most
+one delay effect. Native plugins, RNNoise and normalizers run separately.
 Plugin preparation forks the active plan's index and stages replacements
 privately. Only publishing a plan selects its cache for future reuse. A detached
 export or abandoned preparation cannot evict playback's entries. Native sessions
@@ -810,12 +833,17 @@ layout width as well as the child dimensions so the host note wraps instead of
 widening the side gutters. The bold "Note: " prefix distinguishes host instructions;
 empty error space is hidden and the footer uses a compact 4-pixel gap.
 
-Asynchronous bakes serialize instance lifetimes per engine on a dedicated thread
-(STA on Windows). macOS retains main-thread hosting pending vendor verification.
+Asynchronous bakes use dedicated workers (STA on Windows). Independent chains
+can run in parallel with separate instances. Effects within each chain run in
+order. Automatic mode requires a successful isolated test of the current plugin
+binary; Enabled bypasses the test and Disabled keeps processing serial.
+VST3 workers share loaded modules and release them on their owning threads
+after all instances close. macOS retains main-thread hosting.
 This is a prepared-effects host, not a low-latency live plugin rack: no live knob
 audition, automation, MIDI instruments, external sidechain routing, architecture
-bridge, or post-project tail extension is supplied. Only scans are crash-isolated;
-native editor/preparation faults can terminate the app. Windows x64 has native
+bridge, or post-project tail extension is supplied. Scans and compatibility
+tests run in separate processes. Native editor or preparation faults can
+terminate the app. Windows x64 has native
 fixture coverage; other platforms and vendor editors still need acceptance.
 
 ## Effect Packages

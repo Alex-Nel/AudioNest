@@ -8,6 +8,21 @@ namespace AudioNest.Desktop;
 // Dialogs gather user decisions; the view model owns the resulting edits and I/O.
 public partial class MainWindow
 {
+    private bool _fileActionPending;
+
+    // Pickers and discard prompts open before the view model starts a job.
+    // Share one guard across shortcuts, toolbar, context and native menus.
+    private void RunFileAction(Func<Task> action)
+    {
+        if (_fileActionPending || _confirmingClose || !_vm.CanEdit) return;
+        _fileActionPending = true;
+        RunMenuAsync(async () =>
+        {
+            try { await action(); }
+            finally { _fileActionPending = false; }
+        });
+    }
+
     internal Task ShowRecoveredTakesAsync(IReadOnlyList<string> takes)
     {
         var dialog = new Window
@@ -115,7 +130,7 @@ public partial class MainWindow
     {
         if (_allowClose) return;
         e.Cancel = true;
-        if (_confirmingClose) return;
+        if (_confirmingClose || _fileActionPending) return;
         _confirmingClose = true;
 
         // Never re-enter Close inside the original Closing callback, even when the
@@ -198,7 +213,7 @@ public partial class MainWindow
         if (request is not null) await _vm.ExportAsync(request.Path, request.Format);
     }
 
-    private void OnClipExportRequested(Guid clipId) => RunMenuAsync(async () =>
+    private void OnClipExportRequested(Guid clipId) => RunFileAction(async () =>
     {
         if (!_vm.CanExportClip(clipId)) return;
         var clip = _vm.Project.Tracks.SelectMany(t => t.Clips).First(c => c.Id == clipId);

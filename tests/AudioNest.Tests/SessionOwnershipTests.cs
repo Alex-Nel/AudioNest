@@ -45,11 +45,16 @@ public sealed class SessionOwnershipTests
     private sealed class DelayedStore : IProjectStore
     {
         public readonly TaskCompletionSource<AudioProject> Loaded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Saving = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource Saved = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task<AudioProject> LoadAsync(string path, CancellationToken cancellationToken = default) => Loaded.Task;
 
-        public Task SaveAsync(AudioProject project, string path, CancellationToken cancellationToken = default) => Saved.Task;
+        public Task SaveAsync(AudioProject project, string path, CancellationToken cancellationToken = default)
+        {
+            Saving.SetResult();
+            return Saved.Task;
+        }
     }
 
     [Fact]
@@ -116,6 +121,7 @@ public sealed class SessionOwnershipTests
         var store = new DelayedStore();
 
         var saving = session.SaveAsync(store, "older.audionest");
+        await store.Saving.Task.WaitAsync(TimeSpan.FromSeconds(10));
         session.Edit("Add track", ProjectEdits.AddTrack);
         store.Saved.SetResult();
 

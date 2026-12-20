@@ -242,7 +242,7 @@ public sealed class AudioCache
             if (!digest.SequenceEqual(Hash(file, end, key, storage.Io, token)))
                 throw new InvalidDataException("Invalid cache checksum.");
 
-            var waveform = DiskWaveform.Open(disk, storage.Tiles, end);
+            var waveform = DiskWaveform.Open(disk, storage.Tiles, end, token);
             token.ThrowIfCancellationRequested();
 
             try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); }

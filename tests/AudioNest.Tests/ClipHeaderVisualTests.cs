@@ -19,6 +19,53 @@ public sealed class ClipHeaderVisualTests
 {
     private static void Layout() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); }
 
+    [AvaloniaFact]
+    public async Task OverviewWaveformKeepsTheSamePeakColumnsWhenScrollingOnePixel()
+    {
+        using var directory = new TempDirectory();
+        using var backend = new FakeBackend
+        {
+            DecodeAudio = (_, format) =>
+            {
+                var samples = new float[480000 * format.Channels];
+                samples[53600 * format.Channels] = 1; // 100.5 pixels at 90 pixels/second.
+                return new DecodedAudio(format, samples);
+            }
+        };
+        using var vm = new MainViewModel(new ProjectSession(), new AudioLibrary(backend), new AudioTransport(backend),
+            backend, new JsonProjectStore(), directory.Path);
+        await vm.ImportAsync(TestProjects.WriteWave(directory.Path));
+        var window = new MainWindow(vm) { WindowState = WindowState.Normal, Width = 1150, Height = 700 };
+        window.Show();
+        Layout();
+        var canvas = window.FindControl<TimelineControl>("TimelineClips")!;
+        var scroll = window.FindControl<ScrollViewer>("TimelineScroll")!;
+
+        SKColor[] PeakRow(int offset)
+        {
+            scroll.Offset = new Vector(offset, 0);
+            Layout();
+            Assert.Equal(offset, scroll.Offset.X);
+            using var frame = window.CaptureRenderedFrame();
+            using var stream = new MemoryStream();
+            frame!.Save(stream, PngOptions.Default);
+            stream.Position = 0;
+            using var pixels = SKBitmap.Decode(stream);
+            var start = canvas.TranslatePoint(new Point(92 - offset, 70), window)!.Value;
+            return Enumerable.Range(0, 16).Select(i => pixels.GetPixel(
+                (int)Math.Round((start.X + i) * window.RenderScaling),
+                (int)Math.Round(start.Y * window.RenderScaling))).ToArray();
+        }
+
+        try
+        {
+            var before = PeakRow(0);
+            Assert.True(before.Distinct().Count() > 1);
+            Assert.Equal(before, PeakRow(1));
+        }
+        finally { vm.New(); window.Close(); Layout(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(false, false, 164)]
     [InlineData(false, true, 300)]

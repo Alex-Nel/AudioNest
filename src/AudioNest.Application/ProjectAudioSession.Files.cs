@@ -9,7 +9,10 @@ namespace AudioNest.Application;
 public sealed partial class ProjectAudioSession
 {
     /// <summary>A clip export sees only one asset, but must protect the entire editing session.</summary>
-    public async Task CheckExportAsync(string path, ProjectClipboard? clipboard, CancellationToken token = default)
+    public Task CheckExportAsync(string path, ProjectClipboard? clipboard, CancellationToken token = default) =>
+        CheckDestinationAsync(path, clipboard, token);
+
+    private async Task CheckDestinationAsync(string path, ProjectClipboard? clipboard, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         token.ThrowIfCancellationRequested();
@@ -25,7 +28,7 @@ public sealed partial class ProjectAudioSession
             var paths = snapshots.SelectMany(assets => assets).Select(asset => asset.Path).Concat(copied);
             // A save creates portable copies without redirecting the live
             // asset paths. Protect those files too, including through links.
-            ExportDestination.Check(path, paths, token, static file => PortableMedia.ExpectedHash(file) is not null);
+            PortableMedia.CheckDestination(path, paths, token);
         }, token);
 
         EnsureCurrent(revision, token);
@@ -56,10 +59,14 @@ public sealed partial class ProjectAudioSession
     }
 
     /// <summary>Never mark a newer edit as saved when an older snapshot finishes writing.</summary>
-    public async Task SaveAsync(IProjectStore store, string path, CancellationToken token = default)
+    public Task SaveAsync(IProjectStore store, string path, CancellationToken token = default) =>
+        SaveAsync(store, path, null, token);
+
+    public async Task SaveAsync(IProjectStore store, string path, ProjectClipboard? clipboard, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var snapshot = _session.Project;
+        await CheckDestinationAsync(path, clipboard, token);
         await store.SaveAsync(snapshot, path, token);
 
         ObjectDisposedException.ThrowIf(_disposed, this);

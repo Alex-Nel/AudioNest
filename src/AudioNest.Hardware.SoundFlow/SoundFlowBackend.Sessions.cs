@@ -36,10 +36,17 @@ public sealed partial class SoundFlowBackend
         /// <summary>Stop callbacks, detach the source, and release native playback resources.</summary>
         public void Dispose()
         {
-            device.Stop();
-            device.MasterMixer.RemoveComponent(source);
-            source.Dispose();
-            device.Dispose();
+            try
+            {
+                device.Stop();
+                device.MasterMixer.RemoveComponent(source);
+            }
+            finally
+            {
+                // A disconnected device can fail to stop or detach its source.
+                try { source.Dispose(); }
+                finally { device.Dispose(); }
+            }
         }
     }
 

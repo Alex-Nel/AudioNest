@@ -22,10 +22,15 @@ public sealed class JsonProjectStore : IProjectStore
     private static async Task SaveCoreAsync(AudioProject project, string path, CancellationToken cancellationToken)
     {
         project.Validate();
-        project = ProjectEdits.RemoveUnusedMedia(project);
 
         // Normalize the destination before deriving its project-owned media directory.
         path = Path.GetFullPath(path);
+        var replace = File.Exists(path);
+        // Direct store callers have no editor preflight. Reject collisions
+        // before creating even the sibling media folder.
+        PortableMedia.CheckDestination(path, project.Assets.Select(a => a.Path), cancellationToken);
+        project = ProjectEdits.RemoveUnusedMedia(project);
+
         var directory = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(directory);
         var mediaDirectory = Path.Combine(directory, Path.GetFileName(path) + ".media");
@@ -61,7 +66,7 @@ public sealed class JsonProjectStore : IProjectStore
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temp, path, true);
+            File.Move(temp, path, overwrite: replace);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }

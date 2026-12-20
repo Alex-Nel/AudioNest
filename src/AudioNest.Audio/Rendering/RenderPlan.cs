@@ -53,6 +53,7 @@ public sealed class RenderPlan : IDisposable
     internal ImmutableArray<AudioAsset> Assets { get; }
     public int NormalizationAnalysisCount => _graph.NormalizationAnalysisCount;
     internal bool ResetOnHandoff { get; set; }
+    internal long LiveStateGeneration { get; set; }
     internal IReadOnlyDictionary<(Guid Id, bool Track, int Slot), NormalizationResult> Analyses => _graph.Analyses;
 
     public RenderPlan(AudioProject project, Func<Guid, AudioBuffer> getBuffer, IAudioEffectFactory? effects = null,
@@ -173,8 +174,11 @@ public sealed class RenderPlan : IDisposable
 
     // The callback owns both graphs after reserving the incoming block. Only
     // built-in processors with the same format can exchange private storage.
-    internal void TakeLiveStateFrom(RenderPlan previous) =>
+    internal void TakeLiveStateFrom(RenderPlan previous)
+    {
+        if (LiveStateGeneration != previous.LiveStateGeneration) return;
         TransferState(previous, _builtIn && previous._builtIn && Format == previous.Format);
+    }
 
     private void TransferState(RenderPlan previous, bool exchange)
     {

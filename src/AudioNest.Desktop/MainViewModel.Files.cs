@@ -96,7 +96,7 @@ public sealed partial class MainViewModel
         if (path is null) return;
         await RunAsync("Saving project and media", async token =>
         {
-            await _audioSession.SaveAsync(_store, path, token);
+            await _audioSession.SaveAsync(_store, path, _clipboard, token);
             _projectPath = path;
             _status = "Project and media saved.";
         }, allowPlaybackStop: true);

@@ -64,7 +64,7 @@ public sealed class ClipExportTests
     private static void Layout() { Dispatcher.UIThread.RunJobs(); AvaloniaHeadlessPlatform.ForceRenderTimerTick(); }
 
     [Fact]
-    public async Task ExportProtectsOtherClipsHistoryClipboardAndSavedCopies()
+    public async Task ExportAndSaveAsProtectOtherClipsHistoryClipboardAndSavedCopies()
     {
         using var f = new Fixture();
         var input = TestProjects.WriteWave(f.Directory.Path);
@@ -84,6 +84,13 @@ public sealed class ClipExportTests
             await f.Vm.ExportClipAsync(first.Id, path);
             Assert.Contains("project audio", f.Vm.Status);
             Assert.Equal(bytes, File.ReadAllBytes(path));
+            var current = f.Vm.ProjectPath;
+            var dirty = f.Vm.IsDirty;
+            await f.Vm.SaveAsync(path);
+            Assert.Contains("project audio", f.Vm.Status);
+            Assert.Equal(current, f.Vm.ProjectPath);
+            Assert.Equal(dirty, f.Vm.IsDirty);
+            Assert.Equal(bytes, File.ReadAllBytes(path));
         }
 
         await AssertProtected(Path.Combine(Path.GetDirectoryName(secondPath)!, ".", Path.GetFileName(secondPath)), changed);
@@ -99,6 +106,8 @@ public sealed class ClipExportTests
         f.Vm.New();
         await f.Vm.ImportAsync(input);
         await f.Vm.ExportAsync(firstPath);
+        Assert.Contains("project audio", f.Vm.Status);
+        await f.Vm.SaveAsync(firstPath);
         Assert.Contains("project audio", f.Vm.Status);
         Assert.Equal(expected, File.ReadAllBytes(firstPath));
 

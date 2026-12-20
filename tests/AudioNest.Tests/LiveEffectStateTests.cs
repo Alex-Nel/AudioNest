@@ -184,6 +184,31 @@ public sealed class LiveEffectStateTests
     }
 
     [Fact]
+    public async Task ReprocessStillResetsLiveStateWhenAnEditArrivesBeforeTheNextCallback()
+    {
+        using var backend = new FakeBackend();
+        using var engine = new AudioEngine(backend);
+        var samples = new float[1024];
+        samples[0] = samples[1] = .5f;
+        samples[240] = samples[241] = .25f;
+        engine.Media.Add(TestProjects.AssetId, new AudioBuffer(new DecodedAudio(Format, samples)));
+        var project = TestProjects.Create(512) with { SampleRate = Rate };
+        var track = project.Tracks[0] with { Effects = [new(EffectKind.Echo, 20, Mix: 1, Feedback: 0)] };
+        project = project with { Tracks = [track] };
+        engine.Publish(engine.Prepare(project), false);
+        engine.Transport.Play();
+        backend.Output!.Pull(100);
+
+        engine.Publish(await engine.PrepareAsync(project, mode: AudioPreparation.Reprocess), true);
+        engine.Preview(project with { Tracks = [track with { Pan = .25f }] });
+        // The first impulse was before the reset. Its echo at frame 160 must be gone.
+        Assert.True(AudioBlock.IsSilent(backend.Output.Pull(100)));
+        engine.Preview(project);
+        // The second impulse was after the reset. Its echo at frame 280 must survive.
+        Assert.Equal(.25f, backend.Output.Pull(100)[160]);
+    }
+
+    [Fact]
     public void ReorderedClipsKeepTheirOwnHistoryAndNewNormalizationGains()
     {
         using var backend = new FakeBackend();

@@ -186,7 +186,7 @@ public partial class MainWindow : Window
     }
 
     // XAML event handlers intentionally stay thin: behavior belongs to the view model.
-    private async void ImportClick(object? sender, RoutedEventArgs e) => await ImportAudioAsync();
+    private void ImportClick(object? sender, RoutedEventArgs e) => RunFileAction(ImportAudioAsync);
     private void PlayClick(object? sender, RoutedEventArgs e) => _vm.StartPlayback();
     private void PauseClick(object? sender, RoutedEventArgs e) => _vm.Pause();
     private void SkipBackClick(object? sender, RoutedEventArgs e) => _vm.SkipToStart();

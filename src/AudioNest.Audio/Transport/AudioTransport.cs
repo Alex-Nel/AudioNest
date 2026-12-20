@@ -79,6 +79,9 @@ public sealed class AudioTransport(IAudioOutputFactory backend) : IAudioTranspor
 
     private void Replace(RenderPlan plan)
     {
+        // The callback can skip over a published reprocess when edits arrive
+        // quickly. Carry its reset through every later plan, even a preview.
+        plan.LiveStateGeneration = (_plan?.LiveStateGeneration ?? 0) + (plan.ResetOnHandoff ? 1 : 0);
         var old = Interlocked.Exchange(ref _plan, plan);
         // A callback only holds managed processors and protected page arrays.
         // The I/O worker separately leases the underlying files during each fill.
